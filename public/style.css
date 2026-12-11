@@ -69,7 +69,7 @@ body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #overlay .menu-shell{width:min(364px,calc(100vw - 44px));margin-left:clamp(26px,10vw,160px);max-height:calc(100dvh - 102px);padding:8px 4px 8px 0;background:none;border:0;box-shadow:none;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent}
 /* Keep the wordmark and navigation anchor stable between check states and flight preparation. */
-@media(min-height:620px){#overlay .menu-shell{align-self:flex-start;margin-top:clamp(100px,25vh,240px)}}
+@media(min-height:620px){#overlay .menu-shell{align-self:flex-start;margin-top:clamp(100px,25vh,240px);max-height:calc(100dvh - clamp(100px,25vh,240px) - 84px)}}
 .menu-title-lockup{margin:0 0 clamp(26px,4.5vh,44px);padding:7px 8px 3px 3px;position:relative}
 #overlay h1{display:flex;align-items:baseline;white-space:nowrap;isolation:isolate;font:900 italic clamp(40px,5.2vw,71px)/.91 Impact,"Arial Narrow","Arial Black",system-ui,sans-serif;letter-spacing:-.075em;color:var(--ui-yellow);text-shadow:2px 1px #17202a,0 2px 6px #000;margin:0;transform:skewX(-8deg);transform-origin:left center}
 #overlay h1 span{color:inherit;font-weight:900}
