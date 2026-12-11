@@ -1,0 +1,26 @@
+{
+  "video": {
+    "enabled": true,
+    "bitrate": 4,
+    "delay": 60,
+    "freeze": 3,
+    "blocks": 8,
+    "blackout": 0,
+    "vary": false,
+    "glitch": 0,
+    "trail": 0
+  },
+  "grade": {
+    "enabled": true,
+    "exposure": 0,
+    "contrast": 1.03,
+    "saturation": 0.97,
+    "warmth": 0,
+    "vignette": 0.035,
+    "grain": 0,
+    "sharpness": 0,
+    "softness": 0,
+    "colorShift": 0,
+    "autoBalance": false
+  }
+}

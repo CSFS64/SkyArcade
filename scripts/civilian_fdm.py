@@ -17,6 +17,17 @@ def read_state(s):
                 pitch=f['attitude/theta-rad'], bank=f['attitude/phi-rad'], heading=f['attitude/psi-rad'],
                 speed=f['velocities/vc-kts']*KNOT, power=s['power'])
 
+def set_weather(f, weather):
+    # Fictional game-wide weather supplied by the server, never the browser.
+    if not weather:
+        return
+    north, east = float(weather['northMs']), float(weather['eastMs'])
+    if not all(math.isfinite(v) and abs(v) <= 8 for v in (north,east)):
+        raise ValueError('Invalid fictional weather')
+    f['atmosphere/wind-north-fps'] = north / FT
+    f['atmosphere/wind-east-fps'] = east / FT
+    f['atmosphere/wind-down-fps'] = 0.0
+
 def create(x, y, z, heading=0):
     f = jsbsim.FGFDMExec(None)
     f.set_debug_level(0)
@@ -56,9 +67,10 @@ def dispatch(req):
     for key,s in list(sessions.items()):
         if now-s['last']>180: del sessions[key]
     if op=='begin':
-        s=create(req['x'],req['y'],req['z'],req.get('heading',0));sessions[ident]=s;return read_state(s)
+        s=create(req['x'],req['y'],req['z'],req.get('heading',0));set_weather(s['fdm'],req.get('weather'));sessions[ident]=s;return read_state(s)
     if op!='step' or ident not in sessions: raise RuntimeError('Start flight first')
     s=sessions[ident]; f=s['fdm']; s['last']=now
+    set_weather(f,req.get('weather'))
     c=req['controls']; count=int(req['ticks'])
     if not 1<=count<=24: raise ValueError('Bad tick count')
     s['power']=c['throttle'];f['fcs/throttle-cmd-norm']=s['power']
