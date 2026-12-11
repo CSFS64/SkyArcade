@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fictionalWeather,createWeather} from '../weather.mjs';
-import {compassHeading,relativeBearing,smoothAngle} from '../public/hud-compass.mjs';
+import {compassHeading,relativeBearing,smoothAngle,bankDegrees} from '../public/hud-compass.mjs';
 test('fictional weather is shared, bounded and continuous',()=>{
  let now=0;const weather=createWeather(42,()=>now);assert.deepEqual(weather(),weather());
  now=50;assert.deepEqual(weather(),fictionalWeather(42,0));
@@ -20,3 +20,5 @@ test('compass wraps north and uses camera forward bearing',()=>{
  assert.equal(relativeBearing(359,1),-2);
  assert.equal(smoothAngle(359,1,.5),360);
 });
+
+test('bank display follows radians with positive clockwise roll',()=>{assert.equal(bankDegrees(0),0);assert.ok(Math.abs(bankDegrees(Math.PI/6)-30)<1e-9);assert.ok(Math.abs(bankDegrees(-Math.PI/4)+45)<1e-9);assert.equal(bankDegrees(NaN),0)});
