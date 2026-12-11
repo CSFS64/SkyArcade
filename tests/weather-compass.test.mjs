@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fictionalWeather,createWeather} from '../weather.mjs';
-import {compassHeading,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults} from '../public/hud-compass.mjs';
+import {compassHeading,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS} from '../public/hud-compass.mjs';
 test('fictional weather is shared, bounded and continuous',()=>{
  let now=0;const weather=createWeather(42,()=>now);assert.deepEqual(weather(),weather());
  now=50;assert.deepEqual(weather(),fictionalWeather(42,0));
@@ -43,3 +43,5 @@ test('HUD text supports two independent local labels, including blank lines',()=
  assert.equal(normalizeHudText({top:'A'.repeat(30)}).top.length,20);
  assert.equal(normalizeHudText({bottom:'ONE\nTWO'}).bottom,'ONE TWO');
 });
+
+test('HUD refresh interval is 100 ms',()=>assert.equal(HUD_INTERVAL_MS,100));
