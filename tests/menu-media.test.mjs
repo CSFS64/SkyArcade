@@ -62,3 +62,21 @@ test('saved volume and mute override default',()=>{
  assert.equal(m.values.menuMusic.volume,.42);assert.equal(m.values.menuMusic.plays,0);
  assert.equal(m.values.menuVolume.value,'42');assert.equal(m.values.menuMute.textContent,'已静音');
 });
+
+test('menu video is not shaded and the launch sequence uses a real displayed frame',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),main=read('public/main.mjs'),css=read('public/style.css');
+ assert.doesNotMatch(html,/class="menu-(shade|brand|version)"/);
+ assert.match(css,/#menuBackground\{[^}]*filter:none;opacity:1/);
+ assert.match(html,/id="flightLoading" hidden/);
+ assert.match(main,/await menuMedia\.fadeTo\(0/);
+ assert.match(main,/if\(videoPreview\.signalStatus\(\)\.hasFrame\)return true/);
+ assert.match(main,/loader\.classList\.add\('launch-reveal'\)/);
+ assert.match(main,/finally\{\s*loader\.hidden=true/);
+});
+test('launch fade changes playback gain, not the stored volume preference',async()=>{
+ const m=mockMenu({saved:{volume:.7,muted:false}}),c=installMenuMedia(m.doc,m.storage);await Promise.resolve();
+ await c.fadeTo(0,0);assert.equal(m.values.menuMusic.volume,0);assert.equal(m.values.menuVolume.value,'70');assert.equal(m.values.menuMusic.paused,false);
+ c.setVisible(false);assert.equal(m.values.menuMusic.paused,true);
+ c.setVisible(true);await Promise.resolve();assert.equal(m.values.menuMusic.volume,.7);assert.equal(m.values.menuMusic.paused,false);
+});
