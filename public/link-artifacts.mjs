@@ -21,6 +21,7 @@ export function createLinkModel(width,height,rng=Math.random){
  function step(now,s){
   const dt=last===null?0:clamp(now-last,0,250);last=now;
   const sev=clamp(s.blocks/100,0,1);
+  if(sev===0&&bad){bad=false;pendingRate=1;}
   // Bursty link: a two-state good/bad chain, so damage arrives in clusters instead of independent coin flips.
   if(!bad){
    if(sev>0&&rng()<1-Math.exp(-sev*dt/1000)){bad=true;badUntil=now+Math.max(200,expo(rng,s.burst));pendingRate=.12+.25*rng();}
