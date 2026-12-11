@@ -97,8 +97,8 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=glitchUntil=0;strips=[];dip=1;quality=1;prevThumb=null;link=w&&h?createLinkModel(w,h):null;previousPresent=0;hasFrame=false;display.hidden=true;
   if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
-  if(localProfile?.forceApprox){fallback();return}
   mode='starting';bitrate=Math.round(settings.bitrate*1e6);lastSentRate=bitrate;lastRateSent=started;
+  if(localProfile?.forceApprox){fallback();return}
   try{
    if(!globalThis.VideoFrame||!globalThis.Worker||!globalThis.isSecureContext)throw Error('WebCodecs unavailable');
    const g=generation;worker=new Worker('/video-codec-worker.mjs',{type:'module'});
