@@ -7,4 +7,6 @@ body:not(.show-diagnostics) header,body:not(.show-diagnostics) #help,body:not(.s
 
 #videoView{position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}#videoView[hidden]{display:none}header,aside,#help{z-index:2}#overlay{z-index:3}.video-check{display:flex;gap:8px;align-items:center}.video-check input{width:auto;margin:0;accent-color:#9ed3e7}#videoSettings input[type=number]{padding:7px 10px}#videoSettings label{margin:10px 0}
 
-#hudCompass{position:fixed;bottom:max(8px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:clamp(116px,16vh,174px);z-index:2;color:#f5f8fa;pointer-events:none;filter:drop-shadow(0 1px 2px #0009);font-family:Arial,system-ui,sans-serif}#hudCompass[hidden]{display:none}#hudCompass svg{display:block;width:100%;height:auto;overflow:visible}body.show-diagnostics #help{bottom:190px}
+#hudCompass{position:fixed;bottom:max(8px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:clamp(130px,20vh,200px);z-index:2;color:#f5f8fa;pointer-events:none;filter:drop-shadow(0 1px 2px #0009);font-family:Arial,system-ui,sans-serif}#hudCompass[hidden]{display:none}#hudCompass svg{display:block;width:100%;height:auto;overflow:visible}body.show-diagnostics #help{bottom:190px}
+
+#hudRoll{position:fixed;left:50%;top:50%;width:min(100vw,185vh);transform:translate(-50%,-50%);z-index:2;color:#8ee58b;pointer-events:none;filter:drop-shadow(0 1px 1px #000a);font-family:Arial,system-ui,sans-serif}#hudRoll[hidden]{display:none}#hudRoll svg{display:block;width:100%;height:auto;overflow:visible}
