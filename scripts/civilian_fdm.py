@@ -1,6 +1,10 @@
-"""Civilian C172P simulator worker; fixed model from the JSBSim distribution."""
+"""Civilian stock Rascal 110 recreational flight simulator worker."""
 import sys, json, math, time
+from pathlib import Path
 import jsbsim
+
+MODEL_ROOT = Path(__file__).resolve().parents[1] / "flight_models" / "rascal110"
+MODEL_ID = "rascal110"
 
 sessions = {}
 FT = 0.3048
@@ -17,18 +21,20 @@ def create(x, y, z, heading=0):
     f = jsbsim.FGFDMExec(None)
     f.set_debug_level(0)
     f.set_dt(DT)
-    if not f.load_model('c172p'):
-        raise RuntimeError('Bundled civilian C172P model unavailable')
+    f.set_aircraft_path(str(MODEL_ROOT / 'aircraft'))
+    f.set_engine_path(str(MODEL_ROOT / 'engine'))
+    if not f.load_model(MODEL_ID):
+        raise RuntimeError('Stock Rascal 110 model unavailable')
     f.disable_output()
     f['ic/lat-geod-deg']=0
     f['ic/long-gc-deg']=0
     f['ic/h-sl-ft']=max(350,y)/FT
-    f['ic/vc-kts']=160 / 3.6 / KNOT
+    # Recreational air-start default, not a calibrated cruise specification.
+    f['ic/vc-kts']=50 / 3.6 / KNOT
     f['ic/psi-true-deg']=heading*180/math.pi%360
     if not f.run_ic():
-        raise RuntimeError('C172P initial conditions failed')
+        raise RuntimeError('Rascal 110 initial conditions failed')
     f['propulsion/set-running']=-1
-    f['fcs/mixture-cmd-norm']=1
     f['fcs/throttle-cmd-norm']=0.65
     f['simulation/do_simple_trim']=1
     return {'fdm':f,'x':x,'z':z,'power':max(0,min(1,f['fcs/throttle-cmd-norm'])),'last':time.monotonic()}
@@ -38,10 +44,10 @@ def dispatch(req):
     if op=='check':
         s=create(0,420,0); f=s['fdm']
         for _ in range(120):
-            if not f.run(): raise RuntimeError('C172P simulation stopped')
+            if not f.run(): raise RuntimeError('Rascal 110 simulation stopped')
         state=read_state(s)
-        if not all(math.isfinite(v) for v in state.values()) or state['speed']<10: raise RuntimeError('Invalid C172P state')
-        return {'model':'c172p','version':jsbsim.__version__,'state':state}
+        if not all(math.isfinite(v) for v in state.values()) or state['speed']<10: raise RuntimeError('Invalid Rascal 110 state')
+        return {'model':MODEL_ID,'version':jsbsim.__version__,'state':state}
     if op=='drop':
         sessions.pop(ident,None); return {}
     now=time.monotonic()
@@ -56,11 +62,11 @@ def dispatch(req):
     s['power']=c['throttle'];f['fcs/throttle-cmd-norm']=s['power']
     f['fcs/aileron-cmd-norm']=c['aileron'];f['fcs/elevator-cmd-norm']=c['elevator'];f['fcs/rudder-cmd-norm']=c['rudder']
     for _ in range(count):
-        if not f.run(): raise RuntimeError('C172P simulation stopped')
+        if not f.run(): raise RuntimeError('Rascal 110 simulation stopped')
         s['x']+=f['velocities/v-east-fps']*FT*DT
         s['z']-=f['velocities/v-north-fps']*FT*DT
     result=read_state(s)
-    if not all(math.isfinite(v) for v in result.values()): raise RuntimeError('Nonfinite C172P state')
+    if not all(math.isfinite(v) for v in result.values()): raise RuntimeError('Nonfinite Rascal 110 state')
     return result
 
 if __name__=='__main__':
