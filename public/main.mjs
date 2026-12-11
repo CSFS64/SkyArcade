@@ -155,10 +155,10 @@ async function checkVideoBeforeJoin(){
  try{
   const result=await runVideoPreflight({w:canvas.width,h:canvas.height,settings:presentation.video,fps:renderLimit,renderer,onProgress:size=>writeText('videoCheckStatus','正在测试 '+size.width+' × '+size.height+' 的 AVC 编解码…')});
   preflightResult=result;
-  const s=result.sample,good=result.status==='pass',off=result.status==='off';
+  const s=result.sample,good=result.status==='pass',off=result.status==='off',software=/SwiftShader|llvmpipe|softpipe|Microsoft Basic Render/i.test(result.gpu);
   videoPreview.setLocalProfile(s?{width:s.width,height:s.height,forceApprox:false}:result.status==='unsupported'?{width:640,height:360,forceApprox:true}:null);
-  writeText('videoCheckStatus','图形设备：'+result.gpu+'\n'+(off?'管理员已关闭视频处理。':s?(good?'完整 AVC 测试通过':'AVC 可用，但性能不足')+' · '+s.width+' × '+s.height+' · '+s.decoded+'/'+s.sent+' 帧 · 平均 '+Math.round(s.mean)+' ms'+(good?'':'\n'+result.reason):'完整 AVC 不可用：'+result.reason));
-  $('videoCheckHelp').hidden=good||off;$('videoCheckHelp').open=!good&&!off;
+  writeText('videoCheckStatus','图形设备：'+result.gpu+(software?'（疑似软件渲染）':'')+'\n'+(off?'管理员已关闭视频处理。':s?(good?'完整 AVC 测试通过':'AVC 可用，但性能不足')+' · '+s.width+' × '+s.height+' · '+s.decoded+'/'+s.sent+' 帧 · 平均 '+Math.round(s.mean)+' ms'+(good?'':'\n'+result.reason):'完整 AVC 不可用：'+result.reason));
+  $('videoCheckHelp').hidden=off;$('videoCheckHelp').open=!off&&(!good||software);
   writeText('videoCheckInstructions',browserHelp());
   writeText('join',result.status==='unsupported'?'使用兼容效果进入':result.status==='slow'?'继续（AVC 性能不足）':'起飞');
  }catch(e){
