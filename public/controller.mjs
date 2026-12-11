@@ -1,5 +1,5 @@
 // Local controller preferences for the existing civilian flight game.
-export const DEFAULTS=Object.freeze({device:'',mode:'gamepad',roll:{axis:2,invert:false,sensitivity:1},pitch:{axis:3,invert:true,sensitivity:1},yaw:{axis:0,invert:true,sensitivity:1},deadzone:.13,mouseSensitivity:1,mouseInvertPitch:false,throttleUp:7,throttleDown:6});
+export const DEFAULTS=Object.freeze({device:'',mode:'mouse',roll:{axis:2,invert:false,sensitivity:1},pitch:{axis:3,invert:true,sensitivity:1},yaw:{axis:0,invert:true,sensitivity:1},deadzone:.13,mouseSensitivity:1,mouseInvertPitch:false,throttleUp:7,throttleDown:6});
 const limit=(n,min,max)=>Math.max(min,Math.min(max,n));
 const gain=v=>Number.isFinite(v)?limit(v,.25,2):1;
 const integer=(v,lo,hi,fallback)=>Number.isInteger(v)&&v>=lo&&v<=hi?v:fallback;
@@ -26,3 +26,5 @@ export function mixGameInputs(mode,keyboard,pad,mouse){
  const combine=k=>limit(key(k)+(mode==='gamepad'?stick(k):mode==='mouse'&&k!=='yaw'?cursor(k):0),-1,1);
  return {aileron:combine('roll'),elevator:combine('pitch'),rudder:combine('yaw')};
 }
+
+export function automaticInputMode(pads){return Array.from(pads||[]).some(p=>p?.connected)?'gamepad':'mouse';}
