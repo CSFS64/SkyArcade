@@ -80,3 +80,14 @@ test('launch fade changes playback gain, not the stored volume preference',async
  c.setVisible(false);assert.equal(m.values.menuMusic.paused,true);
  c.setVisible(true);await Promise.resolve();assert.equal(m.values.menuMusic.volume,.7);assert.equal(m.values.menuMusic.paused,false);
 });
+
+test('night terminal keeps unselected navigation transparent and selected entries outlined',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),css=read('public/style.css');
+ assert.match(css,/--ui-red:#ff525c/);
+ assert.match(css,/#overlay \.menu-primary,#overlay \.menu-secondary\{[^}]*background:transparent;color:var\(--ui-red\)/);
+ assert.match(css,/\.menu-primary:hover:not\(:disabled\)[^}]*border-color:var\(--ui-yellow\)/);
+ assert.match(css,/dialog::backdrop,body.live-menu dialog::backdrop\{background:transparent\}/);
+ assert.match(html,/class="wordmark-sky"/);
+ assert.doesNotMatch(html,/menu-title-index|menu-title-rule/);
+});
