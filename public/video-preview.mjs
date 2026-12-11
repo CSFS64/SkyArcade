@@ -38,7 +38,7 @@ export function makeImageBalance(source){
 // Host-provided presentation preferences, independent of simulation inputs.
 export function normalizePresentation(value){
  const v=value&&typeof value==='object'?value:{};
- return {video:{...normalizeVideoSettings(v.video),blackout:0,glitch:0},grade:normalizeGrade(v.grade)};
+ return {viewMode:v.viewMode==='monochrome'?'monochrome':'rgb',video:{...normalizeVideoSettings(v.video),blackout:0,glitch:0},grade:normalizeGrade(v.grade)};
 }
 export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
