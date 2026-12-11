@@ -11,7 +11,7 @@ test('video settings default, bounds and invalid input',()=>{
 test('video preview integration uses completed render and a separate display',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const main=read('public/main.mjs'),html=read('public/index.html'),server=read('server.mjs');
- assert.match(main,/sceneOutput\.render\(scene,camera\);videoPreview\.capture\(now\)/);
+ assert.match(main,/sceneOutput\.render\(scene,camera\);if\(endCapture\)copyEndFrame\(canvas\);if\(endAt===null\)videoPreview\.capture\(now\)/);
  assert.match(main,/videoPreview\.present\(now\)/);
  assert.ok(html.includes('id="videoView"'));
  for(const id of ['videoSettings','openVideoMenu','videoApply','gradeSettings','openGradeMenu'])assert.ok(!html.includes('id="'+id+'"'),id);
