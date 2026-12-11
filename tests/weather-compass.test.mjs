@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fictionalWeather,createWeather} from '../weather.mjs';
-import {compassHeading,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS} from '../public/hud-compass.mjs';
+import {compassHeading,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS,normalizeHudLayout,fitHudLayout} from '../public/hud-compass.mjs';
 test('fictional weather is shared, bounded and continuous',()=>{
  let now=0;const weather=createWeather(42,()=>now);assert.deepEqual(weather(),weather());
  now=50;assert.deepEqual(weather(),fictionalWeather(42,0));
@@ -45,3 +45,11 @@ test('HUD text supports two independent local labels, including blank lines',()=
 });
 
 test('HUD refresh interval is 100 ms',()=>assert.equal(HUD_INTERVAL_MS,100));
+
+test('local layout preferences validate bounds and preserve aspect ratio',()=>{
+ assert.deepEqual(normalizeHudLayout(null),{});
+ assert.deepEqual(normalizeHudLayout({hudRoll:{x:4,y:-2,scale:99},bad:{x:0,y:0,scale:1}}),{hudRoll:{x:1,y:0,scale:2.5}});
+ assert.deepEqual(normalizeHudLayout({hudCompass:{x:NaN,y:.5,scale:1}}),{});
+ const f=fitHudLayout({x:0,y:1,scale:2},100,100,200,100);
+ assert.ok(f.scale<=.92);assert.ok(f.x*200>=100*f.scale/2-1e-8);assert.ok(f.y*100<=100-100*f.scale/2+1e-8);
+});
