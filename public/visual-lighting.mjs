@@ -27,19 +27,22 @@ export function makeVisualLighting(scene,camera,renderer){
   shader.uniforms.monoArt=shared.monoArt;
   shader.fragmentShader='uniform float monoArt;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
    if(monoArt>.5){
+    // A high-contrast photographic print palette. Sample the original
+    // artwork, before close-up texture layers compress its field colors.
     vec3 artBase=clamp(diffuseColor.rgb,0.0,1.0);
-    float artHigh=max(max(artBase.r,artBase.g),artBase.b);
-    float artLow=min(min(artBase.r,artBase.g),artBase.b);
-    // A charcoal-print palette based on the existing illustration's colors.
-    // Remap the existing surface artwork, retaining its local texture.
-    float artTone=clamp(.20+artHigh*.48+(.5+.5*(artBase.r-artBase.g))*.16,.12,.75);
-    artTone=mix(artTone,.38+artHigh*.26,surfaceWeights.g*.55);
-    artTone=mix(artTone,.24+artHigh*.32,surfaceWeights.a*.30);
-    artTone+=.12*(artHigh-artLow);
-    diffuseColor.rgb=vec3(clamp(artTone,.12,.82));
+    #ifdef USE_MAP
+      artBase=clamp(texture2D(map,vMapUv).rgb,0.0,1.0);
+    #endif
+    // Widen the tonal separation of the existing painted colors.
+    // This is an artistic channel mixer, not a thermal or sensor model.
+    float artTone=clamp(.028+2.6*(artBase.r-.07)+.42*(artBase.g-artBase.r),.035,.83);
+    vec3 artResidual=diffuseColor.rgb-artBase;
+    float artDetail=dot(artResidual,vec3(.333333));
+    artTone=clamp(artTone+clamp(artDetail*.65,-.10,.10),.025,.88);
+    diffuseColor.rgb=vec3(clamp(artTone,.025,.88));
    }`);
  }
- };m.customProgramCacheKey=()=>key+'|visual-csm-air-v3|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ };m.customProgramCacheKey=()=>key+'|visual-csm-air-v4|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
