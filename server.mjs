@@ -1,7 +1,8 @@
 import {readClock,clockEpoch} from './world-clock-store.mjs';
 import { CivilianFDM } from './fdm.mjs';
 import { createWeather } from './weather.mjs';
-import {gameEnd,gameEndMessage} from './game-end.mjs';
+import {gameEnd,gameEndMessage,spawnAfterGroundContact} from './game-end.mjs';
+import {parseMediaRange} from './menu-media-http.mjs';
 import { normalizePresentation } from './public/video-preview.mjs';
 import { elevation, contains } from './public/world-pack.mjs';
 import { activePack, allowedAsset } from './world-store.mjs';
@@ -59,12 +60,17 @@ routes['/link-artifacts.mjs']=['public/link-artifacts.mjs','text/javascript; cha
 routes['/game-video-quality.mjs']=['public/game-video-quality.mjs','text/javascript; charset=utf-8'];
 routes['/video-preflight.mjs']=['public/video-preflight.mjs','text/javascript; charset=utf-8'];
 routes['/hardware-acceleration.html']=['public/hardware-acceleration.html','text/html; charset=utf-8'];
+routes['/menu-media.mjs']=['public/menu-media.mjs','text/javascript; charset=utf-8'];
+const menuMediaRoutes={'/menu-media/background.mp4':['public/assets/menu/MenuPage_Background.mp4','video/mp4'],'/menu-media/music.mp3':['public/assets/menu/Closer [LvUsP58IkWU].mp3','audio/mpeg']};
 function toPose(v){const a=v.pitch/2,b=-v.heading/2,c=-v.bank/2, s1=Math.sin(a),s2=Math.sin(b),s3=Math.sin(c),c1=Math.cos(a),c2=Math.cos(b),c3=Math.cos(c);return {...v,qx:s1*c2*c3+c1*s2*s3,qy:c1*s2*c3-s1*c2*s3,qz:c1*c2*s3-s1*s2*c3,qw:c1*c2*c3+s1*s2*s3};}
 const save=db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?');
 function storePose(p,v){save.run(v.x,v.y,v.z,v.qx,v.qy,v.qz,v.qw,p.id);p=lookup.get(p.token);mark(p);return p;}
 // Shared world time is advanced by the host, not by browser polling.
 let stopping=false;
-function endFlight(id,entry,message,reason='simulation_error'){if(flights.get(id)!==entry)return;entry.ended=message;entry.endReason=reason;live.delete(id);fdm.call({op:'drop',id}).catch(()=>{});}
+function endFlight(id,entry,message,reason='simulation_error'){if(flights.get(id)!==entry)return;entry.ended=message;entry.endReason=reason;
+ const spawn=spawnAfterGroundContact(reason,world.spawn);
+ if(spawn)save.run(spawn.x,spawn.y,spawn.z,spawn.qx,spawn.qy,spawn.qz,spawn.qw,id);
+ live.delete(id);fdm.call({op:'drop',id}).catch(()=>{});}
 function tickFlights(){
  if(stopping)return;const now=performance.now();
  for(const [id,entry] of flights){
@@ -102,7 +108,7 @@ const server=createServer(async(req,res)=>{try{
    if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
    const entry={busy:true,initializing:true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?world.spawn.x:p.x,z=reset?world.spawn.z:p.z,y=Math.max(reset?world.spawn.y:p.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});
@@ -120,6 +126,16 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='POST'&&path==='/api/leave'){let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});}
  if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){
   const vendor=path.startsWith('/vendor/addons/'),prefix=vendor?'/vendor/addons/':'/assets/';const rel=path.slice(prefix.length);if(!/^[A-Za-z0-9_./-]+$/.test(rel)||rel.split('/').includes('..'))return json(res,404,{error:'not found'});const ext=rel.split('.').at(-1).toLowerCase();const types={js:'text/javascript; charset=utf-8',gltf:'model/gltf+json',bin:'application/octet-stream',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};if(!types[ext]||(vendor&&ext!=='js'))return json(res,404,{error:'not found'});const f=resolve(root,vendor?'node_modules/three/examples/jsm':'public/assets',rel);if(!existsSync(f)||!statSync(f).isFile())return json(res,404,{error:'asset not installed'});res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size});return createReadStream(f).pipe(res);
+ }
+ if(['GET','HEAD'].includes(req.method)&&Object.hasOwn(menuMediaRoutes,path)){
+  const [rel,type]=menuMediaRoutes[path],f=resolve(root,rel);
+  if(!existsSync(f)||!statSync(f).isFile())return json(res,404,{error:'Optional menu media not installed'});
+  const size=statSync(f).size,range=parseMediaRange(req.headers.range,size),headers={'Content-Type':type,'Accept-Ranges':'bytes','Cache-Control':'no-cache'};
+  if(range===false){res.writeHead(416,{...headers,'Content-Range':'bytes */'+size});return res.end();}
+  const status=range?206:200;headers['Content-Length']=range?range.end-range.start+1:size;
+  if(range)headers['Content-Range']='bytes '+range.start+'-'+range.end+'/'+size;
+  res.writeHead(status,headers);if(req.method==='HEAD'||size===0)return res.end();
+  const stream=createReadStream(f,range||{});stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());return stream.pipe(res);
  }
  if(req.method==='GET'&&routes[path]){const [rel,type]=routes[path],f=resolve(root,rel);if(!existsSync(f))return json(res,path.startsWith('/assets/')?404:503,{error:path.startsWith('/assets/')?'Optional art not installed':'Run npm install first'});res.writeHead(200,{'Content-Type':type,'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  json(res,404,{error:'not found'});
