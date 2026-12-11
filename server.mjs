@@ -1,6 +1,5 @@
 import {readClock,clockEpoch} from './world-clock-store.mjs';
 import { CivilianFDM } from './fdm.mjs';
-import { beginGameFlight, gamePose } from './game-flight-profile.mjs';
 import { elevation, contains } from './public/world-pack.mjs';
 import { activePack, allowedAsset } from './world-store.mjs';
 import { createServer } from 'node:http';
@@ -70,14 +69,14 @@ const server=createServer(async(req,res)=>{try{
    if(flights.get(p.id)?.busy)return json(res,409,{error:'flight busy'});
    const entry={busy:true,last:now};flights.set(p.id,entry);
    try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?world.spawn.x:p.x,z=reset?world.spawn.z:p.z,y=Math.max(reset?world.spawn.y:p.y,elevation(world,x,z)+100,350);
-    const raw=await fdm.call({op:'begin',id:p.id,x,y,z});entry.game=beginGameFlight(raw);const v=toPose(gamePose(raw,entry.game));storePose(p,v);entry.last=performance.now();entry.busy=false;return json(res,200,{state:v,peers:active()});}catch(e){flights.delete(p.id);return json(res,503,{error:e.message});}
+    const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z}));storePose(p,v);entry.last=performance.now();entry.busy=false;return json(res,200,{state:v,peers:active()});}catch(e){flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.busy)return json(res,409,{error:'flight not ready'});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
    entry.busy=true;
    try{const ticks=Math.max(1,Math.min(24,Math.round((now-entry.last)*.12)));entry.last=now;
-    const raw=await fdm.call({op:'step',id:p.id,controls:c,ticks});const v=toPose(gamePose(raw,entry.game,ticks/120,c.throttle));
+    const v=toPose(await fdm.call({op:'step',id:p.id,controls:c,ticks}));
     if(!valid(v)||v.y<Math.max(20,elevation(world,v.x,v.z)+4)){flights.delete(p.id);return json(res,409,{error:'End of flight — press R to restart'});}
     storePose(p,v);return json(res,200,{state:v,peers:active()});
    }catch(e){flights.delete(p.id);return json(res,503,{error:e.message});}finally{entry.busy=false;}
