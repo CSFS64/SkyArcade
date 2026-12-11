@@ -49,3 +49,5 @@ body.hud-editing #overlay{display:none}
 body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu #videoView{visibility:visible}body.live-menu:not(.hud-editing) #telemetryPanel{visibility:visible}body.live-menu dialog::backdrop{background:#07101955}
 
 #telemetryPanel{max-width:calc(100vw - 36px);font-variant-numeric:tabular-nums}#stationDistance{font-size:12px;line-height:1.5;color:#edf4f8}#linkTelemetry{margin-top:4px;padding-top:4px;border-top:1px solid #ffffff26;font-size:11px;line-height:1.55;white-space:pre-line;overflow-wrap:anywhere;color:#e4edf1}body:not(.show-diagnostics) #telemetryPanel{width:max-content;max-width:calc(100vw - 36px)}
+
+#overlay section{max-height:calc(100dvh - 24px);overflow:auto}#videoPreflight{border-top:1px solid #ffffff26;margin:12px 0;padding-top:10px;font:12px/1.5 system-ui,sans-serif}#videoPreflight[hidden],#videoCheckHelp[hidden]{display:none}#videoCheckStatus,#videoCheckInstructions{white-space:pre-line;overflow-wrap:anywhere}#videoCheckHelp{margin:8px 0}#videoCheckHelp summary{cursor:pointer;color:#d5e8f1}#videoCheckRetry{padding:6px;font-size:12px}
