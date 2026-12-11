@@ -35,14 +35,14 @@ export function makeVisualLighting(scene,camera,renderer){
     #endif
     // Widen the tonal separation of the existing painted colors.
     // This is an artistic channel mixer, not a thermal or sensor model.
-    float artTone=clamp(.028+2.6*(artBase.r-.07)+.42*(artBase.g-artBase.r),.035,.83);
+    float artTone=clamp(.045+1.35*(artBase.r-.055)+.30*(artBase.g-artBase.r),.035,.54);
     vec3 artResidual=diffuseColor.rgb-artBase;
     float artDetail=dot(artResidual,vec3(.333333));
-    artTone=clamp(artTone+clamp(artDetail*.65,-.10,.10),.025,.88);
-    diffuseColor.rgb=vec3(clamp(artTone,.025,.88));
+    artTone=clamp(artTone+clamp(artDetail*.78,-.075,.075),.025,.62);
+    diffuseColor.rgb=vec3(clamp(artTone,.025,.62));
    }`);
  }
- };m.customProgramCacheKey=()=>key+'|visual-csm-air-v4|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ };m.customProgramCacheKey=()=>key+'|visual-csm-air-v5|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
@@ -153,8 +153,14 @@ export const CONTACT_FRAGMENT = `
      if(gradeGrain>.001){float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+gradeTime)*43758.5453)-.5;rgb+=grain*gradeGrain*.025;}
      gl_FragColor.rgb=clamp(rgb,0.0,1.0);
    }
-   // Neutralize illumination tint after the independent artwork remap.
-   if(monoOutput>.5){vec3 rgb=clamp(gl_FragColor.rgb,0.0,1.0);gl_FragColor.rgb=vec3(dot(rgb,vec3(.2126,.7152,.0722)));}
+   // Monochrome photographic print: restrained highlights, a soft black toe,
+   // and a continuous midtone curve. No change to scene lighting or visibility.
+   if(monoOutput>.5){
+     vec3 rgb=clamp(gl_FragColor.rgb,0.0,1.0);
+     float gray=dot(rgb,vec3(.2126,.7152,.0722));
+     float printTone=.018+.70*pow(gray,1.24);
+     gl_FragColor.rgb=vec3(printTone);
+   }
    #include <colorspace_fragment>
  }`;
 export function makeSceneOutput(renderer){
