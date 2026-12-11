@@ -10,8 +10,10 @@ export function candidateSizes(w,h,settings){
  }
  return out;
 }
+const PROBE_MS=1400;
 export function usableSample(s,fps){
- return s.decoded>=Math.ceil(s.sent*.85)&&s.sent>=Math.floor(fps*.8)&&s.p90<=180&&s.mean<=120;
+ const minFrames=Math.ceil(fps*PROBE_MS/1000*.85);
+ return s.decoded>=minFrames&&s.decoded>=Math.ceil(s.sent*.85)&&s.p90<=180&&s.mean<=120;
 }
 export function graphicsInfo(gl){
  try{const e=gl.getExtension('WEBGL_debug_renderer_info');return e?String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)):'浏览器未公开设备名称';}catch{return '浏览器未公开设备名称';}
@@ -35,7 +37,7 @@ export async function probeAvc(size,fps,bitrate){
  const w=new Worker('/video-codec-worker.mjs',{type:'module'});
  return new Promise(resolve=>{
   let timer=null,deadline=null,done=false,sent=0,pending=0,started=0,ages=[],codec='',lastSend=0;
-  const duration=1400;
+  const duration=PROBE_MS;
   function finish(reason=''){
    if(done)return;done=true;clearInterval(timer);clearTimeout(deadline);w.terminate();
    const sorted=ages.slice().sort((a,b)=>a-b);
@@ -46,7 +48,7 @@ export async function probeAvc(size,fps,bitrate){
    if(done){m.frame?.close();return}
    if(m.type==='error'){finish(m.message||'编解码失败');return}
    if(m.type==='ready'){
-    if(timer!==null)return;
+    if(started!==0||timer!==null)return;
     codec=m.codec||'AVC';clearTimeout(deadline);started=performance.now();
     const tick=()=>{
      if(done)return;
