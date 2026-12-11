@@ -5,7 +5,7 @@ import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
- assert.deepEqual(s,{enabled:false,linkMode:'fixed',maxWidth:0,maxHeight:0,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
+ assert.deepEqual(s,{enabled:false,linkMode:'fixed',autoResolution:false,maxWidth:0,maxHeight:0,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
  assert.deepEqual(normalizeVideoSettings(null),{...defaults});
 });
 test('video preview integration uses completed render and a separate display',()=>{
@@ -16,7 +16,7 @@ test('video preview integration uses completed render and a separate display',()
  assert.ok(html.includes('id="videoView"'));
  for(const id of ['videoSettings','openVideoMenu','videoApply','gradeSettings','openGradeMenu'])assert.ok(!html.includes('id="'+id+'"'),id);
  assert.ok(server.includes('/api/presentation'));
- for(const p of ['video-preview.mjs','video-codec-worker.mjs','link-artifacts.mjs','game-video-quality.mjs'])assert.ok(server.includes("'/"+p+"'"),p);
+ for(const p of ['video-preview.mjs','video-codec-worker.mjs','link-artifacts.mjs','game-video-quality.mjs','video-preflight.mjs'])assert.ok(server.includes("'/"+p+"'"),p);
 });
 test('legacy video FPS preference is ignored and no second capture clock exists',()=>{
  assert.equal('fps' in normalizeVideoSettings({fps:24}),false);
@@ -103,5 +103,5 @@ test('codec resolution is independent from render and damage canvas dimensions',
  assert.match(v,/createLinkModel\(w,h\)/);
  assert.match(v,/if\(stage\.width!==codecW\|\|stage\.height!==codecH\)/);
  assert.match(v,/readyAt:performance\.now\(\)/);
- const c=JSON.parse(read('presentation.json')).video;assert.equal(c.maxWidth,960);assert.equal(c.maxHeight,540);
+ const c=JSON.parse(read('presentation.json')).video;assert.equal(c.autoResolution,true);assert.equal(c.maxWidth,1920);assert.equal(c.maxHeight,1080);
 });
