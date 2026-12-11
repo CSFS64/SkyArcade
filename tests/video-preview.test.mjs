@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions} from '../public/video-preview.mjs';
+import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions,formatFlightDistance,linkQualityDisplay} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
@@ -85,7 +85,7 @@ test('signal telemetry distinguishes requested, measured, current-frame and simu
 test('distance and signal status are shown in the normal telemetry panel',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const html=read('public/index.html'),css=read('public/style.css'),main=read('public/main.mjs');
- for(const id of ['stationDistance','linkTelemetry']){assert.ok(html.includes('id="'+id+'"'));assert.ok(css.includes(':not(#'+id+')'));}
+ for(const id of ['stationDistance','linkQuality']){assert.ok(html.includes('id="'+id+'"'));assert.ok(css.includes(':not(#'+id+')'));}
  assert.match(main,/videoPreview\.signalStatus\(performance\.now\(\)\)/);
  assert.match(main,/now-lastTelemetry>=250/);
 });
@@ -104,4 +104,13 @@ test('codec resolution is independent from render and damage canvas dimensions',
  assert.match(v,/if\(stage\.width!==codecW\|\|stage\.height!==codecH\)/);
  assert.match(v,/readyAt:performance\.now\(\)/);
  const c=JSON.parse(read('presentation.json')).video;assert.equal(c.autoResolution,true);assert.equal(c.maxWidth,1920);assert.equal(c.maxHeight,1080);
+});
+
+test('compact HUD shows station distance and five-bar LQ',()=>{
+ assert.equal(formatFlightDistance({x:300,y:400,z:0},{x:0,y:0,z:0}),'500 m');
+ assert.equal(formatFlightDistance(null,null),'—');
+ assert.deepEqual(linkQualityDisplay({mode:'avc',gameQuality:.73}),{text:'LQ 73%',bars:4});
+ assert.deepEqual(linkQualityDisplay({mode:'avc',gameQuality:0}),{text:'LQ 0%',bars:0});
+ assert.deepEqual(linkQualityDisplay({mode:'avc',gameQuality:1}),{text:'LQ 100%',bars:5});
+ assert.deepEqual(linkQualityDisplay({mode:'failed',gameQuality:.73}),{text:'LQ —',bars:0});
 });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {candidateSizes,usableSample,runVideoPreflight,browserHelp} from '../public/video-preflight.mjs';
+import {readFileSync} from 'node:fs';
+import {candidateSizes,usableSample,runVideoPreflight,browserHelp,canEnterWorld,tutorialPath} from '../public/video-preflight.mjs';
 const settings={enabled:true,autoResolution:true,maxWidth:1920,maxHeight:1080,bitrate:4};
 const env={isSecureContext:true,VideoFrame:true,Worker:true},renderer={getContext:()=>({getExtension:()=>null})};
 const good={sent:42,decoded:40,mean:50,p90:90};
@@ -30,4 +31,35 @@ test('instructions are appropriate for browser and system',()=>{
  assert.match(browserHelp('Windows Edg/150'),/高性能 GPU/);
  assert.match(browserHelp('Firefox/140'),/about:support/);
  assert.match(browserHelp('Macintosh Safari/600'),/没有通用/);
+});
+
+test('admission requires successful real AVC preflight and valid resolution',()=>{
+ for(const status of ['slow','unsupported','off','failed'])assert.equal(canEnterWorld({status,sample:{width:640,height:360}}),false);
+ assert.equal(canEnterWorld(null),false);assert.equal(canEnterWorld({status:'pass'}),false);
+ assert.equal(canEnterWorld({status:'pass',sample:{width:640,height:360}}),true);
+});
+test('tutorial links select corresponding local HTML sections',()=>{
+ assert.equal(tutorialPath('Windows Chrome/150 Edg/150'),'/hardware-acceleration.html#edge');
+ assert.equal(tutorialPath('Windows Chrome/150',true),'/hardware-acceleration.html#brave');
+ assert.equal(tutorialPath('Firefox/140'),'/hardware-acceleration.html#firefox');
+ assert.equal(tutorialPath('Macintosh Safari/600'),'/hardware-acceleration.html#safari');
+ assert.equal(tutorialPath('iPhone CriOS/150'),'/hardware-acceleration.html#mobile');
+});
+
+test('standard client blocks failed startup and has no silent compatibility admission',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const main=read('public/main.mjs'),preview=read('public/video-preview.mjs');
+ assert.match(main,/async function join\(\)\{if\(!canEnterWorld\(preflightResult\)\|\|preflightBusy\)return/);
+ assert.match(main,/finally\{preflightBusy=false;\$\('join'\)\.disabled=!canEnterWorld\(preflightResult\)/);
+ assert.match(main,/requireAvc:true/);
+ assert.match(preview,/mode=localProfile\?\.requireAvc\?'failed':'approx'/);
+ assert.match(main,/stopForVideoFailure\(\);return/);
+ assert.doesNotMatch(main,/使用兼容效果进入/);
+});
+test('tutorial is served by the server and opens in a separate tab',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ assert.match(read('public/index.html'),/id="videoCheckHelp"[^>]*target="_blank"/);
+ assert.ok(read('server.mjs').includes("routes['/hardware-acceleration.html']"));
+ const html=read('public/hardware-acceleration.html');
+ for(const section of ['edge','chrome','firefox','brave','opera','safari','mobile','general','windows'])assert.ok(html.includes('id="'+section+'"'));
 });

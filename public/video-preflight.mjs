@@ -15,6 +15,21 @@ export function usableSample(s,fps){
  const minFrames=Math.ceil(fps*PROBE_MS/1000*.85);
  return s.decoded>=minFrames&&s.decoded>=Math.ceil(s.sent*.85)&&s.p90<=180&&s.mean<=120;
 }
+// A successful real AVC round-trip is required; slow/off/unsupported are not admission.
+export function canEnterWorld(result){return result?.status==='pass'&&Number.isFinite(result.sample?.width)&&Number.isFinite(result.sample?.height)&&result.sample.width>=2&&result.sample.height>=2;}
+export function tutorialPath(ua='',brave=false){
+ const mobile=/Android|iPhone|iPad|iPod/i.test(ua);
+ let section='general';
+ if(/iPhone|iPad|iPod/i.test(ua))section='mobile';
+ else if(/Edg/i.test(ua))section='edge';
+ else if(/Firefox|FxiOS/i.test(ua))section='firefox';
+ else if(/OPR|Opera/i.test(ua))section='opera';
+ else if(brave||/Brave/i.test(ua))section='brave';
+ else if(/Chrome|Chromium|CriOS/i.test(ua))section='chrome';
+ else if(/Safari/i.test(ua))section='safari';
+ else if(mobile)section='mobile';
+ return '/hardware-acceleration.html#'+section;
+}
 export function graphicsInfo(gl){
  try{const e=gl.getExtension('WEBGL_debug_renderer_info');return e?String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)):'浏览器未公开设备名称';}catch{return '浏览器未公开设备名称';}
 }
@@ -29,7 +44,7 @@ export function browserHelp(ua=navigator.userAgent){
  else if(/Brave/i.test(ua))browser='Brave：设置 → 系统 → 使用图形加速，重新启动；brave://gpu 检查图形状态。';
  return [mobile?'移动设备：更新系统与浏览器，关闭省电模式及其他视频应用。iOS 浏览器能力受系统限制。':browser,
   /Windows/i.test(ua)?'Windows 双显卡：设置 → 系统 → 显示 → 图形，为当前浏览器选择高性能 GPU，保存后完全退出并重新打开浏览器。任务管理器 → 性能 → GPU，分别观察 Video Encode / Decode。':'桌面设备：更新系统和显卡驱动，关闭省电模式，接通电源，重启浏览器。',
-  '请通过 HTTPS 或本机 localhost / 127.0.0.1 打开。若浏览器仍不支持完整 AVC 编解码，只能明确选择兼容画面效果。网页不能强制指定显卡，也不能可靠读取实际编解码器硬件类型。'].join('\n');
+  '请通过 HTTPS 或本机 localhost / 127.0.0.1 打开。若浏览器仍不支持完整 AVC 编解码或未达到性能要求，不能进入游戏。网页不能强制指定显卡，也不能可靠读取实际编解码器硬件类型。'].join('\n');
 }
 export async function probeAvc(size,fps,bitrate){
  const source=document.createElement('canvas');source.width=size.width;source.height=size.height;
