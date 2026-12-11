@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMediaRange} from '../menu-media-http.mjs';
-import {normalizeMenuAudio} from '../public/menu-media.mjs';
+import {normalizeMenuAudio,installMenuMedia} from '../public/menu-media.mjs';
 test('media ranges support sequential streaming, suffix and invalid ranges',()=>{
  assert.equal(parseMediaRange(undefined,100),null);
  assert.deepEqual(parseMediaRange('bytes=10-19',100),{start:10,end:19});
@@ -12,7 +12,7 @@ test('media ranges support sequential streaming, suffix and invalid ranges',()=>
  for(const h of ['bytes=100-','bytes=-0','bytes=10-5','bytes=0-1,4-5','invalid'])assert.equal(parseMediaRange(h,100),false);
 });
 test('menu volume preferences have bounded values and safe defaults',()=>{
- assert.deepEqual(normalizeMenuAudio(),{volume:.35,muted:false});
+ assert.deepEqual(normalizeMenuAudio(),{volume:1,muted:false});
  assert.deepEqual(normalizeMenuAudio({volume:2,muted:true}),{volume:1,muted:true});
  assert.deepEqual(normalizeMenuAudio({volume:-1}),{volume:0,muted:false});
 });
@@ -22,8 +22,43 @@ test('menu pages share one media pair and entry is gated',()=>{
  for(const id of ['videoPreflight','enterWorld','flightPreparation','menuBackground','menuMusic','menuVolume','menuMute','videoCheckHint'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(html,/id="flightPreparation" hidden/);assert.match(html,/id="enterWorld"[^>]*disabled hidden/);
  assert.match(html,/请按照显卡加速教程操作，随后重新测试。/);
- assert.match(main,/menuMedia\.setTesting\(true\)/);assert.match(main,/menuMedia\.setTesting\(false\)/);
+ assert.doesNotMatch(main,/menuMedia\.setTesting/);
+ assert.match(html,/id="menuBackground" autoplay muted loop playsinline preload="auto"/);
+ assert.match(html,/id="menuMusic" loop preload="auto"/);
+ assert.match(html,/src="\/menu-media\.mjs"/);
+ assert.match(html,/id="menuVolume"[^>]*value="100"/);
  assert.match(server,/spawnAfterGroundContact\(reason,world\.spawn\)/);
  assert.match(server,/if\(spawn\)save\.run\(spawn\.x,spawn\.y,spawn\.z/);
  assert.match(server,/MenuPage_Background\.mp4/);assert.match(server,/Closer \[LvUsP58IkWU\]\.mp3/);
+});
+
+function mockMenu({rejectFirst=false,saved=null}={}){
+ const handlers={},values={};
+ const element=()=>({paused:true,value:'100',textContent:'',volume:1,muted:false,plays:0,events:{},setAttribute(){},classList:{add(){}},addEventListener(n,fn){this.events[n]=fn},play(){this.plays++;this.paused=false;return Promise.resolve()},pause(){this.paused=true}});
+ for(const id of ['menuBackground','menuMusic','menuVolume','menuMute','menuVolumeValue'])values[id]=element();
+ if(rejectFirst)values.menuMusic.play=function(){this.plays++;if(this.plays===1){this.paused=true;return Promise.reject(Error('NotAllowedError'));}this.paused=false;return Promise.resolve();};
+ const doc={hidden:false,body:{classList:{contains:()=>false}},getElementById:id=>values[id],addEventListener:(n,fn)=>handlers[n]=fn};
+ const storage={getItem:()=>saved?JSON.stringify(saved):null,setItem(k,v){saved=JSON.parse(v)}};
+ return {doc,storage,handlers,values};
+}
+test('menu immediately attempts autoplay and shares a single controller',async()=>{
+ const m=mockMenu(),c=installMenuMedia(m.doc,m.storage);await Promise.resolve();
+ assert.equal(m.values.menuMusic.plays,1);assert.equal(m.values.menuMusic.volume,1);
+ assert.equal(m.values.menuBackground.paused,false);assert.equal(m.values.menuMusic.paused,false);
+ assert.equal(installMenuMedia(m.doc,m.storage),c);assert.equal(m.values.menuMusic.plays,1);
+ c.setVisible(false);assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuBackground.paused,true);
+ c.setVisible(true);await Promise.resolve();assert.equal(m.values.menuMusic.paused,false);
+});
+test('autoplay denial retries on actual interaction and mute remains reversible',async()=>{
+ const m=mockMenu({rejectFirst:true});installMenuMedia(m.doc,m.storage);await Promise.resolve();
+ assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuMute.textContent,'播放音乐');
+ m.handlers.click({target:{}});await Promise.resolve();
+ assert.equal(m.values.menuMusic.paused,false);assert.equal(m.values.menuMute.textContent,'静音');
+ m.values.menuMute.events.click();assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuMusic.muted,true);
+ m.values.menuMute.events.click();await Promise.resolve();assert.equal(m.values.menuMusic.paused,false);
+});
+test('saved volume and mute override default',()=>{
+ const m=mockMenu({saved:{volume:.42,muted:true}});installMenuMedia(m.doc,m.storage);
+ assert.equal(m.values.menuMusic.volume,.42);assert.equal(m.values.menuMusic.plays,0);
+ assert.equal(m.values.menuVolume.value,'42');assert.equal(m.values.menuMute.textContent,'已静音');
 });

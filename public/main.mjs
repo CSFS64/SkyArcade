@@ -167,7 +167,7 @@ async function checkVideoBeforeJoin(){
  if(!preflightReady){location.reload();return;}
  preflightBusy=true;preflightResult=null;$('join').disabled=true;$('videoCheckRetry').disabled=true;
  showMenuPage('check');$('videoCheckHelp').hidden=true;$('videoCheckHint').hidden=true;$('enterWorld').hidden=true;$('enterWorld').disabled=true;
- $('videoCheckStatus').dataset.result='pending';menuMedia.setTesting(true);
+ $('videoCheckStatus').dataset.result='pending';
  writeText('videoCheckStatus','性能测试中…');
  try{
   await setTutorialLink();
@@ -180,7 +180,7 @@ async function checkVideoBeforeJoin(){
   $('videoCheckStatus').dataset.result='pass';
   writeText('videoCheckStatus','性能测试通过 · '+s.width+' × '+s.height);$('enterWorld').hidden=false;$('enterWorld').disabled=false;
  }catch(e){console.error(e);showPreflightFailure();}
- finally{preflightBusy=false;$('join').disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;menuMedia.setTesting(false);}
+ finally{preflightBusy=false;$('join').disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}
 }
 $('videoCheckRetry').onclick=checkVideoBeforeJoin;
 $('enterWorld').onclick=()=>{if(!canEnterWorld(preflightResult)||preflightBusy)return;showMenuPage('flight');writeText('flightPageTitle','飞行准备');writeText('join','起飞');$('join').disabled=false;writeText('message','');};
