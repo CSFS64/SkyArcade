@@ -1,17 +1,17 @@
 // Optional local video presentation effects; the only inputs are rendered pixels and user settings.
-export const defaults=Object.freeze({enabled:true,bitrate:4,fps:24,delay:60,freeze:3,blocks:8,blackout:0,vary:false});
+export const defaults=Object.freeze({enabled:true,bitrate:4,delay:60,freeze:3,blocks:8,blackout:0,vary:false});
 const bounded=(n,min,max,fallback)=>Number.isFinite(Number(n))?Math.min(max,Math.max(min,Number(n))):fallback;
 export function normalizeVideoSettings(s={}){
  if(!s||typeof s!=='object')s={};
- return {enabled:s.enabled!==false,bitrate:bounded(s.bitrate,.25,12,4),fps:[15,24,30].includes(Number(s.fps))?Number(s.fps):24,delay:bounded(s.delay,0,400,60),freeze:bounded(s.freeze,0,100,3),blocks:bounded(s.blocks,0,100,8),blackout:bounded(s.blackout,0,100,0),vary:s.vary===true};
+ return {enabled:s.enabled!==false,bitrate:bounded(s.bitrate,.25,12,4),delay:bounded(s.delay,0,400,60),freeze:bounded(s.freeze,0,100,3),blocks:bounded(s.blocks,0,100,8),blackout:bounded(s.blackout,0,100,0),vary:s.vary===true};
 }
-export function makeVideoPreview(source,display){
+export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
- let settings=normalizeVideoSettings(),worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastCapture=-Infinity,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,blockUntil=0,holes=[],lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
+ let settings=normalizeVideoSettings(),worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,blockUntil=0,holes=[],lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
  function clearQueue(){for(const e of queue)e.frame.close();queue=[]}
  function reset(){
-  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastCapture=-Infinity;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=blockUntil=0;holes=[];hasFrame=false;display.hidden=true;
+  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=blockUntil=0;holes=[];hasFrame=false;display.hidden=true;
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
   mode='starting';bitrate=Math.round(settings.bitrate*1e6);
   try{
@@ -26,16 +26,16 @@ export function makeVideoPreview(source,display){
     else if(m.type==='bytes')bytes+=m.bytes;
     else if(m.type==='decoded'){lastDecoded=performance.now();enqueue(m.frame,m.frame.timestamp/1000)}
    };
-   worker.postMessage({type:'init',generation:g,width:w,height:h,bitrate,fps:settings.fps});
+   worker.postMessage({type:'init',generation:g,width:w,height:h,bitrate,fps:renderFps});
   }catch{fallback()}
  }
  function fallback(){
-  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;mode='approx';lastCapture=-Infinity;lastDecoded=0;lastRate=performance.now();bytes=0;measured=0;
+  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;mode='approx';lastDecoded=0;lastRate=performance.now();bytes=0;measured=0;
  }
  function enqueue(frame,t){
   if(!settings.enabled){frame.close();return}
   queue.push({frame,t});queue.sort((a,b)=>a.t-b.t);
-  const limit=Math.min(18,Math.ceil(settings.delay*settings.fps/1000)+5);
+  const limit=Math.min(18,Math.ceil(settings.delay*renderFps/1000)+5);
   while(queue.length>limit)queue.shift().frame.close();
  }
  function resize(){
@@ -49,9 +49,6 @@ export function makeVideoPreview(source,display){
   resize();
   if(mode==='starting'){if(now-started>5000)fallback();return}
   if(mode==='avc'&&now-lastDecoded>3500){fallback()}
-  const interval=1000/settings.fps;
-  if(now-lastCapture<interval-.5)return;
-  const elapsed=now-lastCapture;lastCapture=Number.isFinite(elapsed)&&elapsed<interval*2?now-elapsed%interval:now;
   if(settings.vary&&now-lastRate>=8000){
    lastRate=now;bitrate=Math.round(settings.bitrate*1e6*(.65+.35*(.5+.5*Math.sin(now/12000))));
    if(mode==='avc')worker?.postMessage({type:'rate',generation,bitrate});
@@ -109,7 +106,7 @@ export function makeVideoPreview(source,display){
 export function installVideoSettings(preview){
  const key='sky.video.preview.v1',get=id=>document.getElementById(id);
  let s=normalizeVideoSettings();try{s=normalizeVideoSettings(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
- const dialog=get('videoSettings'),fields=['bitrate','fps','delay','freeze','blocks','blackout'];
+ const dialog=get('videoSettings'),fields=['bitrate','delay','freeze','blocks','blackout'];
  function fill(){get('videoEnabled').checked=s.enabled;get('videoVary').checked=s.vary;for(const k of fields)get('video_'+k).value=String(s[k]);}
  function apply(){const raw={enabled:get('videoEnabled').checked,vary:get('videoVary').checked};for(const k of fields)raw[k]=Number(get('video_'+k).value);s=normalizeVideoSettings(raw);preview.configure(s);try{localStorage.setItem(key,JSON.stringify(s))}catch{}}
  get('openVideoMenu').onclick=()=>{fill();dialog.showModal()};
