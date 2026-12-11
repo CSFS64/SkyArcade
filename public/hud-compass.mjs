@@ -24,8 +24,8 @@ export function makeCompass(root){
  const shaft=add(wind,'path',{d:''});
  const tip=add(wind,'path',{d:''});
  add(svg,'path',{d:'M90 72 L93 75 L93 86 L110 98 L110 103 L94 97 L94 108 L101 113 L101 117 L90 113 L79 117 L79 113 L86 108 L86 97 L70 103 L70 98 L87 86 L87 75 Z',fill:'currentColor'});
- add(svg,'path',{d:'M85 10 L90 16 L95 10',fill:'none',stroke:'currentColor','stroke-width':1.5});
- const headingText=add(svg,'text',{x:90,y:42,'text-anchor':'middle','font-size':10,fill:'currentColor','font-weight':600},'000°');
+ add(svg,'path',{d:'M86 25 L90 29 L94 25',fill:'none',stroke:'currentColor','stroke-width':1.5});
+ const headingText=add(svg,'text',{x:90,y:9,'text-anchor':'middle','font-size':10,fill:'currentColor','font-weight':600},'000°');
  const windText=add(svg,'text',{x:90,y:169,'text-anchor':'middle','font-size':11,fill:'#65bbf5','font-weight':600},'—');
  let from=0,speed=0,target=null,heading=0,first=true;
  function setWeather(w){
