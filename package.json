@@ -1,0 +1,21 @@
+{
+  "name": "sky-arcade",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "assets": "node scripts/fetch-art.mjs",
+    "test:fdm": "node scripts/check-fdm.mjs",
+    "world": "node scripts/world.mjs",
+    "clock": "node scripts/clock.mjs",
+    "assets:grounded": "node scripts/fetch-art.mjs --grounded"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}

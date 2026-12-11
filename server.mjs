@@ -1,0 +1,99 @@
+import {readClock,clockEpoch} from './world-clock-store.mjs';
+import { CivilianFDM } from './fdm.mjs';
+import { elevation, contains } from './public/world-pack.mjs';
+import { activePack, allowedAsset } from './world-store.mjs';
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, createHash } from 'node:crypto';
+import { mkdirSync, existsSync, createReadStream, statSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root=dirname(fileURLToPath(import.meta.url));
+const pack=activePack(root);
+const dbPath=resolve(process.env.SKY_DB || resolve(root,'data','sky.sqlite'));
+mkdirSync(dirname(dbPath),{recursive:true});
+const clockPath=resolve(process.env.SKY_CLOCK||resolve(dirname(dbPath),'world-clock.json'));
+let clockConfig={mode:'real'};
+const db=new DatabaseSync(dbPath);
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+CREATE TABLE IF NOT EXISTS players(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, name TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, qx REAL NOT NULL, qy REAL NOT NULL, qz REAL NOT NULL, qw REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS world(id INTEGER PRIMARY KEY CHECK(id=1), seed INTEGER NOT NULL, version INTEGER NOT NULL);
+INSERT OR IGNORE INTO world VALUES(1,27183,1);
+CREATE TABLE IF NOT EXISTS map_state(id INTEGER PRIMARY KEY CHECK(id=1), active_id TEXT NOT NULL);
+INSERT OR IGNORE INTO map_state VALUES(1,'island');
+CREATE TABLE IF NOT EXISTS map_positions(map_id TEXT NOT NULL, player_id TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL,z REAL NOT NULL,qx REAL NOT NULL,qy REAL NOT NULL,qz REAL NOT NULL,qw REAL NOT NULL,PRIMARY KEY(map_id,player_id));`);
+// Archive the previous map's positions transactionally; preserve tokens and other saves.
+const oldMap=db.prepare('SELECT active_id FROM map_state WHERE id=1').get().active_id;
+if(oldMap!==pack.id){db.exec('BEGIN IMMEDIATE');try{
+ db.prepare('INSERT OR REPLACE INTO map_positions SELECT ?,id,x,y,z,qx,qy,qz,qw FROM players').run(oldMap);
+ const prev=db.prepare('SELECT * FROM map_positions WHERE map_id=? AND player_id=?');
+ const update=db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?');
+ for(const row of db.prepare('SELECT id FROM players').all()){
+  const saved=prev.get(pack.id,row.id),s=saved&&contains(pack,saved.x,saved.z)?saved:{...pack.spawn,qx:0,qy:0,qz:0,qw:1};
+  update.run(s.x,s.y,s.z,s.qx,s.qy,s.qz,s.qw,row.id);
+ }
+ db.prepare('UPDATE map_state SET active_id=? WHERE id=1').run(pack.id);db.exec('COMMIT');
+ }catch(e){db.exec('ROLLBACK');throw e;}}
+
+const fdm=new CivilianFDM(); const flights=new Map();
+const live=new Map(); const timeout=120000; const colorList=[0xeca96e,0x83bce0,0xd1d78c,0xf09ea7,0xbba7ec];
+const publicPlayer=p=>({id:p.id,name:p.name,x:p.x,y:p.y,z:p.z,qx:p.qx,qy:p.qy,qz:p.qz,qw:p.qw,color:colorList[parseInt(p.id.slice(0,2),16)%colorList.length]});
+const lookup=db.prepare('SELECT * FROM players WHERE token=?');
+const legacy=db.prepare('SELECT seed,version FROM world WHERE id=1').get();
+const world={...pack,seed:pack.generator==='legacy-island-v1'?legacy.seed:pack.seed};
+world.revision=createHash('sha256').update(JSON.stringify(world)).digest('hex');
+const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
+async function readBody(req){let s='';for await(const b of req){s+=b;if(s.length>8192)throw Error('body too large');}return JSON.parse(s||'{}');}
+const active=()=>{const now=Date.now();for(const [id,p] of live)if(now-p.at>timeout)live.delete(id);return [...live.values()].map(p=>publicPlayer(p.player));};
+function mark(p){live.set(p.id,{player:p,at:Date.now()});}
+function valid(p){if(!p||!['x','y','z','qx','qy','qz','qw'].every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])))return false;let n=Math.hypot(p.qx,p.qy,p.qz,p.qw);return contains(world,p.x,p.z)&&p.y>=20&&p.y<=1400&&Math.abs(n-1)<0.02;}
+const routes={'/world-light.mjs':['public/world-light.mjs','text/javascript; charset=utf-8'],'/visual-lighting.mjs':['public/visual-lighting.mjs','text/javascript; charset=utf-8'],'/atmosphere.mjs':['public/atmosphere.mjs','text/javascript; charset=utf-8'],'/countryside-layout.mjs':['public/countryside-layout.mjs','text/javascript; charset=utf-8'],'/countryside-props.mjs':['public/countryside-props.mjs','text/javascript; charset=utf-8'],'/assets/landscape-art.js':['public/assets/landscape-art.js','text/javascript; charset=utf-8'],'/assets/landscape-worker.js':['public/assets/landscape-worker.js','text/javascript; charset=utf-8'],'/world-pack.mjs':['public/world-pack.mjs','text/javascript; charset=utf-8'],'/stream-terrain.mjs':['public/stream-terrain.mjs','text/javascript; charset=utf-8'],'/controller.mjs':['public/controller.mjs','text/javascript; charset=utf-8'],'/assets/tree-broad.png':['public/assets/tree-broad.png','image/png'],'/assets/tree-pine.png':['public/assets/tree-pine.png','image/png'],'/assets/tree-broad-top.png':['public/assets/tree-broad-top.png','image/png'],'/assets/tree-pine-top.png':['public/assets/tree-pine-top.png','image/png'],'/':['public/index.html','text/html; charset=utf-8'],'/main.mjs':['public/main.mjs','text/javascript; charset=utf-8'],'/terrain.mjs':['public/terrain.mjs','text/javascript; charset=utf-8'],'/scenery.mjs':['public/scenery.mjs','text/javascript; charset=utf-8'],'/style.css':['public/style.css','text/css; charset=utf-8'],'/vendor/Sky.js':['node_modules/three/examples/jsm/objects/Sky.js','text/javascript; charset=utf-8'],'/assets/island-art.jpg':['public/assets/island-art.jpg','image/jpeg'],'/assets/ground-diff.jpg':['public/assets/ground-diff.jpg','image/jpeg'],'/assets/ground-normal.jpg':['public/assets/ground-normal.jpg','image/jpeg'],'/assets/ground-rough.jpg':['public/assets/ground-rough.jpg','image/jpeg'],'/vendor/three.module.js':['node_modules/three/build/three.module.js','text/javascript; charset=utf-8'],'/vendor/three.core.js':['node_modules/three/build/three.core.js','text/javascript; charset=utf-8']};
+function toPose(v){const a=v.pitch/2,b=-v.heading/2,c=-v.bank/2, s1=Math.sin(a),s2=Math.sin(b),s3=Math.sin(c),c1=Math.cos(a),c2=Math.cos(b),c3=Math.cos(c);return {...v,qx:s1*c2*c3+c1*s2*s3,qy:c1*s2*c3-s1*c2*s3,qz:c1*c2*s3-s1*s2*c3,qw:c1*c2*c3+s1*s2*s3};}
+const save=db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?');
+function storePose(p,v){save.run(v.x,v.y,v.z,v.qx,v.qy,v.qz,v.qw,p.id);p=lookup.get(p.token);mark(p);return p;}
+const server=createServer(async(req,res)=>{try{
+ const path=new URL(req.url,'http://local').pathname;
+ if(path.startsWith('/api/')&&path!=='/api/health'&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
+ if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
+ if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),mode:clockConfig.mode});}
+ if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world});
+ if(req.method==='POST'&&path==='/api/join'){
+  const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
+  if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,world.spawn.x,world.spawn.y,world.spawn.z,0,0,0,1);p=lookup.get(token);}
+  mark(p);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active()});
+ }
+ if(req.method==='POST'&&path.startsWith('/api/civilian/')){
+  let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
+  const b=await readBody(req),now=performance.now();
+  if(path==='/api/civilian/begin'){
+   if(flights.get(p.id)?.busy)return json(res,409,{error:'flight busy'});
+   const entry={busy:true,last:now};flights.set(p.id,entry);
+   try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?world.spawn.x:p.x,z=reset?world.spawn.z:p.z,y=Math.max(reset?world.spawn.y:p.y,elevation(world,x,z)+100,350);
+    const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z}));storePose(p,v);entry.last=performance.now();entry.busy=false;return json(res,200,{state:v,peers:active()});}catch(e){flights.delete(p.id);return json(res,503,{error:e.message});}
+  }
+  if(path==='/api/civilian/step'){
+   const entry=flights.get(p.id);if(!entry||entry.busy)return json(res,409,{error:'flight not ready'});
+   const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
+   entry.busy=true;
+   try{const ticks=Math.max(1,Math.min(24,Math.round((now-entry.last)*.12)));entry.last=now;
+    const v=toPose(await fdm.call({op:'step',id:p.id,controls:c,ticks}));
+    if(!valid(v)||v.y<Math.max(20,elevation(world,v.x,v.z)+4)){flights.delete(p.id);return json(res,409,{error:'End of flight — press R to restart'});}
+    storePose(p,v);return json(res,200,{state:v,peers:active()});
+   }catch(e){flights.delete(p.id);return json(res,503,{error:e.message});}finally{entry.busy=false;}
+  }
+  return json(res,404,{error:'unknown civilian route'});
+ }
+ if(path==='/api/state' &&['GET','POST'].includes(req.method)){
+  let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
+  if(req.method==='POST'){if(flights.has(p.id))return json(res,409,{error:'Civilian simulation owns position'});const b=await readBody(req);if(!valid(b))return json(res,400,{error:'invalid avatar state'});db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?').run(b.x,b.y,b.z,b.qx,b.qy,b.qz,b.qw,p.id);p=lookup.get(p.token);}
+  mark(p);return json(res,200,{peers:active(),world});
+ }
+ if(req.method==='POST'&&path==='/api/leave'){let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}return json(res,200,{ok:true});}
+ if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){
+  const vendor=path.startsWith('/vendor/addons/'),prefix=vendor?'/vendor/addons/':'/assets/';const rel=path.slice(prefix.length);if(!/^[A-Za-z0-9_./-]+$/.test(rel)||rel.split('/').includes('..'))return json(res,404,{error:'not found'});const ext=rel.split('.').at(-1).toLowerCase();const types={js:'text/javascript; charset=utf-8',gltf:'model/gltf+json',bin:'application/octet-stream',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};if(!types[ext]||(vendor&&ext!=='js'))return json(res,404,{error:'not found'});const f=resolve(root,vendor?'node_modules/three/examples/jsm':'public/assets',rel);if(!existsSync(f)||!statSync(f).isFile())return json(res,404,{error:'asset not installed'});res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size});return createReadStream(f).pipe(res);
+ }
+ if(req.method==='GET'&&routes[path]){const [rel,type]=routes[path],f=resolve(root,rel);if(!existsSync(f))return json(res,path.startsWith('/assets/')?404:503,{error:path.startsWith('/assets/')?'Optional art not installed':'Run npm install first'});res.writeHead(200,{'Content-Type':type,'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
+ json(res,404,{error:'not found'});
+ }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
+const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(`Sky Arcade: http://${host}:${port}`));
+function stop(){fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);

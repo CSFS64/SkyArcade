@@ -1,0 +1,125 @@
+import * as THREE from '/vendor/three.module.js';
+import { CSM } from '/vendor/addons/csm/CSM.js';
+import { solarState } from './world-light.mjs';
+export function makeVisualLighting(scene,camera,renderer){
+ const hemi=new THREE.HemisphereLight(0xb9d2ed,0x77644b,.3);scene.add(hemi);
+ const csm=new CSM({camera,parent:scene,cascades:3,maxFar:5500,mode:'custom',customSplitsCallback:(n,near,far,out)=>out.push(450/far,1800/far,1),shadowMapSize:2048,shadowBias:-.000025,lightNear:1,lightFar:16000,lightMargin:5500,lightDirection:new THREE.Vector3(1,-1,1).normalize()});
+ csm.fade=true;
+ // r180's near cascade fade margin is quadratic and can be only a few metres.
+ // Broaden the overlap and enlarge the shadow frusta together.
+ const chunk=THREE.ShaderChunk.lights_fragment_begin;
+ const oldMargin='margin = 0.25 * pow( closestEdge, 2.0 );';
+ const widerFade=chunk.includes(oldMargin);
+ if(widerFade)THREE.ShaderChunk.lights_fragment_begin=chunk.replace(oldMargin,'margin = max( 0.04, 0.25 * pow( closestEdge, 2.0 ) );');
+ function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
+ updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=.12;l.shadow.radius=1.5;if(shadowDebug)l.shadow.intensity=0;}
+ const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
+ const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze}};
+ let lastShadow=-Infinity;
+ function register(){scene.traverse(o=>{if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct};
+ if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
+ if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
+ m.needsUpdate=true;}});}
+
+ function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient;hemi.color.set(0xaac6ed);hemi.groundColor.set(0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
+ // Keep the shadow cameras above the horizon during twilight, and keep shadow
+ // lights allocated at night so the shader light count does not change.
+ for(const l of csm.lights){l.color.copy(sunColor);l.intensity=s.sunIntensity;}
+ if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20)){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
+ return s;}
+ return {shared,update,register,resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
+}
+
+// Linear HDR scene output, with contact occlusion from the actual scene depth.
+// One full-resolution scene pass (no separate geometry/normal pre-pass).
+// The final pass applies tone mapping and display conversion exactly once.
+export const CONTACT_FRAGMENT = `
+ uniform sampler2D sceneColor;
+ uniform sampler2D sceneDepth;
+ uniform vec2 resolution;
+ uniform mat4 inverseProjection;
+ uniform float occlusionEnabled;
+ uniform float bounceEnabled;
+ varying vec2 screenUV;
+ vec3 viewPosition(vec2 uv, float d) {
+   vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
+   return v.xyz/v.w;
+ }
+ void main(){
+   vec3 color=texture2D(sceneColor,screenUV).rgb;
+   float depth=texture2D(sceneDepth,screenUV).r;
+   vec3 P=viewPosition(screenUV,min(depth,.9999999));
+   // The depth derivatives define the visible surface normal. Reject sky,
+   // distant terrain and discontinuities (e.g. an isolated tree silhouette).
+   vec3 dx=dFdx(P),dy=dFdy(P);
+   vec3 crossN=cross(dx,dy);
+   float nLen=length(crossN);
+   float z=max(1.0,-P.z);
+   float range=length(P);
+   if((occlusionEnabled>0.5 || bounceEnabled>0.5) && depth<.999999 && range<1100.0 && nLen>1e-7){
+     vec3 N=crossN/nLen;
+     if(dot(N,-P)<0.0)N=-N;
+     float radius=mix(2.8,10.0,smoothstep(35.0,380.0,range));
+     float px=clamp(radius*resolution.y/(2.0*z*inverseProjection[1][1]),2.0,34.0);
+     float occ=0.0;vec3 bounce=vec3(0.0);float bounceWeight=0.0;
+     float discontinuity=1.0-smoothstep(radius*.45,radius*1.6,max(length(dx),length(dy)));
+     for(int i=0;i<12;i++){
+       float fi=float(i);
+       float angle=fi*2.39996323;
+       float ring=sqrt((fi+.5)/12.0);
+       vec2 q=screenUV+vec2(cos(angle),sin(angle))*px*ring/resolution;
+       if(q.x<=0.0||q.y<=0.0||q.x>=1.0||q.y>=1.0)continue;
+       float d=texture2D(sceneDepth,q).r;
+       if(d>=.999999)continue;
+       vec3 delta=viewPosition(q,d)-P;
+       float dist=length(delta);
+       if(dist<.025||dist>radius*1.6)continue;
+       float horizon=max(0.0,dot(N,delta)/dist-.10);
+       float falloff=1.0-smoothstep(radius*.18,radius*1.6,dist);
+       occ+=horizon*falloff;
+       // Screen-space diffuse radiance transfer: only nearby visible surfaces
+       // above the receiver tangent plane contribute. This is a bounded
+       // approximation, not off-screen or multi-bounce global illumination.
+       if(bounceEnabled>.5&&horizon>.015){float weight=horizon*falloff;vec3 incoming=texture2D(sceneColor,q).rgb;bounce+=min(incoming,vec3(2.0))*weight;bounceWeight+=weight;}
+     }
+     float fade=1.0-smoothstep(420.0,1100.0,range);
+     float contact=clamp(occ/12.0*2.1,0.0,.48)*fade*discontinuity;
+     // A restrained contact term, not global exposure or saturation.
+     color*=1.0-contact*occlusionEnabled;
+     if(bounceEnabled>.5){vec3 incident=bounce/max(.10,bounceWeight);vec3 receiver=clamp(color*2.0,vec3(.03),vec3(.85));color+=incident*receiver*min(.22,bounceWeight/12.0*.65)*fade*discontinuity;}
+   }
+   gl_FragColor=vec4(max(color,vec3(0.0)),1.0);
+   #include <tonemapping_fragment>
+   #include <colorspace_fragment>
+ }`;
+export function makeSceneOutput(renderer){
+ const opts=new URLSearchParams(location.search);
+ const fallback={mode:'DIRECT',render:(scene,camera)=>renderer.render(scene,camera)};
+ if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
+ const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
+ // Keep the HDR scene at exactly the browser drawing-buffer size.
+ const target=new THREE.WebGLRenderTarget(Math.max(1,size.x),Math.max(1,size.y),{
+   type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,
+   magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false,samples:0});
+ target.texture.colorSpace=THREE.LinearSRGBColorSpace;
+ target.depthTexture=new THREE.DepthTexture(target.width,target.height,THREE.UnsignedIntType);
+ target.depthTexture.minFilter=target.depthTexture.magFilter=THREE.NearestFilter;
+ const prior=renderer.getRenderTarget();
+ try{renderer.setRenderTarget(target);const gl=renderer.getContext();if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('HDR framebuffer incomplete');}
+ catch(e){console.warn('Linear HDR unavailable; using direct rendering',e);target.dispose();return fallback;}
+ finally{renderer.setRenderTarget(prior);}
+ const passScene=new THREE.Scene(),passCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+ const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:opts.get('ao')==='0'?0:1},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
+ const material=new THREE.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,toneMapped:true,
+  vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
+ const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);quad.frustumCulled=false;passScene.add(quad);
+ const stats={triangles:0,calls:0};
+ return {mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,render(scene,camera){
+   renderer.getDrawingBufferSize(size);if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y);uniforms.resolution.value.copy(size);
+   uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);
+   renderer.setRenderTarget(target);try{renderer.render(scene,camera);Object.assign(stats,renderer.info.render);}finally{renderer.setRenderTarget(null);}
+   renderer.render(passScene,passCamera);
+ }};
+}

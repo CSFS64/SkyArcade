@@ -1,0 +1,25 @@
+node_modules/
+data/
+
+public/assets/*.jpg
+public/assets/*.tmp
+.venv/
+public/assets/models/
+public/assets/.scenery-ready
+__pycache__/
+# Additional exclusions
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.zip
+*.7z
+*.log
+*.bak
+*.key
+*.pem
+.cache/
+backups/

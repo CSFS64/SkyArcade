@@ -1,0 +1,21 @@
+{
+  "id": "temperate-plains",
+  "name": "Temperate Plains",
+  "version": 1,
+  "generator": "fictional-rolling-v1",
+  "seed": 47183,
+  "tileSize": 2000,
+  "bounds": {
+    "minX": -12,
+    "maxX": 12,
+    "minZ": -12,
+    "maxZ": 12
+  },
+  "spawn": {
+    "x": 0,
+    "z": 900,
+    "y": 420
+  },
+  "edits": [],
+  "tiles": {}
+}

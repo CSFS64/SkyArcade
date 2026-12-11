@@ -1,0 +1,7 @@
+{
+  "id": "island", "name": "Legacy Island", "version": 1,
+  "generator": "legacy-island-v1", "seed": 27183, "tileSize": 1000,
+  "bounds": {"minX": -5, "maxX": 4, "minZ": -5, "maxZ": 4},
+  "spawn": {"x": 0, "z": 900, "y": 420},
+  "edits": [], "tiles": {}
+}

@@ -1,0 +1,20 @@
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import {resolve,dirname,join,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const base=fileURLToPath(new URL('../public/assets/',import.meta.url));
+const agent={'User-Agent':'SkyArcadeCivilian/0.5 (local scenery installer)'};
+async function get(url){const r=await fetch(url,{headers:agent,signal:AbortSignal.timeout(180000)});if(!r.ok)throw Error(`${r.status} ${url}`);return r;}
+async function download(file,target){const u=new URL(file.url);if(u.protocol!=='https:'||!['dl.polyhaven.org','raw.githubusercontent.com'].includes(u.hostname))throw Error('Unapproved asset host');const valid=b=>b&&b.length>100&&(!file.md5||createHash('md5').update(b).digest('hex')===file.md5)&&(!file.size||file.size===b.length);let bytes;try{bytes=await readFile(target);}catch{}if(valid(bytes)){console.log('Cached',target);return;}bytes=Buffer.from(await(await get(u.href)).arrayBuffer());if(!valid(bytes))throw Error('Invalid download '+target);await mkdir(dirname(target),{recursive:true});await writeFile(target+'.tmp',bytes);await rename(target+'.tmp',target);console.log('Installed',target);}
+async function files(id){const raw=await(await get('https://api.polyhaven.com/files/'+id)).json();const info=raw.data??raw;if(!info||typeof info!=='object')throw Error('Invalid asset metadata: '+id);console.log('Asset',id,'channels:',Object.keys(info).join(', '));return info;}
+function choose(info,keys,formats,resolutions){for(const key of keys){const actual=Object.keys(info).find(k=>k.toLowerCase()===key.toLowerCase());const group=info[actual];for(const res of resolutions)for(const fmt of formats){const f=group?.[res]?.[fmt];if(f?.url)return f;}}return null;}
+async function model(id){const info=await files(id);const f=choose(info,['gltf'],['gltf'],['1k','2k','4k']);if(!f)throw Error('No glTF: '+id+'; channels: '+Object.keys(info).join(', '));const dir=resolve(base,'models',id);await download(f,join(dir,'tree.gltf'));for(const [p,item] of Object.entries(f.include||{})){const dest=resolve(dir,p);if(!dest.startsWith(dir+sep))throw Error('Bad dependency path');await download(item,dest);}const gltf=JSON.parse(await readFile(join(dir,'tree.gltf'),'utf8'));for(const item of [...(gltf.buffers||[]),...(gltf.images||[])])if(item.uri&&!item.uri.startsWith('data:'))await readFile(resolve(dir,decodeURIComponent(item.uri)));}
+async function terrain(){const id='aerial_grass_rock',info=await files(id);for(const [keys,name] of [[['Diffuse','diff','BaseColor'],'ground-diff.jpg'],[['nor_gl'],'ground-normal.jpg']]){const f=choose(info,keys,['jpg','jpeg'],['2k','1k','4k']);if(!f)throw Error(id+': no JPG for '+keys.join('/')+'; channels: '+Object.keys(info).join(', '));await download(f,join(base,name));}}
+async function grounded(){
+ const items={asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',forest:'forest_floor',rock:'rocky_terrain'};let failures=0;
+ for(const [name,id] of Object.entries(items)){try{const info=await files(id),f=choose(info,['Diffuse','diff','BaseColor'],['jpg','jpeg'],['2k','1k','4k','8k']);if(!f)throw Error('No supported diffuse channel');await download(f,join(base,'surfaces',name+'.jpg'));}catch(e){console.error(id+': '+e.message);failures++;}}
+ try{await model('grass_medium_01');}catch(e){console.error('grass_medium_01: '+e.message);failures++;}
+ if(failures){console.error(`${failures} optional asset(s) failed; retry this command. Existing assets are preserved.`);process.exitCode=1;}else console.log('Grounded CC0 surfaces and grass installed.');
+}
+if(process.argv.includes('--grounded'))await grounded();else{await mkdir(base,{recursive:true});try{await terrain();await model('pine_tree_01');await model('tree_small_02');await download({url:'https://raw.githubusercontent.com/mrdoob/three.js/r180/examples/textures/waternormals.jpg'},join(base,'waternormals.jpg'));console.log('Mature scenery assets installed.');}catch(e){console.error(e.message);process.exitCode=1;}
+}

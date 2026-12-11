@@ -1,0 +1,81 @@
+import * as THREE from '/vendor/three.module.js';
+import { makeCountryside, makeGroundCover } from './countryside-props.mjs';
+import { tileMesh, visibleTiles, tileURL } from './world-pack.mjs';
+// Streaming is independent of the simulation loop. Geometry is limited to the
+// current 9x9 tile window; custom textures are released when the tile leaves it.
+export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,surfaces={},grass=null){
+ const loader=new THREE.TextureLoader(),loaded=new Map(),pending=new Map();let wanted=new Map(),queue=[],lastCenter='',disposed=false,failures=0;
+ const countryside=makeCountryside(scene,world,surfaces),cover=makeGroundCover(scene,world,grass);
+ // A single background worker keeps texture generation off the render thread.
+ let worker=null,serial=0;const jobs=new Map();
+ function stopArt(reason){worker?.terminate();worker=null;for(const j of jobs.values()){clearTimeout(j.timer);j.reject(Error(reason));}jobs.clear();}
+ function art(t){return new Promise((resolve,reject)=>{try{if(!worker){worker=new Worker('/assets/landscape-worker.js',{type:'module'});worker.onmessage=({data})=>{const j=jobs.get(data.id);if(!j)return;jobs.delete(data.id);clearTimeout(j.timer);if(data.error)j.reject(Error(data.error));else j.resolve(data);};worker.onerror=e=>stopArt(e.message||'Landscape worker failed');worker.onmessageerror=()=>stopArt('Landscape worker message failed');}const id=++serial;const timer=setTimeout(()=>stopArt('Landscape texture timeout'),45000);jobs.set(id,{resolve,reject,timer});worker.postMessage({id,world,x:t.x,z:t.z,lod:t.lod});}catch(e){stopArt(String(e));reject(e);}});}
+ function applyArt(e,tex){tex.colorSpace=THREE.SRGBColorSpace;tex.generateMipmaps=true;tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());if(e.tex&&e.tex!==tex)e.tex.dispose();e.tex=tex;e.mesh.material.map=tex;e.mesh.material.vertexColors=false;e.mesh.material.needsUpdate=true;}
+ const blankMask=new THREE.DataTexture(new Uint8Array([0,0,0,0]),1,1,THREE.RGBAFormat);blankMask.needsUpdate=true;
+ function applyMask(e,tex){if(e.maskTex&&e.maskTex!==tex)e.maskTex.dispose();e.maskTex=tex;if(tex){tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());tex.needsUpdate=true;}e.mesh.material.userData.surfaceMask.value=tex||blankMask;e.mesh.material.userData.maskReady.value=tex?1:0;}
+ const repeats=Math.max(1,Math.round(world.tileSize/28));normal.repeat.set(repeats,repeats);
+ const material=()=>{const m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,normalMap:normal,normalScale:new THREE.Vector2(.88,.88),envMapIntensity:.07,side:THREE.DoubleSide});
+ m.userData.surfaceMask={value:blankMask};m.userData.maskReady={value:0};
+ m.onBeforeCompile=s=>{s.uniforms.surfaceMask=m.userData.surfaceMask;s.uniforms.maskReady=m.userData.maskReady;
+ for(const key of ['asphalt','concrete','gravel','dirt','forest','rock'])s.uniforms['photo_'+key]={value:surfaces[key]||detail};s.uniforms.photoRoadReady={value:new THREE.Vector4(...['asphalt','concrete','gravel','dirt'].map(k=>surfaces[k]?1:0))};s.uniforms.photoGroundReady={value:new THREE.Vector2(surfaces.forest?1:0,surfaces.rock?1:0)};s.uniforms.groundDetail={value:detail};s.uniforms.cloudTime=weather.time;s.uniforms.solarDirection=weather.light.direction;s.uniforms.solarDirect=weather.light.direct;s.vertexShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform float cloudTime; uniform vec3 solarDirection; uniform float solarDirect;\n'+weather.glsl+s.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
+ tileWorld=(modelMatrix*vec4(transformed,1.0)).xyz; surfaceUV=uv; terrainNormal=normalize(mat3(modelMatrix)*normal);
+ vec2 cloudHit=tileWorld.xz+max(0.0,2200.0-tileWorld.y)*solarDirection.xz/max(.08,solarDirection.y);
+ groundCloudShade=1.0-.16*solarDirect*cloudOpacity(skyCloudFbm(cloudCoord(cloudHit,cloudTime)));`);s.fragmentShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform sampler2D groundDetail; uniform sampler2D surfaceMask; uniform float maskReady; uniform vec4 photoRoadReady; uniform vec2 photoGroundReady; uniform sampler2D photo_asphalt; uniform sampler2D photo_concrete; uniform sampler2D photo_gravel; uniform sampler2D photo_dirt; uniform sampler2D photo_forest; uniform sampler2D photo_rock;\n'+s.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+ vec2 d=tileWorld.xz/28.0;vec3 a=texture2D(groundDetail,d).rgb;vec3 b=texture2D(groundDetail,mat2(.8,-.6,.6,.8)*d*.61+vec2(.37,.11)).rgb;vec3 c=texture2D(groundDetail,mat2(.6,.8,-.8,.6)*d*2.13+vec2(.72,.21)).rgb;
+ vec4 surfaceWeights=texture2D(surfaceMask,surfaceUV);
+ vec3 v=clamp((a*.44+b*.34+c*.22)*3.1,vec3(.48),vec3(1.72));
+ float w=1.0-smoothstep(450.0,2200.0,length(vViewPosition));
+ float grit=clamp(dot(c,vec3(.299,.587,.114))*3.2,.55,1.48);
+ vec3 soilDetail=mix(v,vec3(grit)*vec3(1.04,.98,.91),surfaceWeights.r*.65);
+ vec3 roadDetail=mix(vec3(.92),vec3(grit),.42);
+ vec3 detailColor=mix(soilDetail,roadDetail,surfaceWeights.g);
+ detailColor=mix(detailColor,vec3(.80,.85,.73)*v,surfaceWeights.a*.30);
+ diffuseColor.rgb*=mix(vec3(1.0),detailColor,w*.87);
+ // Fine roadside gravel and darker forest-floor patches, not fake directional shadows.
+ diffuseColor.rgb*=1.0-.14*surfaceWeights.a*w*(1.0-grit*.65);
+ // Photographic surface layers. All masks are continuous in world space.
+ float nearPhoto=1.0-smoothstep(120.0,900.0,length(vViewPosition));
+ vec2 uvPhoto=tileWorld.xz/4.0;
+ float type=surfaceWeights.r*3.0;
+ vec3 asphalt=mix(diffuseColor.rgb,texture2D(photo_asphalt,uvPhoto).rgb,photoRoadReady.x);
+ vec3 concrete=mix(diffuseColor.rgb,texture2D(photo_concrete,uvPhoto*.75).rgb,photoRoadReady.y);
+ vec3 gravel=mix(diffuseColor.rgb,texture2D(photo_gravel,uvPhoto*1.15).rgb,photoRoadReady.z);
+ vec3 dirt=mix(diffuseColor.rgb,texture2D(photo_dirt,uvPhoto*.80).rgb,photoRoadReady.w);
+ vec3 roadPhoto=mix(asphalt,concrete,clamp(type,0.0,1.0));
+ roadPhoto=mix(roadPhoto,gravel,clamp(type-1.0,0.0,1.0));
+ roadPhoto=mix(roadPhoto,dirt,clamp(type-2.0,0.0,1.0));
+ float roadCore=surfaceWeights.g;
+ float shoulder=max(0.0,surfaceWeights.b-roadCore);
+ diffuseColor.rgb=mix(diffuseColor.rgb,mix(dirt,gravel,.35),nearPhoto*shoulder*.72);
+ diffuseColor.rgb=mix(diffuseColor.rgb,roadPhoto,nearPhoto*roadCore*.92);
+ diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(photo_forest,uvPhoto).rgb,nearPhoto*surfaceWeights.a*.67*photoGroundReady.x);
+ float slope=1.0-clamp(normalize(terrainNormal).y,0.0,1.0);
+ float rockPatch=.5+.25*sin(tileWorld.x*.038+sin(tileWorld.z*.021))+.25*sin(tileWorld.z*.054+tileWorld.x*.017);
+ float rock=smoothstep(.012,.056,slope+rockPatch*.012)*smoothstep(.30,.74,rockPatch)*(1.0-roadCore)*(1.0-surfaceWeights.a)*maskReady;
+ vec3 rockColor=mix(vec3(.15,.14,.12),texture2D(photo_rock,uvPhoto*.55).rgb,nearPhoto*photoGroundReady.y);
+ diffuseColor.rgb=mix(diffuseColor.rgb,rockColor,rock*.84);`) .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+ vec4 materialWeights=texture2D(surfaceMask,surfaceUV);
+ roughnessFactor=mix(.93,.86,materialWeights.r);
+ roughnessFactor=mix(roughnessFactor,.77,materialWeights.g);
+ roughnessFactor=clamp(roughnessFactor+.10*materialWeights.b-.12*texture2D(groundDetail,tileWorld.xz/28.0).r,.66,1.0);`).replace('#include <normal_fragment_maps>',`vec3 baseNormalAA=normal;
+#include <normal_fragment_maps>
+normal=normalize(mix(baseNormalAA,normal,1.0-smoothstep(280.0,1700.0,length(vViewPosition))));`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+ // Interpolated cloud shade calculated in the vertex stage.
+ reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v3-aa';return m;};
+ const key=t=>`${t.x},${t.z}`;
+ function drop(k){const e=loaded.get(k);if(!e)return;forest.drop(k);countryside.drop(k);scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();e.tex?.dispose();e.maskTex?.dispose();loaded.delete(k);}
+ function build(t){const data=tileMesh(world,t.x,t.z,t.lod),g=new THREE.BufferGeometry();for(const [name,values,size] of [['position',data.positions,3],['normal',data.normals,3],['color',data.colors,3],['uv',data.uv,2]])g.setAttribute(name,new THREE.Float32BufferAttribute(values,size));g.setIndex(data.indices);g.computeBoundingSphere();const m=material(),mesh=new THREE.Mesh(g,m);mesh.receiveShadow=true;mesh.castShadow=t.lod<=1;mesh.position.set(t.x*world.tileSize,0,t.z*world.tileSize);return {mesh,t};}
+ async function add(t){const k=key(t),old=loaded.get(k),e=build(t);if(old){if(old.tex){const held=old.tex;old.tex=null;applyArt(e,held);e.custom=old.custom;if(old.maskTex){const heldMask=old.maskTex;old.maskTex=null;applyMask(e,heldMask);}}drop(k);}scene.add(e.mesh);loaded.set(k,e);countryside.add(k,t);
+  const url=tileURL(world,t.x,t.z,'albedo');
+  if(url&&!e.custom){try{const tex=await loader.loadAsync(url);if(disposed||loaded.get(k)!==e){tex.dispose();return;}applyArt(e,tex);applyMask(e,null);e.custom=true;}catch(err){failures++;console.warn('Tile albedo unavailable',k,err);}}
+  if(!e.custom&&!disposed&&loaded.get(k)===e){try{const result=await art(t);if(disposed||loaded.get(k)!==e)return;const tex=new THREE.DataTexture(result.bytes,result.width,result.height,THREE.RGBAFormat);tex.magFilter=THREE.LinearFilter;tex.minFilter=THREE.LinearMipmapLinearFilter;tex.generateMipmaps=true;tex.flipY=false;tex.needsUpdate=true;applyArt(e,tex);if(result.mask){const maskTex=new THREE.DataTexture(result.mask,result.maskSize,result.maskSize,THREE.RGBAFormat);maskTex.magFilter=THREE.LinearFilter;maskTex.minFilter=THREE.LinearMipmapLinearFilter;maskTex.generateMipmaps=true;maskTex.needsUpdate=true;applyMask(e,maskTex);}}catch(err){failures++;console.warn('Synthetic tile art unavailable',k,err);}}
+  if(disposed||loaded.get(k)!==e)return;
+  let mask=null;const maskURL=tileURL(world,t.x,t.z,'vegetation');if(maskURL){try{const tex=await loader.loadAsync(maskURL);try{const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(tex.image,0,0,128,128);const data=ctx.getImageData(0,0,128,128).data;mask=(u,v)=>data[(Math.min(127,Math.floor(v*128))*128+Math.min(127,Math.floor(u*128)))*4]/255;}finally{tex.dispose();}}catch(err){failures++;console.warn('Tile vegetation mask unavailable',k,err);}}
+  if(!disposed&&loaded.get(k)===e)forest.add(k,t,mask);
+ }
+ function reconcile(x,z){const center=`${Math.floor(x/world.tileSize)},${Math.floor(z/world.tileSize)}`;if(center===lastCenter)return;lastCenter=center;const list=visibleTiles(world,x,z);wanted=new Map(list.map(t=>[key(t),t]));for(const k of loaded.keys())if(!wanted.has(k))drop(k);queue=list.filter(t=>loaded.get(key(t))?.t.lod!==t.lod);}
+ function pump(limit=1){for(let i=0;i<limit&&pending.size<2&&queue.length;i++){const t=queue.shift(),k=key(t);if(wanted.get(k)?.lod!==t.lod||pending.has(k)||loaded.get(k)?.t.lod===t.lod)continue;const job=add(t).catch(err=>{failures++;console.error('Tile failed',k,err);}).finally(()=>{pending.delete(k);const next=wanted.get(k);if(next&&next.lod!==t.lod&&loaded.get(k)?.t.lod!==next.lod)queue.push(next);});pending.set(k,job);}}
+ return {async initialize(x,z){reconcile(x,z); // Load spawn's 3x3 neighborhood before enabling controls.
+  const near=queue.filter(t=>t.lod===0);queue=queue.filter(t=>t.lod!==0);for(const t of near)await add(t);},
+  update(camera,seconds){reconcile(camera.position.x,camera.position.z);pump();forest.update(camera,seconds);cover.update(camera);},stats(){return {tiles:loaded.size,pending:pending.size+queue.length,failures,trees:forest.total,near:forest.nearby,hamlets:countryside.count,groundCover:cover.count};},dispose(){disposed=true;stopArt('Landscape disposed');queue=[];wanted.clear();for(const k of [...loaded.keys()])drop(k);forest.dispose();countryside.dispose();cover.dispose();blankMask.dispose();for(const t of Object.values(surfaces))t.dispose();}};
+}
