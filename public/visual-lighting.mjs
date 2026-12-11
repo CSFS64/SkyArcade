@@ -42,6 +42,15 @@ export const CONTACT_FRAGMENT = `
  uniform mat4 inverseProjection;
  uniform float occlusionEnabled;
  uniform float bounceEnabled;
+ uniform float gradeEnabled;
+ uniform float gradeExposure;
+ uniform float gradeContrast;
+ uniform float gradeSaturation;
+ uniform float gradeWarmth;
+ uniform float gradeVignette;
+ uniform float gradeGrain;
+ uniform float gradeSharpness;
+ uniform float gradeTime;
  varying vec2 screenUV;
  vec3 viewPosition(vec2 uv, float d) {
    vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
@@ -90,13 +99,33 @@ export const CONTACT_FRAGMENT = `
      color*=1.0-contact*occlusionEnabled;
      if(bounceEnabled>.5){vec3 incident=bounce/max(.10,bounceWeight);vec3 receiver=clamp(color*2.0,vec3(.03),vec3(.85));color+=incident*receiver*min(.22,bounceWeight/12.0*.65)*fade*discontinuity;}
    }
+   if(gradeEnabled>.5){
+     if(gradeSharpness>0.001){
+       vec2 px=1.0/resolution;
+       vec3 center=texture2D(sceneColor,screenUV).rgb;
+       vec3 neighbors=(texture2D(sceneColor,screenUV+vec2(px.x,0.0)).rgb+texture2D(sceneColor,screenUV-vec2(px.x,0.0)).rgb+texture2D(sceneColor,screenUV+vec2(0.0,px.y)).rgb+texture2D(sceneColor,screenUV-vec2(0.0,px.y)).rgb)*.25;
+       color+=clamp(center-neighbors,vec3(-.10),vec3(.10))*gradeSharpness;
+     }
+     color*=exp2(gradeExposure)*vec3(1.0+gradeWarmth*.10,1.0,1.0-gradeWarmth*.10);
+   }
    gl_FragColor=vec4(max(color,vec3(0.0)),1.0);
    #include <tonemapping_fragment>
+   if(gradeEnabled>.5){
+     vec3 rgb=clamp(gl_FragColor.rgb,0.0,1.0);
+     float luma=dot(rgb,vec3(.2126,.7152,.0722));
+     rgb=mix(vec3(luma),rgb,gradeSaturation);
+     rgb=(rgb-.18)*gradeContrast+.18;
+     vec2 xy=screenUV*2.0-1.0;
+     rgb*=1.0-gradeVignette*smoothstep(.38,1.7,dot(xy,xy));
+     float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+gradeTime)*43758.5453)-.5;
+     rgb+=grain*gradeGrain*.025;
+     gl_FragColor.rgb=clamp(rgb,0.0,1.0);
+   }
    #include <colorspace_fragment>
  }`;
 export function makeSceneOutput(renderer){
  const opts=new URLSearchParams(location.search);
- const fallback={mode:'DIRECT',render:(scene,camera)=>renderer.render(scene,camera)};
+ const fallback={mode:'DIRECT',gradeSupported:false,setGrade(){},render:(scene,camera)=>renderer.render(scene,camera)};
  if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
  const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
  // Keep the HDR scene at exactly the browser drawing-buffer size.
@@ -112,11 +141,18 @@ export function makeSceneOutput(renderer){
  finally{renderer.setRenderTarget(prior);}
  const passScene=new THREE.Scene(),passCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
  const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:opts.get('ao')==='0'?0:1},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
+ Object.assign(uniforms,{gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeTime:{value:0}});
  const material=new THREE.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,toneMapped:true,
   vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
  const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);quad.frustumCulled=false;passScene.add(quad);
  const stats={triangles:0,calls:0};
- return {mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,render(scene,camera){
+ return {mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
+   uniforms.gradeEnabled.value=s.enabled?1:0;
+   uniforms.gradeExposure.value=s.exposure;uniforms.gradeContrast.value=s.contrast;
+   uniforms.gradeSaturation.value=s.saturation;uniforms.gradeWarmth.value=s.warmth;
+   uniforms.gradeVignette.value=s.vignette;uniforms.gradeGrain.value=s.grain;
+   uniforms.gradeSharpness.value=s.sharpness;uniforms.gradeTime.value=(now%60000)*.01;
+ },render(scene,camera){
    renderer.getDrawingBufferSize(size);if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y);uniforms.resolution.value.copy(size);
    uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);
    renderer.setRenderTarget(target);try{renderer.render(scene,camera);Object.assign(stats,renderer.info.render);}finally{renderer.setRenderTarget(null);}
