@@ -26,7 +26,7 @@ export function makeVisualLighting(scene,camera,renderer){
   shader.uniforms.monoArt=shared.monoArt;
   shader.uniforms.printMap=m.userData.printMap;
   shader.uniforms.printReady=m.userData.printReady;
-  shader.fragmentShader='uniform float monoArt; uniform sampler2D printMap; uniform float printReady;\\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+  shader.fragmentShader='uniform float monoArt; uniform sampler2D printMap; uniform float printReady;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
    if(monoArt>.5 && printReady>.5){
     float ink=texture2D(printMap,surfaceUV).r;
     // Keep the ordinary illustrated surface detail and shading. The separate
