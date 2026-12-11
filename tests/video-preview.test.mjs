@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults} from '../public/video-preview.mjs';
+import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
@@ -24,4 +24,12 @@ test('legacy video FPS preference is ignored and no second capture clock exists'
  assert.match(read('public/main.mjs'),/makeVideoPreview\(canvas,\$\('videoView'\),renderLimit\)/);
  assert.doesNotMatch(read('public/video-preview.mjs'),/settings\.fps|lastCapture/);
  assert.doesNotMatch(read('public/index.html'),/id="video_fps"/);
+});
+
+test('optional image grade is bounded and defaults are stable',()=>{
+ assert.deepEqual(normalizeGrade(),{...gradeDefaults});
+ assert.deepEqual(normalizeGrade({enabled:false,exposure:99,contrast:-2,saturation:10,warmth:-8,vignette:4,grain:-1,sharpness:2}),{enabled:false,exposure:1,contrast:.8,saturation:1.5,warmth:-1,vignette:.25,grain:0,sharpness:.6});
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ assert.match(read('public/main.mjs'),/sceneOutput\.setGrade\(grade\.settings\(\),now\);sceneOutput\.render/);
+ for(const id of ['gradeSettings','gradeEnabled','grade_exposure','grade_contrast','grade_saturation','grade_warmth','grade_vignette','grade_grain','grade_sharpness','videoDiagnostics'])assert.ok(read('public/index.html').includes('id="'+id+'"'));
 });
