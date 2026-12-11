@@ -49,8 +49,9 @@ export function makeVideoPreview(source,display){
   resize();
   if(mode==='starting'){if(now-started>5000)fallback();return}
   if(mode==='avc'&&now-lastDecoded>3500){fallback()}
-  if(now-lastCapture<1000/settings.fps-.5)return;
-  lastCapture=now;
+  const interval=1000/settings.fps;
+  if(now-lastCapture<interval-.5)return;
+  const elapsed=now-lastCapture;lastCapture=Number.isFinite(elapsed)&&elapsed<interval*2?now-elapsed%interval:now;
   if(settings.vary&&now-lastRate>=8000){
    lastRate=now;bitrate=Math.round(settings.bitrate*1e6*(.65+.35*(.5+.5*Math.sin(now/12000))));
    if(mode==='avc')worker?.postMessage({type:'rate',generation,bitrate});
@@ -73,7 +74,7 @@ export function makeVideoPreview(source,display){
   }
  }
  function present(now){
-  if(!settings.enabled||!ctx)return;
+  if(!settings.enabled||!ctx||mode==='raw'||mode==='starting')return;
   if(now-rateStart>=1000){measured=bytes*8/(now-rateStart)/1000;bytes=0;rateStart=now}
   if(now-lastEffect>=500){
    lastEffect=now;
