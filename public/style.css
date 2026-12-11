@@ -44,3 +44,6 @@ body.hud-editing #overlay{display:none}
 
 /* Lightweight static menu and OSD preview. */
 #overlay section{padding:24px;box-shadow:none}#overlay h1{font-size:29px;margin-bottom:18px}#overlay label{margin:14px 0}#overlay small{display:block;line-height:1.5}#overlay #message:empty,#settingsStatus:empty{display:none}.menu-actions{display:flex;gap:8px}.menu-actions button{flex:1}#controllerSettings [hidden]{display:none!important}body.menu-open:not(.hud-editing) #telemetryPanel,body.menu-open:not(.hud-editing) header,body.menu-open:not(.hud-editing) #help{visibility:hidden}body.menu-open #view,body.menu-open #videoView{visibility:hidden}body.hud-editing #endFrame{visibility:hidden}#hudEditToolbar button:disabled{cursor:default}#hudEditToolbar{width:max-content}#hudEditToolbar small{white-space:normal}
+
+/* A flight menu overlays the live scene without expensive backdrop blur. */
+body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu #videoView{visibility:visible}body.live-menu:not(.hud-editing) #telemetryPanel{visibility:visible}body.live-menu dialog::backdrop{background:#07101955}
