@@ -48,3 +48,5 @@ test('host presentation disables retired effects and ignores legacy local settin
  const module=readFileSync(new URL('../public/video-preview.mjs',import.meta.url),'utf8');
  assert.doesNotMatch(module,/localStorage/);
 });
+
+test('menus skip expensive local presentation while the multiplayer timer remains independent',()=>{const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');const main=read('public/main.mjs'),html=read('public/index.html'),css=read('public/style.css');assert.ok(main.includes('if(paused&&!hudLayout.active&&!endCapture)return'));assert.ok(main.includes('joined&&!paused&&!document.hidden&&endAt===null'));assert.ok(main.includes('if(v){videoPreview.suspend()'));assert.ok(main.includes('netTimer=setInterval(network,50)'));assert.ok(!css.includes('backdrop-filter:blur'));for(const id of ['mouseOptions','keyboardOptions','gamepadOptions','hudCenterX','hudCenterY'])assert.ok(html.includes('id="'+id+'"'));});
