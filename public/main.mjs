@@ -84,7 +84,10 @@ function showPad(){
  const p=selectedPad(),label=prefs.mode==='mouse'?'鼠标':prefs.mode==='keyboard'?'键盘':p?'手柄已连接':'未检测到手柄';
  const v=n=>Number.isFinite(n)?n.toFixed(2):'--';
  const raw=p?Array.from(p.axes,(n,i)=>'轴'+i+': '+v(n)).join('  '):'未检测到手柄';
- writeText('pad',label);writeText('padDiagnostic',raw);
+ writeText('pad',label);
+ const padStatus=$('padDiagnostic'),state=p?'ready':'waiting';
+ if(padStatus.dataset.state!==state)padStatus.dataset.state=state;
+ writeText('padDiagnostic',p?'手柄已连接':'未检测到手柄，若使用手柄，请晃动摇杆');
  if(dialog.open&&prefs.mode==='gamepad'){
   writeText('rawAxes',raw);writeText('rawButtons',p?Array.from(p.buttons,(b,i)=>b.value>.1?'键'+i+': '+v(b.value):'').filter(Boolean).join('  ')||'无':'无');
   writeText('mappedAxes',['roll','pitch','yaw'].map((k,i)=>['横滚','俯仰','偏航'][i]+' '+v(readAxis(p,prefs[k],prefs.deadzone))).join('  |  '));
