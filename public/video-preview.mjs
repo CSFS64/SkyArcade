@@ -251,7 +251,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
    const displayedAt=performance.now();
    display.hidden=false;hasFrame=true;lastDisplayedT=next.t;lastDisplayedAt=displayedAt;presented++;ageSum+=Math.max(0,displayedAt-next.t);displayWaitSum+=Math.max(0,displayedAt-next.readyAt);
    if(previousPresent){intervalSum+=now-previousPresent;intervals++}previousPresent=now;
-  }catch{display.hidden=true;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;try{ctx.restore()}catch{}}
+  }catch{display.hidden=true;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;try{ctx.restore()}catch{}if(localProfile?.requireAvc)fallback()}
   finally{next.frame.close()}
  }
  function label(){if(!settings.enabled||mode==='raw')return '原始';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return '画面效果';return '画面加载中…'}
