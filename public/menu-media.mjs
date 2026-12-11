@@ -6,7 +6,7 @@ const installed=new WeakMap();
 export function installMenuMedia(doc=document,store=null){
  if(installed.has(doc))return installed.get(doc);
  const video=doc.getElementById('menuBackground'),audio=doc.getElementById('menuMusic'),slider=doc.getElementById('menuVolume'),mute=doc.getElementById('menuMute'),output=doc.getElementById('menuVolumeValue');
- const key='sky.menu.audio.v1';let prefs=normalizeMenuAudio(),visible=true,blocked=false,videoFailed=false,audioFailed=false,pending=null;
+ const key='sky.menu.audio.v1';let prefs=normalizeMenuAudio(),visible=true,blocked=false,videoFailed=false,audioFailed=false,pending=null,gain=1,fadeTimer=null,finishFade=null;
  try{store=store??localStorage;prefs=normalizeMenuAudio(JSON.parse(store.getItem(key)||'{}'));}catch{}
  const reduced=()=>globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches===true;
  function updateControls(){
@@ -29,7 +29,7 @@ export function installMenuMedia(doc=document,store=null){
   }catch{pending=null;blocked=wantsAudio();}
  }
  function sync(gesture=false){
-  audio.volume=prefs.volume;audio.muted=prefs.muted;
+  audio.volume=prefs.volume*gain;audio.muted=prefs.muted;
   if(active()&&!videoFailed&&!reduced())playVideo();else video.pause();
   if(wantsAudio())playAudio(gesture);else{pending=null;audio.pause();}
   updateControls();
@@ -37,7 +37,7 @@ export function installMenuMedia(doc=document,store=null){
  function save(){try{store?.setItem(key,JSON.stringify(prefs));}catch{}}
  function unlock(e){if(!visible||e.target===mute||e.target===slider||!audio.paused&&!blocked)return;if(wantsAudio())sync(true);}
  // Click/keyboard activation is a browser-approved opportunity to start sound.
- doc.addEventListener('click',unlock,true);doc.addEventListener('keydown',unlock,true);
+ doc.addEventListener('pointerup',unlock,true);doc.addEventListener('click',unlock,true);doc.addEventListener('keydown',unlock,true);
  doc.addEventListener('visibilitychange',()=>sync());
  slider.addEventListener('input',()=>{prefs.volume=Number(slider.value)/100;if(prefs.volume>0)prefs.muted=false;save();sync(true);});
  mute.addEventListener('click',()=>{
@@ -50,7 +50,17 @@ export function installMenuMedia(doc=document,store=null){
  audio.addEventListener('error',()=>{audioFailed=true;updateControls();});
  audio.addEventListener('playing',updateControls);audio.addEventListener('pause',updateControls);
  if(typeof MutationObserver!=='undefined')new MutationObserver(()=>sync()).observe(doc.body,{attributes:true,attributeFilter:['class']});
- const controller={setVisible(v){visible=!!v;sync();},sync:()=>sync()};
+ function cancelFade(){if(fadeTimer!==null)clearInterval(fadeTimer);fadeTimer=null;const done=finishFade;finishFade=null;done?.();}
+ function fadeTo(target,ms=650){
+  cancelFade();target=Math.min(1,Math.max(0,target));
+  if(ms<=0||gain===target){gain=target;sync();return Promise.resolve();}
+  const start=performance.now(),from=gain;
+  return new Promise(resolve=>{finishFade=resolve;fadeTimer=setInterval(()=>{
+   const t=Math.min(1,(performance.now()-start)/ms);gain=from+(target-from)*t;audio.volume=prefs.volume*gain;
+   if(t>=1)cancelFade();
+  },16);});
+ }
+ const controller={setVisible(v){cancelFade();visible=!!v;gain=1;sync();},fadeTo,sync:()=>sync()};
  installed.set(doc,controller);sync();return controller;
 }
 // The small module is also loaded directly by the HTML, before main.mjs.

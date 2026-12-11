@@ -59,42 +59,80 @@ body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu
 #linkQualityBars[data-level="4"] i:nth-child(-n+4){opacity:1}
 #linkQualityBars[data-level="5"] i:nth-child(-n+5){opacity:1}
 
-/* Cinematic menu, with an optional local video as the artwork. */
-#overlay,#overlay[data-page]{background:#111b20;display:flex;align-items:center;justify-content:flex-start;isolation:isolate}
-#overlay[hidden],body.hud-editing #overlay,#overlay [hidden]{display:none!important}
-#menuBackground{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-3;pointer-events:none}
+/* SKYARCADE / interface system. The source video is deliberately ungraded. */
+:root{--ui-ink:#0a1015;--ui-panel:#101820;--ui-line:#34464e;--ui-text:#e6eff0;--ui-cyan:#59f4e4;--ui-amber:#f5d657;--ui-ease:cubic-bezier(.2,.75,.15,1)}
+#overlay,#overlay[data-page]{position:fixed;inset:0;background:#080e13;display:flex;align-items:center;justify-content:flex-start;isolation:isolate}
+#overlay[hidden],body.hud-editing #overlay,#overlay [hidden],#flightLoading[hidden]{display:none!important}
+#menuBackground{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none;filter:none;opacity:1}
 #menuBackground.media-unavailable{display:none}
-.menu-shade{position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,#081015f5 0%,#081015d4 25%,#08101566 55%,#08101519 100%),linear-gradient(0deg,#081015b0,transparent 25%);pointer-events:none}
-.menu-brand{position:absolute;top:clamp(20px,5vh,48px);left:clamp(22px,6vw,100px);display:flex;align-items:center;gap:12px;color:#e2e6e6;font:600 12px system-ui;letter-spacing:.17em}
-.menu-mark{width:18px;height:18px;border:2px solid #b9d6c6;transform:rotate(45deg)}
-.menu-brand>span:last-child{font-size:10px;color:#aebdba;border-left:1px solid #ffffff45;padding-left:12px}
-#overlay .menu-shell{width:min(470px,90vw);max-height:calc(100dvh - 170px);margin-left:clamp(22px,6vw,100px);padding:0 8px 0 0;background:none;border:0;box-shadow:none;overflow:auto;scrollbar-width:thin}
-.menu-eyebrow{font:600 11px system-ui;letter-spacing:.18em;color:#b9d6c6;margin-bottom:12px}
-#overlay h1{font:800 clamp(38px,5.4vw,74px)/.97 system-ui;letter-spacing:-.065em;margin:0;color:#f0f2ef;white-space:nowrap}
-#overlay h1 span{font-weight:300;color:#b9d6c6}
-.menu-lead{font:500 12px system-ui;letter-spacing:.33em;color:#b7c6c5;margin:12px 0 38px}
-.menu-heading{font:600 18px system-ui;margin:0 0 14px;color:#edf4f8}
-#videoPreflight{margin:0;padding:0;border:0;font:14px/1.55 system-ui}
-#videoCheckStatus{margin:0 0 10px;color:#c5d1ce}
-#videoCheckHint{font:13px/1.6 system-ui;color:#d1d8d5;margin:0 0 16px}
-#overlay .menu-primary,#overlay .menu-secondary{display:flex;align-items:center;justify-content:space-between;min-height:46px;width:100%;padding:12px 16px;border-radius:2px;letter-spacing:.06em;text-align:left;font:600 14px/1.3 system-ui;text-decoration:none;margin:0 0 8px}
-#overlay .menu-primary{color:#11231d;background:#c3dfcd;border:1px solid #d5ecde}
-#overlay .menu-primary:hover:not(:disabled){background:#e0f1e4}
-#overlay .menu-secondary{color:#e3e9e5;background:#13252a9c;border:1px solid #a7c0b347}
-#overlay .menu-secondary:hover:not(:disabled){background:#354941b8;border-color:#c3dfcd}
-#overlay button:focus-visible,#overlay a:focus-visible,#overlay input:focus-visible{outline:2px solid #e1f0e5;outline-offset:3px}
+#overlay .menu-shell{width:min(440px,calc(100vw - 48px));margin-left:clamp(24px,7vw,116px);max-height:calc(100dvh - 112px);padding:8px 12px 8px 0;background:none;border:0;box-shadow:none;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent}
+.menu-title-lockup{margin:0 0 clamp(22px,5vh,48px);text-shadow:0 2px 8px #000}
+.menu-title-index{display:block;margin-bottom:12px;font:600 11px/1.3 monospace;letter-spacing:.22em;color:var(--ui-cyan)}
+#overlay h1{font:900 clamp(42px,6vw,80px)/.9 "Arial Black",system-ui,sans-serif;letter-spacing:-.075em;margin:0;color:var(--ui-text);white-space:nowrap}
+#overlay h1 span{color:var(--ui-cyan);font-weight:300}
+.menu-title-rule{display:flex;gap:4px;height:4px;margin-top:18px;align-items:stretch}
+.menu-title-rule i{display:block;background:var(--ui-cyan);width:9px;transform:skewX(-28deg)}
+.menu-title-rule i:first-child{width:58px}.menu-title-rule i:last-child{width:5px;opacity:.6}
+.menu-heading{font:700 14px/1.5 system-ui;letter-spacing:.12em;margin:0 0 16px;color:var(--ui-text);text-shadow:0 2px 5px #000}
+#videoPreflight{margin:0;padding:0;border:0;font:14px/1.6 system-ui}
+#videoCheckStatus{display:flex;align-items:center;gap:10px;margin:0 0 16px;padding:9px 12px;background:var(--ui-ink);border-left:2px solid var(--ui-cyan);color:var(--ui-text)}
+#videoCheckStatus::before{content:'';flex:none;width:7px;height:7px;background:currentColor;transform:rotate(45deg)}
+#videoCheckStatus[data-result=pass]{color:var(--ui-cyan)}
+#videoCheckStatus[data-result=fail]{color:#ff8a91;border-color:#ff8a91}
+#videoCheckStatus[data-result=pending]::before{animation:menu-pulse 1.3s ease-in-out infinite}
+#videoCheckHint{font:13px/1.6 system-ui;color:var(--ui-text);margin:-5px 0 16px;text-shadow:0 1px 5px #000}
+#overlay .menu-primary,#overlay .menu-secondary,dialog .settings-buttons button,#hudEditToolbar button,#endRestart{position:relative;display:flex;align-items:center;justify-content:space-between;min-height:48px;padding:12px 17px;border-radius:0;letter-spacing:.07em;text-align:left;font:650 14px/1.3 system-ui;text-decoration:none;clip-path:polygon(0 0,calc(100% - 11px) 0,100% 11px,100% 100%,11px 100%,0 calc(100% - 11px));transition:background-color .18s,color .18s,transform .18s var(--ui-ease),filter .18s;overflow:hidden}
+#overlay .menu-primary,#overlay .menu-secondary{width:100%;margin:0 0 9px}
+#overlay .menu-primary,dialog #closeSettings,dialog #hudTextApply,#hudLayoutSave{background:var(--ui-amber);color:var(--ui-ink);border:0}
+#overlay .menu-secondary,dialog .settings-buttons .secondary,#hudEditToolbar button,#endRestart{background:var(--ui-panel);color:var(--ui-text);border:1px solid var(--ui-line);border-left:2px solid var(--ui-cyan)}
+#overlay .menu-primary::after,#overlay .menu-secondary::after,dialog .settings-buttons button::after,#hudEditToolbar button::after{content:'';position:absolute;top:0;bottom:0;left:-35%;width:25%;background:linear-gradient(90deg,transparent,#ffffff35,transparent);transform:skewX(-22deg);pointer-events:none}
+@media(hover:hover){#overlay .menu-primary:hover:not(:disabled),#overlay .menu-secondary:hover:not(:disabled),dialog .settings-buttons button:hover:not(:disabled),#hudEditToolbar button:hover:not(:disabled),#endRestart:hover{transform:translateX(5px);filter:brightness(1.22)}#overlay .menu-secondary:hover:not(:disabled){background:#16323b;color:var(--ui-cyan)}#overlay .menu-primary:hover::after,#overlay .menu-secondary:hover::after,dialog .settings-buttons button:hover::after,#hudEditToolbar button:hover::after{animation:menu-sweep .42s var(--ui-ease)}}
+#overlay button:active:not(:disabled),#overlay a:active,dialog button:active:not(:disabled),#hudEditToolbar button:active:not(:disabled),#endRestart:active{transform:translateX(2px) scale(.975);filter:brightness(.83)}
+#overlay button:focus-visible,#overlay a:focus-visible,#overlay input:focus-visible,dialog :focus-visible,#hudEditToolbar :focus-visible{outline:2px solid var(--ui-cyan);outline-offset:-3px}
 #overlay button:disabled{cursor:not-allowed}
-#overlay .menu-name{font:13px/1.5 system-ui;color:#c0cfca;margin:0 0 16px}
-#overlay .menu-name input{margin-top:7px;background:#0b181dc9;border:1px solid #8baba073;border-radius:2px;padding:12px 14px;color:#f1f5f2}
-#overlay .menu-actions{display:flex;gap:8px}#overlay .menu-actions button{flex:1}
-#padDiagnostic{font-size:11px;line-height:1.4;color:#9db0ac;overflow-wrap:anywhere}
-.menu-footer{position:absolute;bottom:clamp(14px,4vh,36px);left:clamp(22px,6vw,100px);right:clamp(22px,6vw,100px);display:flex;align-items:center;justify-content:space-between;gap:14px}
-.menu-audio{display:flex;align-items:center;gap:10px;color:#d9e4dd;font:12px system-ui}
-#overlay .menu-audio button{width:auto;padding:7px 10px;border:1px solid #a7c0b347;background:#14262ab0;color:#e4ece7;border-radius:2px;font-size:12px}
+#overlay .menu-name{font:13px/1.5 system-ui;color:var(--ui-text);margin:0 0 16px;text-shadow:0 1px 4px #000}
+#overlay .menu-name input,dialog input:not([type=checkbox]):not([type=range]),dialog select{margin-top:7px;background:var(--ui-ink);border:1px solid var(--ui-line);border-radius:0;padding:12px 14px;color:var(--ui-text);transition:border-color .18s,box-shadow .18s}
+#overlay .menu-name input:focus,dialog input:focus,dialog select:focus{border-color:var(--ui-cyan);box-shadow:inset 3px 0 var(--ui-cyan)}
+#overlay .menu-actions{display:flex;gap:9px}#overlay .menu-actions button{flex:1}
+#padDiagnostic{font-size:11px;line-height:1.4;color:var(--ui-text);text-shadow:0 1px 4px #000;overflow-wrap:anywhere}
+.menu-footer{position:absolute;bottom:clamp(14px,4vh,36px);left:clamp(24px,7vw,116px);display:flex;align-items:center}
+.menu-audio{display:flex;align-items:center;gap:12px;color:var(--ui-text);font:12px system-ui;text-shadow:0 1px 4px #000}
+#overlay .menu-audio button{width:auto;min-width:78px;padding:8px 12px;border:1px solid var(--ui-line);border-left:2px solid var(--ui-cyan);background:var(--ui-ink);color:var(--ui-text);border-radius:0;font-size:12px;transition:color .18s,transform .18s}
+#overlay .menu-audio button:hover{color:var(--ui-cyan)}
 #overlay .menu-audio label{margin:0;white-space:nowrap}
-#menuVolume{width:100px;margin:0;padding:0;accent-color:#c3dfcd}
-#menuVolumeValue{min-width:30px;text-align:right;font-variant-numeric:tabular-nums}
-.menu-version{color:#aebdba;letter-spacing:.12em;font:10px system-ui}
-@media(max-width:600px){.menu-brand>span:last-child,.menu-version{display:none}#overlay .menu-shell{max-height:calc(100dvh - 145px);width:calc(100vw - 44px)}.menu-lead{margin-bottom:23px}.menu-shade{background:linear-gradient(90deg,#081015e8,#08101570)}}
-@media(max-height:480px){.menu-brand{top:10px}.menu-footer{bottom:8px}#overlay .menu-shell{max-height:calc(100dvh - 85px)}.menu-lead{margin-bottom:14px}.menu-eyebrow{margin-bottom:5px}}
-@media(prefers-reduced-motion:reduce){#menuBackground{display:none}}
+#menuVolume{width:106px;margin:0;padding:0;accent-color:var(--ui-cyan)}
+#menuVolumeValue{min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
+#overlay.menu-enter .menu-shell{animation:menu-in .38s var(--ui-ease) both}
+#overlay.menu-leaving .menu-shell,#overlay.menu-leaving .menu-footer{pointer-events:none;animation:menu-out .24s var(--ui-ease) both}
+#overlay[data-switching=true] .menu-shell{pointer-events:none}
+dialog{background:var(--ui-panel);color:var(--ui-text);border:1px solid var(--ui-line);border-top:3px solid var(--ui-cyan);border-radius:0;box-shadow:10px 12px 0 #080e13;max-height:calc(100dvh - 32px);padding:25px}
+dialog[open]{animation:dialog-in .22s var(--ui-ease) both}
+dialog::backdrop,body.live-menu dialog::backdrop{background:transparent}
+dialog h2{font:750 22px/1.3 system-ui;letter-spacing:.06em;color:var(--ui-cyan);padding-bottom:12px;border-bottom:1px solid var(--ui-line)}
+dialog .controller-monitor{border-radius:0;border-color:var(--ui-line);background:var(--ui-ink)}
+dialog input[type=range],dialog input[type=checkbox],#mouseSensitivity{accent-color:var(--ui-cyan)}
+dialog .settings-buttons button{flex:1;min-height:42px;margin:0}
+dialog .axis-settings input[type=number]{margin:0;padding:7px 5px}
+#hudEditToolbar{background:var(--ui-panel);border:1px solid var(--ui-line);border-top:2px solid var(--ui-cyan);border-radius:0;color:var(--ui-text);animation:dialog-in .22s var(--ui-ease)}
+#hudEditToolbar button{min-height:30px;font-size:11px;padding:6px 10px;width:auto}
+.hud-edit-frame.selected{border-color:var(--ui-cyan)}.hud-edit-handle{background:var(--ui-cyan);border-radius:0}
+#flightLoading{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#080e13;color:var(--ui-text);opacity:1;animation:launch-in .24s ease both}
+#flightLoading.launch-reveal{animation:launch-out .44s var(--ui-ease) both;pointer-events:none}
+.launch-panel{width:min(420px,80vw)}
+.launch-mark{display:flex;gap:5px;margin-bottom:30px;transform:skewX(-24deg)}
+.launch-mark i{width:12px;height:5px;background:var(--ui-cyan);animation:menu-pulse 1.2s ease-in-out infinite}
+.launch-mark i:nth-child(2){animation-delay:.14s}.launch-mark i:nth-child(3){animation-delay:.28s}
+.launch-panel h2{font:750 25px/1.2 system-ui;letter-spacing:.13em;margin:0 0 12px}
+#launchStatus{color:#a9bdc2;font:13px/1.5 system-ui;margin:0 0 16px}
+.launch-track{height:4px;background:var(--ui-line);position:relative;overflow:hidden}
+#launchFill{display:block;height:100%;width:0;background:var(--ui-cyan);transition:width .35s var(--ui-ease);position:relative}
+#launchFill::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,#ffffffb0,transparent);animation:load-sweep 1.5s linear infinite}
+@keyframes menu-pulse{50%{opacity:.35}}@keyframes menu-sweep{to{left:120%}}
+@keyframes menu-in{from{opacity:0;transform:translateX(-18px)}to{opacity:1;transform:translateX(0)}}
+@keyframes menu-out{to{opacity:0;transform:translateX(-15px)}}
+@keyframes dialog-in{from{opacity:0;scale:.98}to{opacity:1;scale:1}}
+@keyframes launch-in{from{opacity:0}to{opacity:1}}@keyframes launch-out{to{opacity:0}}
+@keyframes load-sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media(max-width:600px){#overlay .menu-shell{max-height:calc(100dvh - 90px)}#overlay h1{font-size:clamp(38px,11vw,62px)}}
+@media(max-height:480px){.menu-title-lockup{margin-bottom:14px}#overlay .menu-shell{max-height:calc(100dvh - 76px)}.menu-footer{bottom:8px}.menu-title-rule{margin-top:8px}}
+@media(prefers-reduced-motion:reduce){#menuBackground{display:none}#overlay *,#flightLoading, #flightLoading *,dialog[open],#hudEditToolbar{animation-duration:1ms!important;transition-duration:1ms!important}}
