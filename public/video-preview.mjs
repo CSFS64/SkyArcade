@@ -1,5 +1,5 @@
 // Optional local video presentation effects; the only inputs are rendered pixels and user settings.
-import {createLinkModel,estimateShift,FROZEN} from './link-artifacts.mjs';
+import {createLinkModel,estimateShift,FROZEN,MB} from './link-artifacts.mjs';
 export const defaults=Object.freeze({enabled:true,linkMode:'fixed',bitrate:4,delay:60,freeze:3,blocks:40,blackout:0,vary:false,glitch:0,trail:0,burst:1500,heal:40});
 const bounded=(n,min,max,fallback)=>Number.isFinite(Number(n))?Math.min(max,Math.max(min,Number(n))):fallback;
 export function normalizeVideoSettings(s={}){
@@ -42,15 +42,47 @@ export function normalizePresentation(value){
  const v=value&&typeof value==='object'?value:{};
  return {video:{...normalizeVideoSettings(v.video),blackout:0,glitch:0},grade:normalizeGrade(v.grade)};
 }
+// Read-only telemetry formatting; no changes to the simulation or encoder.
+export function formatStationDistance(position,station){
+ if(!station||!position||![position.x,position.y,position.z,station.x,station.y,station.z].every(Number.isFinite))return '地面站距离 —';
+ const dx=position.x-station.x,dz=position.z-station.z,dy=position.y-station.y;
+ const fmt=m=>m>=1000?(m/1000).toFixed(2)+' km':Math.round(m)+' m';
+ return '地面站距离 '+fmt(Math.hypot(dx,dy,dz))+' · 水平 '+fmt(Math.hypot(dx,dz));
+}
+export function formatSignalTelemetry(s){
+ if(!s.enabled||s.linkMode==='off')return '模拟信号：关闭 · 原始画面';
+ if(s.mode==='raw')return '模拟信号：原始画面（处理不可用）';
+ if(s.mode==='suspended')return '模拟信号：已暂停';
+ if(s.mode==='starting')return '模拟信号：视频初始化中';
+ const pct=v=>Number.isFinite(v)?Math.round(v)+'%':'—';
+ const rate=v=>Number.isFinite(v)?v.toFixed(2):'—';
+ const ms=v=>Number.isFinite(v)?Math.round(v)+' ms':'—';
+ const q=s.gameQuality===null?'固定参数':pct(s.gameQuality*100);
+ const grade=s.gameQuality===null?'':s.gameQuality>=.85?' 优秀':s.gameQuality>=.65?' 良好':s.gameQuality>=.45?' 一般':s.gameQuality>=.20?' 较差':' 极差';
+ const state=s.frozen?'整帧冻结':s.bad?'突发损坏':s.damagedBlocks>0?'局部恢复':s.hasFrame?'正常更新':'等待画面';
+ const codec=s.mode==='avc'?'AVC':'兼容预览';
+ const actual=s.mode==='avc'?rate(s.measuredMbps):'不适用';
+ const requested=s.mode==='avc'?rate(s.requestedMbps):'不适用';
+ return [
+  '模拟信号 '+q+grade+' · '+state,
+  codec+' · 目标 '+rate(s.targetMbps)+' / 已请求 '+requested+' Mb/s',
+  '实测码率 '+actual+(s.mode==='avc'?' Mb/s':'')+' · 视频 '+rate(s.fps)+' FPS',
+  '目标延迟 '+ms(s.delay)+' · 当前帧龄 '+ms(s.frameAge),
+  '损坏宏块 '+s.damagedBlocks+'/'+s.totalBlocks+' ('+pct(s.damagePercent)+')'+(s.frozen?' · 冻结剩余 '+ms(s.freezeRemaining):''),
+  '损坏 '+s.blocks+' · 持续 '+ms(s.burst)+' · 恢复 '+s.heal+' · 冻结 '+s.freeze
+ ].join('\n');
+}
 export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
 const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:false}),thumbCanvas=document.createElement('canvas'),thumbCtx=thumbCanvas.getContext('2d',{willReadFrequently:true}),TW=96,TH=54;thumbCanvas.width=TW;thumbCanvas.height=TH;
  let baseSettings=normalizePresentation().video,settings=baseSettings,gameQuality=null,lastSentRate=0,lastRateSent=0,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
+ let lastDisplayedT=null,visibleDamaged=0,linkBad=false,rateSampled=false;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
  let encodeSum=0,decodeSum=0,encoded=0,decodeTimed=0,workerDrops=0,previousPresent=0,intervalSum=0,intervals=0,glitchUntil=0,strips=[];
  function clearQueue(){for(const e of queue)e.frame.close();queue=[]}
  function reset(){
+  lastDisplayedT=null;visibleDamaged=0;linkBad=false;rateSampled=false;
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=glitchUntil=0;strips=[];dip=1;quality=1;prevThumb=null;link=w&&h?createLinkModel(w,h):null;previousPresent=0;hasFrame=false;display.hidden=true;
   if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
@@ -72,6 +104,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   }catch{fallback()}
  }
  function fallback(){
+  rateSampled=false;
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;mode='approx';lastDecoded=0;lastRate=performance.now();bytes=0;measured=0;
  }
  function enqueue(frame,t){
@@ -149,14 +182,14 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
  function present(now){
   if(now-statsStart>=1000){stats={fps:presented*1000/(now-statsStart),age:presented?ageSum/presented:0,decodeAge:decoded?decodeAgeSum/decoded:0,discarded,workerDrops,encodeMs:encoded?encodeSum/encoded:0,decodeMs:decodeTimed?decodeSum/decodeTimed:0,intervalMs:intervals?intervalSum/intervals:0};presented=discarded=ageSum=decoded=decodeAgeSum=encodeSum=decodeSum=encoded=decodeTimed=workerDrops=intervalSum=intervals=0;statsStart=now}
   if(suspended||!settings.enabled||!ctx||mode==='raw'||mode==='starting')return;
-  if(now-rateStart>=1000){measured=bytes*8/(now-rateStart)/1000;bytes=0;rateStart=now}
+  if(now-rateStart>=1000){measured=bytes*8/(now-rateStart)/1000;rateSampled=true;bytes=0;rateStart=now}
   if(now-lastEffect>=500){
    lastEffect=now;
    if(Math.random()<settings.freeze/200)freezeUntil=now+180+Math.random()*420+(settings.linkMode==='dynamic'?settings.freeze/100*settings.burst*.4:0);
    if(Math.random()<settings.blackout/400)blackUntil=now+200+Math.random()*400;
    if(settings.glitch>0&&Math.random()<settings.glitch/200){glitchUntil=now+120+Math.random()*180;strips=Array.from({length:3},()=>({y:Math.random(),dy:.025+Math.random()*.055,shift:(Math.random()-.5)*.06}))}
   }
-  if(now<blackUntil){ctx.fillStyle='#101010';ctx.fillRect(0,0,w,h);display.hidden=false;hasFrame=false;return}
+  if(now<blackUntil){ctx.fillStyle='#101010';ctx.fillRect(0,0,w,h);display.hidden=false;hasFrame=false;lastDisplayedT=null;visibleDamaged=0;return}
   if(now<freezeUntil&&hasFrame)return;
   let next;
   while(queue.length&&queue[0].t+settings.delay<=now){if(next){next.frame.close();discarded++}next=queue.shift()}
@@ -165,13 +198,14 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
    ctx.save();ctx.imageSmoothingEnabled=mode!=='approx';
    // Link damage: bursty slice loss -> frozen blocks -> stale blocks drifting until refreshed (see link-artifacts.mjs).
    const plan=link?link.step(now,settings):null;
-   if(plan){quality=plan.quality;if(plan.rate!==null){dip=plan.rate;sendRate(now)}}
+   if(plan){linkBad=plan.bad;quality=plan.quality;if(plan.rate!==null){dip=plan.rate;sendRate(now)}}
    const damaged=!!plan&&hasFrame&&plan.runs.length>0;
    if(!damaged)prevThumb=null;else prevCtx.drawImage(display,0,0);
    // Artistic frame blending, independent of motion or any simulation state.
    if(hasFrame&&settings.trail>0)ctx.globalAlpha=1-settings.trail;
    ctx.drawImage(next.frame,0,0,w,h);ctx.globalAlpha=1;
    if(damaged)paintDamage(next.frame,plan.runs);
+   visibleDamaged=damaged?link.damaged:0;
    ctx.restore();
    if(now<glitchUntil){
     // Decorative horizontal strip offsets; no alteration of compressed data.
@@ -183,12 +217,16 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
      }
     }finally{ctx.restore()}
    }
-   display.hidden=false;hasFrame=true;presented++;ageSum+=Math.max(0,now-next.t);
+   display.hidden=false;hasFrame=true;lastDisplayedT=next.t;presented++;ageSum+=Math.max(0,now-next.t);
    if(previousPresent){intervalSum+=now-previousPresent;intervals++}previousPresent=now;
-  }catch{display.hidden=true;hasFrame=false;try{ctx.restore()}catch{}}
+  }catch{display.hidden=true;hasFrame=false;lastDisplayedT=null;visibleDamaged=0;try{ctx.restore()}catch{}}
   finally{next.frame.close()}
  }
  function label(){if(!settings.enabled||mode==='raw')return '原始';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return '画面效果';return '画面加载中…'}
+ function signalStatus(now=performance.now()){
+  const active=mode==='avc'||mode==='approx',totalBlocks=Math.ceil(w/MB)*Math.ceil(h/MB);
+  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
+ }
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
- return {configure,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
+ return {configure,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
 }

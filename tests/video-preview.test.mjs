@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation} from '../public/video-preview.mjs';
+import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
@@ -66,4 +66,26 @@ test('dynamic presentation mode is opt-in for old config and off bypasses previe
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  assert.match(read('public/main.mjs'),/videoPreview\.updateQuality\(gameVideoQuality\.sample/);
  assert.equal(JSON.parse(read('presentation.json')).video.linkMode,'dynamic');
+});
+
+test('station distance reports straight-line and horizontal game distance',()=>{
+ assert.equal(formatStationDistance({x:300,y:400,z:0},{x:0,y:0,z:0}),'地面站距离 500 m · 水平 300 m');
+ assert.match(formatStationDistance({x:3000,y:0,z:0},{x:0,y:0,z:0}),/3\.00 km/);
+ assert.equal(formatStationDistance(null,null),'地面站距离 —');
+});
+test('signal telemetry distinguishes requested, measured, current-frame and simulated state',()=>{
+ const s={"enabled":true,"linkMode":"dynamic","mode":"avc","gameQuality":0.42,"frozen":true,"bad":true,"damagedBlocks":12,"totalBlocks":100,"damagePercent":12,"hasFrame":true,"targetMbps":1.2,"requestedMbps":1.5,"measuredMbps":1.4,"fps":30,"delay":120,"frameAge":230,"freezeRemaining":300,"blocks":40,"burst":1500,"heal":40,"freeze":3};
+ const text=formatSignalTelemetry(s);
+ assert.match(text,/42% 较差 · 整帧冻结/);assert.match(text,/当前帧龄 230 ms/);assert.match(text,/12\/100 \(12%\)/);
+ assert.match(formatSignalTelemetry({...s,mode:'approx'}),/不适用/);
+ assert.match(formatSignalTelemetry({...s,enabled:false,linkMode:'off'}),/关闭/);
+ assert.match(formatSignalTelemetry({...s,gameQuality:null,linkMode:'fixed'}),/固定参数/);
+ assert.match(formatSignalTelemetry({...s,mode:'starting'}),/初始化/);
+});
+test('distance and signal status are shown in the normal telemetry panel',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),css=read('public/style.css'),main=read('public/main.mjs');
+ for(const id of ['stationDistance','linkTelemetry']){assert.ok(html.includes('id="'+id+'"'));assert.ok(css.includes(':not(#'+id+')'));}
+ assert.match(main,/videoPreview\.signalStatus\(now\)/);
+ assert.match(main,/now-lastTelemetry>=250/);
 });
