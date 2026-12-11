@@ -15,8 +15,9 @@ function add(parent,name,attrs,text){
  if(text!==undefined)e.textContent=text;
  parent.append(e);return e;
 }
+export function formatBearing(value){return ((Math.round(wrap(value)*10)%3600)/10).toFixed(1)+'°'}
 export function makeCompass(root){
- const svg=add(root,'svg',{viewBox:'0 0 180 180','aria-hidden':'true'});
+ const svg=add(root,'svg',{viewBox:'0 -17 180 197','aria-hidden':'true'});
  const defs=add(svg,'defs',{});
  const shadow=add(defs,'radialGradient',{id:'compass-shadow'});
  add(shadow,'stop',{offset:'0%','stop-color':'#000','stop-opacity':'.24'});
@@ -29,16 +30,19 @@ export function makeCompass(root){
   const mark=add(ring,'g',{transform:'rotate('+a+' 90 90)'});
   if(a%90===0){
    add(mark,'text',{x:90,y:21,'text-anchor':'middle','dominant-baseline':'central','font-size':15,'font-weight':500,fill:'currentColor'},['N','E','S','W'][a/90]);
-   add(mark,'path',{d:'M90 31v3',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round'});
-  }else add(mark,'path',{d:'M90 21v3',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round'});
+  }
+  add(mark,'path',{d:'M90 31v3',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round','data-compass-tick':a});
  }
  // Blue through-centre wind cue. The arrow points downwind; source bearing
  // comes from shared fictional weather. The white aircraft masks the centre.
  const wind=add(svg,'g',{stroke:'#64b6e9',fill:'none','stroke-linecap':'round','stroke-linejoin':'round','stroke-width':2.5,opacity:'.92'});
  const shaft=add(wind,'path',{d:''});
  const tip=add(wind,'path',{d:''});
- const chevron=add(wind,'path',{d:'M84 62 L90 69 L96 62'});
- add(svg,'path',{transform:'translate(90 90) scale(1.16 1.0311111111) translate(-90 -94.5)',d:'M90 72 L93 75 L93 86 L110 98 L110 103 L94 97 L94 108 L101 113 L101 117 L90 113 L79 117 L79 113 L86 108 L86 97 L70 103 L70 98 L87 86 L87 75 Z',fill:'currentColor'});
+ const chevron=add(wind,'path',{d:''});
+ // Equal 6-unit fuselage width before and behind the wing, with a short central pitot.
+ add(svg,'path',{transform:'translate(90 90) scale(1.16 1.0311111111) translate(-90 -94.5)',d:'M89.3 66 H90.7 V72.7 L93 75 L93 86 L110 98 L110 103 L93 97 L93 108 L101 113 L101 117 L90 113 L79 117 L79 113 L87 108 L87 97 L70 103 L70 98 L87 86 L87 75 L89.3 72.7 Z',fill:'currentColor','data-compass-aircraft':'true'});
+ const headingText=add(svg,'text',{x:90,y:-4,'text-anchor':'middle','font-size':13,'font-weight':500,fill:'currentColor','data-heading-value':'true'},'0.0°');
+ const windText=add(svg,'text',{x:90,y:90,'text-anchor':'middle','dominant-baseline':'central','font-size':10.5,'font-weight':500,fill:'#64b6e9','data-wind-value':'true'},'');
  let from=0,speed=0,target=null,heading=0,first=true;
  function setWeather(w){
   if(w&&Number.isFinite(w.fromDeg)&&Number.isFinite(w.speedMs)&&w.speedMs>=0){target=w;if(first){from=w.fromDeg;speed=w.speedMs;first=false}}
@@ -47,16 +51,23 @@ export function makeCompass(root){
   root.hidden=!visible;if(!visible)return;
   const hd=compassHeading(q);if(hd!==null)heading=hd;
   ring.setAttribute('transform','rotate('+(-heading)+' 90 90)');
-  wind.style.display=target?'':'none';
+  headingText.textContent=formatBearing(heading);
+  wind.style.display=target?'':'none';windText.style.display=target?'':'none';
   if(target){
    const f=1-Math.exp(-Math.max(0,dt)*4);from=smoothAngle(from,target.fromDeg,f);speed+=(target.speedMs-speed)*f;
-   const extent=Math.min(64,34+speed*6);
-   const end=90+extent;
-   wind.setAttribute('transform','rotate('+relativeBearing(from,heading)+' 90 90)');
-   shaft.setAttribute('d','M90 '+(90-extent)+' V'+end);
-   tip.setAttribute('d','M84 '+(end-7)+' L90 '+end+' L96 '+(end-7));
-   chevron.setAttribute('d','M84 '+(90-extent+3)+' L90 '+(90-extent+10)+' L96 '+(90-extent+3));
-   root.setAttribute('aria-label','Heading '+Math.round(heading)%360+' degrees, wind '+speed.toFixed(1)+' metres per second');
+   const tail=Math.min(54,34+speed*5);
+   const front=Math.min(37,28+speed*1.8),end=90+front;
+   const relative=relativeBearing(from,heading);
+   wind.setAttribute('transform','rotate('+relative+' 90 90)');
+   shaft.setAttribute('d','M90 '+(90-tail)+' V'+end);
+   tip.setAttribute('d','M86 '+(end-4.5)+' L90 '+end+' L94 '+(end-4.5));
+   chevron.setAttribute('d','M85 '+(90-tail+3)+' L90 '+(90-tail+9)+' L95 '+(90-tail+3));
+   // Keep the value upright, in front of the arrow and inside the tick radius.
+   const r=relative*Math.PI/180;
+   windText.setAttribute('x',90-47*Math.sin(r));
+   windText.setAttribute('y',90+47*Math.cos(r));
+   windText.textContent=formatBearing(from);
+   root.setAttribute('aria-label','Heading '+formatBearing(heading)+', wind from '+formatBearing(from)+', '+speed.toFixed(1)+' metres per second');
   }
  }
  return {setWeather,update};
