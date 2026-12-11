@@ -1,11 +1,11 @@
 // Optional local video presentation effects; the only inputs are rendered pixels and user settings.
 import {createLinkModel,estimateShift,FROZEN,MB} from './link-artifacts.mjs';
-export const defaults=Object.freeze({enabled:true,linkMode:'fixed',maxWidth:0,maxHeight:0,bitrate:4,delay:60,freeze:3,blocks:40,blackout:0,vary:false,glitch:0,trail:0,burst:1500,heal:40});
+export const defaults=Object.freeze({enabled:true,linkMode:'fixed',autoResolution:false,maxWidth:0,maxHeight:0,bitrate:4,delay:60,freeze:3,blocks:40,blackout:0,vary:false,glitch:0,trail:0,burst:1500,heal:40});
 const bounded=(n,min,max,fallback)=>Number.isFinite(Number(n))?Math.min(max,Math.max(min,Number(n))):fallback;
 export function normalizeVideoSettings(s={}){
  if(!s||typeof s!=='object')s={};
  const linkMode=s.linkMode==='dynamic'?'dynamic':s.linkMode==='off'?'off':'fixed';
- return {enabled:s.enabled!==false&&linkMode!=='off',linkMode,maxWidth:Math.round(bounded(s.maxWidth,0,7680,0)),maxHeight:Math.round(bounded(s.maxHeight,0,4320,0)),bitrate:bounded(s.bitrate,.25,12,4),delay:bounded(s.delay,0,400,60),freeze:bounded(s.freeze,0,100,3),blocks:bounded(s.blocks,0,100,40),blackout:bounded(s.blackout,0,100,0),vary:s.vary===true,glitch:bounded(s.glitch,0,100,0),trail:bounded(s.trail,0,.35,0),burst:bounded(s.burst,200,4000,1500),heal:bounded(s.heal,0,100,40)};
+ return {enabled:s.enabled!==false&&linkMode!=='off',linkMode,autoResolution:s.autoResolution===true,maxWidth:Math.round(bounded(s.maxWidth,0,7680,0)),maxHeight:Math.round(bounded(s.maxHeight,0,4320,0)),bitrate:bounded(s.bitrate,.25,12,4),delay:bounded(s.delay,0,400,60),freeze:bounded(s.freeze,0,100,3),blocks:bounded(s.blocks,0,100,40),blackout:bounded(s.blackout,0,100,0),vary:s.vary===true,glitch:bounded(s.glitch,0,100,0),trail:bounded(s.trail,0,.35,0),burst:bounded(s.burst,200,4000,1500),heal:bounded(s.heal,0,100,40)};
 }
 // Generic artistic image grading; optional brightness balance reads only displayed pixels.
 export const gradeDefaults=Object.freeze({enabled:true,exposure:0,contrast:1.03,saturation:.97,warmth:0,vignette:.035,grain:0,sharpness:0,softness:0,colorShift:0,autoBalance:false});
@@ -60,7 +60,7 @@ export function formatSignalTelemetry(s){
  const q=s.gameQuality===null?'固定参数':pct(s.gameQuality*100);
  const grade=s.gameQuality===null?'':s.gameQuality>=.85?' 优秀':s.gameQuality>=.65?' 良好':s.gameQuality>=.45?' 一般':s.gameQuality>=.20?' 较差':' 极差';
  const state=s.frozen?'整帧冻结':s.bad?'突发损坏':s.damagedBlocks>0?'局部恢复':s.hasFrame?'正常更新':'等待画面';
- const codec=s.mode==='avc'?'AVC':'兼容预览';
+ const codec=s.mode==='avc'?'AVC':'兼容预览（非真实编解码）';
  const actual=s.mode==='avc'?rate(s.measuredMbps):'不适用';
  const requested=s.mode==='avc'?rate(s.requestedMbps):'不适用';
  return [
@@ -83,7 +83,7 @@ export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
 const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:false}),thumbCanvas=document.createElement('canvas'),thumbCtx=thumbCanvas.getContext('2d',{willReadFrequently:true}),TW=96,TH=54;thumbCanvas.width=TW;thumbCanvas.height=TH;
- let baseSettings=normalizePresentation().video,settings=baseSettings,gameQuality=null,lastSentRate=0,lastRateSent=0,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,codecW=0,codecH=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
+ let baseSettings=normalizePresentation().video,settings=baseSettings,gameQuality=null,lastSentRate=0,lastRateSent=0,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,codecW=0,codecH=0,localProfile=null,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
  let lastDisplayedT=null,lastDisplayedAt=null,visibleDamaged=0,linkBad=false,rateSampled=false;
  let captureSum=0,captureCount=0,displayWaitSum=0,mailboxDrops=0,codecDrops=0;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
@@ -98,6 +98,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
   mode='starting';bitrate=Math.round(settings.bitrate*1e6);lastSentRate=bitrate;lastRateSent=started;
+  if(localProfile?.forceApprox){fallback();return}
   try{
    if(!globalThis.VideoFrame||!globalThis.Worker||!globalThis.isSecureContext)throw Error('WebCodecs unavailable');
    const g=generation;worker=new Worker('/video-codec-worker.mjs',{type:'module'});
@@ -126,12 +127,14 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
  }
  function resize(){
   const {width:nw,height:nh}=videoDimensions(source.width,source.height);
-  const {width:cw,height:ch}=videoDimensions(nw,nh,settings.maxWidth,settings.maxHeight);
+  const host=videoDimensions(nw,nh,settings.maxWidth,settings.maxHeight);
+  const {width:cw,height:ch}=localProfile&&settings.autoResolution?videoDimensions(host.width,host.height,localProfile.width,localProfile.height):host;
   if(nw===w&&nh===h&&cw===codecW&&ch===codecH)return false;
   if(nw!==w||nh!==h){w=nw;h=nh;display.width=w;display.height=h;prev.width=w;prev.height=h;}
   codecW=cw;codecH=ch;reset();return true;
  }
  function configure(s){const next=normalizePresentation({video:s}).video;if(JSON.stringify(next)===JSON.stringify(baseSettings))return;baseSettings=next;settings=next;gameQuality=null;if(w&&h&&!resize())reset()}
+ function setLocalProfile(profile){localProfile=profile;if(w&&h&&!resize())reset()}
  function updateQuality(p){if(baseSettings.linkMode!=='dynamic'||!p)return;gameQuality=p.quality;settings={...baseSettings,...Object.fromEntries(['bitrate','delay','freeze','blocks','burst','heal'].map(k=>[k,p[k]]))};}
  function resetQuality(){settings=baseSettings;gameQuality=null;}
  function suspend(){if(suspended)return;suspended=true;reset()}
@@ -247,5 +250,5 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
  }
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
- return {configure,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
+ return {configure,setLocalProfile,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
 }
