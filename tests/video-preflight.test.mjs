@@ -22,6 +22,8 @@ test('unsupported, slow, off, and insecure contexts are distinct',async()=>{
  const slow=await runVideoPreflight({...common,probe:async size=>({...size,sent:40,decoded:20,mean:500,p90:700})});
  assert.equal(slow.status,'slow');assert.equal(slow.sample.width,640);
  assert.equal(usableSample({sent:10,decoded:10,mean:1,p90:1},30),false);
+ assert.equal(usableSample({sent:24,decoded:24,mean:1,p90:1},30),false);
+ assert.equal(usableSample(good,30),true);
 });
 test('instructions are appropriate for browser and system',()=>{
  assert.match(browserHelp('Windows Edg/150'),/edge:\/\/gpu/);
