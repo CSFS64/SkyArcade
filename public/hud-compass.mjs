@@ -66,7 +66,7 @@ export function makeCompass(root){
    const r=relative*Math.PI/180;
    windText.setAttribute('x',90-47*Math.sin(r));
    windText.setAttribute('y',90+47*Math.cos(r));
-   windText.textContent=formatBearing(from);
+   windText.textContent=speed.toFixed(1)+' m/s';
    root.setAttribute('aria-label','Heading '+formatBearing(heading)+', wind from '+formatBearing(from)+', '+speed.toFixed(1)+' metres per second');
   }
  }
