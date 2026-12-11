@@ -33,7 +33,7 @@ export function makeCompass(root){
  const shaft=add(wind,'path',{d:''});
  const tip=add(wind,'path',{d:''});
  const chevron=add(wind,'path',{d:'M84 62 L90 69 L96 62'});
- add(svg,'path',{transform:'translate(90 90) scale(1.16) translate(-90 -90)',d:'M90 72 L93 75 L93 86 L110 98 L110 103 L94 97 L94 108 L101 113 L101 117 L90 113 L79 117 L79 113 L86 108 L86 97 L70 103 L70 98 L87 86 L87 75 Z',fill:'currentColor'});
+ add(svg,'path',{transform:'translate(90 90) scale(1.16 1.0311111111) translate(-90 -94.5)',d:'M90 72 L93 75 L93 86 L110 98 L110 103 L94 97 L94 108 L101 113 L101 117 L90 113 L79 117 L79 113 L86 108 L86 97 L70 103 L70 98 L87 86 L87 75 Z',fill:'currentColor'});
  let from=0,speed=0,target=null,heading=0,first=true;
  function setWeather(w){
   if(w&&Number.isFinite(w.fromDeg)&&Number.isFinite(w.speedMs)&&w.speedMs>=0){target=w;if(first){from=w.fromDeg;speed=w.speedMs;first=false}}
@@ -81,27 +81,24 @@ export function makeRollIndicator(root){
  const cx=958.5,cy=540;
  const fixed=add(svg,'g',{fill:'none','stroke-linecap':'round'});
  const reference='M364 540 H762 M1155 540 H1553';
- add(fixed,'path',{d:reference,stroke:'#091608','stroke-width':6});
  add(fixed,'path',{d:reference,stroke:'#879284','stroke-width':2.8});
  const center=add(svg,'g',{fill:'none','stroke-linejoin':'round','stroke-linecap':'round'});
  const heart='M958.5 525 C950 518 940 523 940 533 C939 545 950 555 958.5 560 C967 555 978 545 977 533 C977 523 967 518 958.5 525 Z';
- add(center,'path',{d:heart,stroke:'#103812','stroke-width':8});
  add(center,'path',{d:heart,stroke:'#85d18a','stroke-width':4});
  const captions=[];
  for(const x of [563,1354]){
-  const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#7fca7d',stroke:'#112b12','stroke-width':1.6,'stroke-linejoin':'round','paint-order':'stroke fill'};
+  const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#7fca7d'};
   captions.push({top:add(svg,'text',{...common,y:535},hudTextDefaults.top),bottom:add(svg,'text',{...common,y:556},hudTextDefaults.bottom)});
  }
  function setText(value){
   const s=normalizeHudText(value);
   for(const pair of captions){pair.top.textContent=s.top;pair.bottom.textContent=s.bottom}
  }
- const moving=add(svg,'g',{fill:'none','stroke-linecap':'butt'});
- // Six rectangular segments per side: 19px length, 4.4px gap.
+ const moving=add(svg,'g',{fill:'none','stroke-linecap':'round'});
+ // Six round-ended segments per side: 19px total length including caps, 4.4px gap.
  for(let i=0;i<6;i++){
-  const left=364+i*23.4,right=1553-i*23.4;
-  for(const [side,d] of [['left','M'+left+' 540 h19'],['right','M'+right+' 540 h-19']]){
-   add(moving,'path',{d,stroke:'#133a16','stroke-width':8});
+  const left=365.9+i*23.4,right=1551.1-i*23.4;
+  for(const [side,d] of [['left','M'+left+' 540 h15.2'],['right','M'+right+' 540 h-15.2']]){
    add(moving,'path',{d,stroke:'#a1d8a4','stroke-width':3.8,'data-bank-segment':side});
   }
  }
