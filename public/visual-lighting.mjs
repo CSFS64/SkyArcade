@@ -14,12 +14,32 @@ export function makeVisualLighting(scene,camera,renderer){
  function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
  updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=.12;l.shadow.radius=1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
- const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze}};
+ const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze},monoArt:{value:0}};
  let lastShadow=-Infinity;
  function register(){scene.traverse(o=>{if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct};
+ const artisticTerrain=!!m.userData.surfaceMask;
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
- if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);
+ // Artistic monochrome albedo remapping before ordinary visible-light shading.
+ // No temperatures, emissivity, sensor signatures or night-vision illumination.
+ if(artisticTerrain&&shader.fragmentShader.includes('#include <color_fragment>')){
+  shader.uniforms.monoArt=shared.monoArt;
+  shader.fragmentShader='uniform float monoArt;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+   if(monoArt>.5){
+    vec3 artBase=clamp(diffuseColor.rgb,0.0,1.0);
+    float artHigh=max(max(artBase.r,artBase.g),artBase.b);
+    float artLow=min(min(artBase.r,artBase.g),artBase.b);
+    // A charcoal-print palette based on the existing illustration's colors.
+    // Remap the existing surface artwork, retaining its local texture.
+    float artTone=clamp(.20+artHigh*.48+(.5+.5*(artBase.r-artBase.g))*.16,.12,.75);
+    artTone=mix(artTone,.38+artHigh*.26,surfaceWeights.g*.55);
+    artTone=mix(artTone,.24+artHigh*.32,surfaceWeights.a*.30);
+    artTone+=.12*(artHigh-artLow);
+    diffuseColor.rgb=vec3(clamp(artTone,.12,.82));
+   }`);
+ }
+ };m.customProgramCacheKey=()=>key+'|visual-csm-air-v3|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
@@ -29,7 +49,7 @@ export function makeVisualLighting(scene,camera,renderer){
  for(const l of csm.lights){l.color.copy(sunColor);l.intensity=s.sunIntensity;}
  if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20)){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
- return {shared,update,register,resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
+ return {shared,update,register,setViewMode(mode){shared.monoArt.value=mode==='monochrome'?1:0},resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
 }
 
 // Linear HDR scene output, with contact occlusion from the actual scene depth.
@@ -53,6 +73,7 @@ export const CONTACT_FRAGMENT = `
  uniform float gradeSoftness;
  uniform float gradeColorShift;
  uniform float gradeTime;
+ uniform float monoOutput;
  varying vec2 screenUV;
  vec3 viewPosition(vec2 uv, float d) {
    vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
@@ -129,11 +150,13 @@ export const CONTACT_FRAGMENT = `
      if(gradeGrain>.001){float grain=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233))+gradeTime)*43758.5453)-.5;rgb+=grain*gradeGrain*.025;}
      gl_FragColor.rgb=clamp(rgb,0.0,1.0);
    }
+   // Neutralize illumination tint after the independent artwork remap.
+   if(monoOutput>.5){vec3 rgb=clamp(gl_FragColor.rgb,0.0,1.0);gl_FragColor.rgb=vec3(dot(rgb,vec3(.2126,.7152,.0722)));}
    #include <colorspace_fragment>
  }`;
 export function makeSceneOutput(renderer){
  const opts=new URLSearchParams(location.search);
- const fallback={mode:'DIRECT',gradeSupported:false,setGrade(){},render:(scene,camera)=>renderer.render(scene,camera)};
+ const fallback={mode:'DIRECT',gradeSupported:false,monoSupported:false,setViewMode(){},setGrade(){},render:(scene,camera)=>renderer.render(scene,camera)};
  if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
  const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
  // Keep the HDR scene at exactly the browser drawing-buffer size.
@@ -149,12 +172,12 @@ export function makeSceneOutput(renderer){
  finally{renderer.setRenderTarget(prior);}
  const passScene=new THREE.Scene(),passCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
  const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:opts.get('ao')==='0'?0:1},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
- Object.assign(uniforms,{gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0}});
+ Object.assign(uniforms,{gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0},monoOutput:{value:0}});
  const material=new THREE.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,toneMapped:true,
   vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
  const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);quad.frustumCulled=false;passScene.add(quad);
  const stats={triangles:0,calls:0};
- return {mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
+ return {mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,monoSupported:true,setViewMode(mode){uniforms.monoOutput.value=mode==='monochrome'?1:0},setGrade(s,now){
    uniforms.gradeEnabled.value=s.enabled?1:0;
    uniforms.gradeExposure.value=s.exposure;uniforms.gradeContrast.value=s.contrast;
    uniforms.gradeSaturation.value=s.saturation;uniforms.gradeWarmth.value=s.warmth;
