@@ -67,8 +67,10 @@ body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu
 #menuBackground{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;pointer-events:none;filter:none;opacity:1}
 #menuBackground.media-unavailable{display:none}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#overlay .menu-shell{width:min(392px,calc(100vw - 44px));margin-left:clamp(26px,10vw,160px);max-height:calc(100dvh - 102px);padding:8px 4px 8px 0;background:none;border:0;box-shadow:none;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent}
-.menu-title-lockup{margin:0 0 clamp(30px,6vh,65px);padding:7px 8px 3px 3px;position:relative}
+#overlay .menu-shell{width:min(364px,calc(100vw - 44px));margin-left:clamp(26px,10vw,160px);max-height:calc(100dvh - 102px);padding:8px 4px 8px 0;background:none;border:0;box-shadow:none;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent}
+/* Keep the wordmark and navigation anchor stable between check states and flight preparation. */
+@media(min-height:620px){#overlay .menu-shell{align-self:flex-start;margin-top:clamp(100px,25vh,240px);max-height:calc(100dvh - clamp(100px,25vh,240px) - 84px)}}
+.menu-title-lockup{margin:0 0 clamp(26px,4.5vh,44px);padding:7px 8px 3px 3px;position:relative}
 #overlay h1{display:flex;align-items:baseline;white-space:nowrap;isolation:isolate;font:900 italic clamp(40px,5.2vw,71px)/.91 Impact,"Arial Narrow","Arial Black",system-ui,sans-serif;letter-spacing:-.075em;color:var(--ui-yellow);text-shadow:2px 1px #17202a,0 2px 6px #000;margin:0;transform:skewX(-8deg);transform-origin:left center}
 #overlay h1 span{color:inherit;font-weight:900}
 #overlay h1 .wordmark-sky{font-size:1.08em;letter-spacing:-.085em}
@@ -80,30 +82,49 @@ body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu
 .context-rule{height:1px;background:var(--ui-red);flex:1;max-width:108px;opacity:.8;position:relative}
 .context-rule::after{content:'';position:absolute;right:0;width:8px;height:4px;top:-1px;background:var(--ui-red)}
 #videoPreflight{margin:0;padding:0;border:0;font:14px/1.6 system-ui}
-#videoCheckStatus{display:flex;align-items:center;gap:10px;margin:0 0 16px;padding:9px 11px;color:var(--ui-cyan);background:var(--ui-ink);border:1px solid #35565c;border-left:3px solid var(--ui-cyan);font:500 13px/1.45 system-ui}
-#videoCheckStatus::before{content:'';flex:none;width:7px;height:7px;background:currentColor;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+/* Data fields use a shared open-ended baseline, never a solid full-width slab. */
+.menu-data-field{--field-accent:var(--ui-cyan);position:relative;display:flex;align-items:center;width:100%;min-height:36px;border:0;border-bottom:1px solid var(--field-accent);background:none;color:var(--field-accent);text-shadow:0 1px 3px #070a0d,0 0 4px #070a0d}
+.menu-data-field::before{content:'';position:absolute;bottom:-1px;left:0;width:20px;height:3px;background:var(--field-accent);pointer-events:none}
+.field-end{position:absolute;right:0;bottom:-1px;width:13px;height:8px;border-bottom:1px solid var(--field-accent);border-right:1px solid var(--field-accent);pointer-events:none}
+.status-field{margin:0 0 14px;max-width:100%}
+.status-field:has([data-result=fail]){--field-accent:var(--ui-red)}
+#videoCheckStatus{display:flex;align-items:center;gap:10px;min-height:36px;width:100%;margin:0;padding:5px 16px 7px 2px;border:0;background:transparent;color:inherit;font:550 14px/1.45 "Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#videoCheckStatus::before{content:'';flex:none;width:11px;height:11px;border:1px solid currentColor;background:none;clip-path:none;transform:rotate(45deg)}
 #videoCheckStatus[data-result=pass]{color:var(--ui-cyan)}
-#videoCheckStatus[data-result=fail]{color:var(--ui-red);border-color:var(--ui-line);border-left-color:var(--ui-red)}
-#videoCheckStatus[data-result=pending]::before{animation:terminal-pulse 1.2s ease-in-out infinite}
+#videoCheckStatus[data-result=pass]::before{width:6px;height:11px;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 3px 3px}
+#videoCheckStatus[data-result=fail]{color:var(--ui-red);border:0}
+#videoCheckStatus[data-result=pending]::before{animation:field-search 1.4s ease-in-out infinite}
+@keyframes field-search{0%,100%{opacity:.45;transform:rotate(45deg)}50%{opacity:1;transform:rotate(135deg)}}
 #videoCheckHint{font:13px/1.6 system-ui;color:var(--ui-text);margin:-5px 0 16px;text-shadow:0 1px 5px #000}
-#overlay .menu-primary,#overlay .menu-secondary{position:relative;display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:45px;margin:2px 0;padding:8px 12px 8px 17px;border:1px solid transparent;border-radius:0;background:transparent;color:var(--ui-red);font:650 clamp(16px,1.55vw,22px)/1.25 "Arial Narrow","Microsoft YaHei",system-ui,sans-serif;letter-spacing:.055em;text-align:left;text-decoration:none;text-shadow:0 1px 3px #000,0 0 7px #000;clip-path:none;overflow:visible;transition:color .12s,padding-left .18s var(--ui-ease),border-color .12s,background-color .12s}
-#overlay .menu-primary{font-weight:750}
+#overlay .menu-primary,#overlay .menu-secondary{position:relative;display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:40px;margin:2px 0;padding:6px 12px 6px 10px;border:1px solid transparent;border-radius:0;background:transparent;color:var(--ui-red);font:550 clamp(16px,1.45vw,21px)/1.25 "Arial Narrow","Microsoft YaHei",system-ui,sans-serif;letter-spacing:.035em;text-align:left;text-decoration:none;text-shadow:0 1px 2px #000,0 0 4px #000;clip-path:none;overflow:visible;transition:color .12s,padding-left .18s var(--ui-ease),border-color .12s,background-color .12s}
+#overlay .menu-primary{font-weight:650}
 #overlay .menu-primary::before,#overlay .menu-secondary::before{content:'';position:absolute;inset:2px 2px 2px auto;width:19px;border-right:2px solid currentColor;border-top:1px solid currentColor;border-bottom:1px solid currentColor;opacity:0;transform:translateX(-5px);transition:opacity .12s,transform .18s var(--ui-ease);pointer-events:none;clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 70%,45% 70%,45% 30%,0 30%)}
 #overlay .menu-primary::after,#overlay .menu-secondary::after{content:'';position:absolute;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,transparent 0 3px,#f9eb4910 3px 4px);transition:opacity .12s}
-#overlay .menu-primary:focus-visible,#overlay .menu-secondary:focus-visible{outline:none;border-color:var(--ui-yellow);color:var(--ui-yellow);padding-left:24px;background:#17170b}
+#overlay .menu-primary:focus-visible,#overlay .menu-secondary:focus-visible{outline:none;border-color:var(--ui-yellow);color:var(--ui-yellow);padding-left:17px;background:#17170b}
 #overlay .menu-primary:focus-visible::before,#overlay .menu-secondary:focus-visible::before{opacity:1;transform:none}
-@media(hover:hover){#overlay .menu-primary:hover:not(:disabled),#overlay .menu-secondary:hover:not(:disabled){border-color:var(--ui-yellow);color:var(--ui-yellow);padding-left:24px;background:#17170b}#overlay .menu-primary:hover::before,#overlay .menu-secondary:hover::before{opacity:1;transform:none}#overlay .menu-primary:hover::after,#overlay .menu-secondary:hover::after{opacity:1;animation:terminal-scan .22s steps(3,end) both}}
+@media(hover:hover){#overlay .menu-primary:hover:not(:disabled),#overlay .menu-secondary:hover:not(:disabled){border-color:var(--ui-yellow);color:var(--ui-yellow);padding-left:17px;background:#17170b}#overlay .menu-primary:hover::before,#overlay .menu-secondary:hover::before{opacity:1;transform:none}#overlay .menu-primary:hover::after,#overlay .menu-secondary:hover::after{opacity:1;animation:terminal-scan .22s steps(3,end) both}}
 #overlay button:active:not(:disabled),#overlay a:active{color:var(--ui-ink);background:var(--ui-yellow);text-shadow:none;border-color:var(--ui-yellow);transform:translateX(2px)}
 #overlay button:disabled{cursor:not-allowed;opacity:.35}
-#overlay .menu-name{font:600 12px/1.5 system-ui;color:var(--ui-cyan);margin:0 0 19px;letter-spacing:.07em;text-shadow:0 1px 4px #000}
-#overlay .menu-name input,dialog input:not([type=checkbox]):not([type=range]),dialog select{margin-top:7px;background:var(--ui-ink);border:1px solid var(--ui-line);border-radius:0;padding:10px 13px;color:var(--ui-cyan);font:500 14px/1.4 system-ui;transition:border-color .12s,box-shadow .12s}
-#overlay .menu-name input:focus,dialog input:focus,dialog select:focus{border-color:var(--ui-cyan);box-shadow:inset 3px 0 var(--ui-cyan);outline:none}
+#overlay .menu-name{display:block;font:550 12px/1.5 system-ui;color:var(--ui-cyan);margin:0 0 15px;letter-spacing:.055em;text-shadow:0 1px 3px #000}
+.field-label{display:block;margin-bottom:2px}
+.name-field{transition:color .16s,border-color .16s,background .16s}
+.name-field:focus-within{--field-accent:var(--ui-yellow);background:#090d13b3}
+#overlay .menu-name input{margin:0;padding:5px 17px 7px 2px;min-height:36px;background:transparent;color:inherit;border:0;border-radius:0;font:550 16px/1.4 "Microsoft YaHei",system-ui,sans-serif;letter-spacing:.02em;text-shadow:0 1px 3px #000;caret-color:var(--ui-yellow)}
+#overlay .menu-name input:focus{box-shadow:none;border:0;outline:none}
+#overlay .menu-name input::selection{background:var(--ui-yellow);color:var(--ui-ink)}
+dialog input:not([type=checkbox]):not([type=range]),dialog select{margin-top:7px;background:var(--ui-ink);border:1px solid var(--ui-line);border-radius:0;padding:10px 13px;color:var(--ui-cyan);font:500 14px/1.4 system-ui;transition:border-color .12s,box-shadow .12s}
+dialog input:focus,dialog select:focus{border-color:var(--ui-cyan);box-shadow:inset 3px 0 var(--ui-cyan);outline:none}
 #overlay .menu-actions{display:block}#overlay .menu-actions button{display:flex;width:100%}
-#padDiagnostic{font:11px/1.4 monospace;color:var(--ui-cyan);text-shadow:0 1px 5px #000;overflow-wrap:anywhere;margin:12px 0 0 17px}
+#padDiagnostic{display:flex;align-items:flex-start;gap:8px;font:12px/1.5 "Microsoft YaHei",system-ui,sans-serif;color:var(--ui-cyan);text-shadow:0 1px 3px #000;overflow-wrap:anywhere;margin:14px 0 0 10px;min-height:18px}
+#padDiagnostic::before{content:'';width:5px;height:5px;margin-top:6px;flex:none;background:currentColor;transform:rotate(45deg)}
+#padDiagnostic[data-state=waiting]{color:var(--ui-yellow);animation:pad-wait-pulse 1.5s ease-in-out infinite}
+#padDiagnostic[data-state=ready]{animation:none}
+@keyframes pad-wait-pulse{0%,100%{opacity:1}50%{opacity:.4}}
+@media(prefers-reduced-motion:reduce){#padDiagnostic[data-state=waiting]{animation:none!important}}
 #message{color:var(--ui-red);text-shadow:0 1px 4px #000}
 .menu-footer{position:absolute;bottom:clamp(14px,4vh,36px);left:clamp(26px,10vw,160px);display:flex;align-items:center}
 .menu-audio{display:flex;align-items:center;gap:10px;color:var(--ui-cyan);font:12px monospace;text-shadow:0 1px 4px #000}
-#overlay .menu-audio button{width:auto;min-width:70px;padding:6px 8px;border:1px solid var(--ui-line);background:var(--ui-ink);color:var(--ui-red);border-radius:0;font:600 12px system-ui;transition:color .12s,border-color .12s}
+#overlay .menu-audio button{width:auto;min-width:70px;padding:6px 8px;border:1px solid transparent;border-bottom:1px solid var(--ui-red);background:transparent;color:var(--ui-red);border-radius:0;font:600 12px system-ui;transition:color .12s,border-color .12s}
 #overlay .menu-audio button:hover,#overlay .menu-audio button:focus-visible{color:var(--ui-yellow);border-color:var(--ui-yellow);outline:none}
 #overlay .menu-audio label{margin:0;white-space:nowrap}
 #menuVolume{appearance:none;width:98px;height:16px;margin:0;padding:0;background:none;border:0}
