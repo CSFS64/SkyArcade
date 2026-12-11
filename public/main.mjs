@@ -6,9 +6,9 @@ import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
 import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad} from './controller.mjs';
 import {makeVideoPreview,installVideoSettings,installGradeSettings,makeImageBalance} from './video-preview.mjs';
-import {makeCompass,makeRollIndicator} from './hud-compass.mjs';
+import {makeCompass,makeRollIndicator,installHudTextSettings} from './hud-compass.mjs';
 const $=id=>document.getElementById(id), canvas=$('view'), keys=new Set();
-const compass=makeCompass($('hudCompass')),rollHud=makeRollIndicator($('hudRoll'));
+const compass=makeCompass($('hudCompass')),rollHud=makeRollIndicator($('hudRoll')),hudTextDialog=installHudTextSettings(rollHud);
 const renderLimit=Number(new URLSearchParams(location.search).get('fps'))===60?60:30;
 const videoPreview=makeVideoPreview(canvas,$('videoView'),renderLimit),videoDialog=installVideoSettings(videoPreview),grade=installGradeSettings(),balance=makeImageBalance(canvas);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -64,7 +64,7 @@ function controls(dt){const p=selectedPad();const aileron=clamp(axis('KeyD','Key
 async function network(){if(!joined||busy)return;busy=true;try{if(resetting){resetting=false;await begin(true);setPause(false);}else if(paused||needsRestart){const r=await api('/api/state');compass.setWeather(r.weather);syncPeers(r.peers);}else{const c=controls(.05);const r=await api('/api/civilian/step',{controls:c});const selected=throttle;restore(r.state);throttle=selected;compass.setWeather(r.weather);syncPeers(r.peers);}$('net').textContent='ONLINE';}catch(e){$('net').textContent='FLIGHT STOPPED';needsRestart=true;setPause(true);$('message').textContent=e.message+' — press R or Restart flight.';$('join').textContent='Restart flight';}finally{busy=false;}}
 function setPause(v){paused=v;keys.clear();$('overlay').hidden=!v;if(v){$('join').textContent='Resume';$('message').textContent='Paused locally. Your session remains online.';} }
 $('join').onclick=()=>joined?(needsRestart?resetting=true:setPause(false)):join();
-addEventListener('keydown',e=>{if(!joined||dialog.open||videoDialog.open||grade.dialog.open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){resetting=true;return;}if(e.code==='Escape'){if(!needsRestart)setPause(!paused);return;}if(!paused)keys.add(e.code);});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());document.addEventListener('visibilitychange',()=>{keys.clear();if(document.hidden&&joined)setPause(true);else if(joined)network();});
+addEventListener('keydown',e=>{if(!joined||dialog.open||videoDialog.open||grade.dialog.open||hudTextDialog.open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){resetting=true;return;}if(e.code==='Escape'){if(!needsRestart)setPause(!paused);return;}if(!paused)keys.add(e.code);});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());document.addEventListener('visibilitychange',()=>{keys.clear();if(document.hidden&&joined)setPause(true);else if(joined)network();});
 addEventListener('pagehide',()=>{videoPreview.dispose();if(joined&&token)fetch('/api/leave',{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});});
 function axis(pos,neg){return Number(keys.has(pos))-Number(keys.has(neg));}function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
 function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
