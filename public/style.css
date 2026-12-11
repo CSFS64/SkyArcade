@@ -35,5 +35,9 @@ body.hud-editing #overlay{display:none}
 
 .axis-settings{grid-template-columns:minmax(64px,1fr) minmax(80px,1.2fr) 55px 76px;gap:8px}.axis-settings input[type=number]{margin:0;min-width:0;padding:7px 5px}.axis-settings strong{font-size:12px}.axis-settings input[type=checkbox]{margin:0}#mouseSensitivity{accent-color:#9ed3e7}
 
-/* Local game-over snapshot above the normal video and HUD layers. */
-#endFrame{position:fixed;inset:0;width:100%;height:100%;z-index:4;pointer-events:none}#endFrame[hidden],#endNotice[hidden],#endRestart[hidden]{display:none}#endNotice{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;display:flex;align-items:center;flex-direction:column;gap:18px;color:#ff3333;font:600 clamp(18px,2.5vw,32px) monospace;letter-spacing:.08em;text-shadow:0 1px 4px #000b;white-space:nowrap}#endRestart{width:auto;padding:8px 18px;font:500 13px system-ui,sans-serif;background:#202020b0;color:#fff;border:1px solid #ffffff55;letter-spacing:0}
+/* Local game-over snapshot above video, below independent HUDs. */
+#endFrame{position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
+#endFrame[hidden],#endNotice[hidden],#endRestart[hidden]{display:none}
+#endNotice{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;color:#ff3333;font:600 clamp(18px,2.5vw,32px) monospace;letter-spacing:.06em;text-shadow:0 1px 4px #000b;white-space:nowrap;pointer-events:none}
+#endRestart{position:fixed;right:18px;bottom:18px;z-index:5;width:auto;padding:6px 10px;font:500 12px system-ui,sans-serif;background:#202020a0;color:#fff;border:1px solid #ffffff35;letter-spacing:0}
+#endCountdown{margin-left:8px;opacity:.8;font-variant-numeric:tabular-nums}
