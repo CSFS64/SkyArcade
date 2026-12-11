@@ -1,9 +1,10 @@
 // Optional local video presentation effects; the only inputs are rendered pixels and user settings.
-export const defaults=Object.freeze({enabled:true,bitrate:4,delay:60,freeze:3,blocks:8,blackout:0,vary:false,glitch:0,trail:0});
+import {createLinkModel,estimateShift,FROZEN} from './link-artifacts.mjs';
+export const defaults=Object.freeze({enabled:true,bitrate:4,delay:60,freeze:3,blocks:40,blackout:0,vary:false,glitch:0,trail:0,burst:1500,heal:40});
 const bounded=(n,min,max,fallback)=>Number.isFinite(Number(n))?Math.min(max,Math.max(min,Number(n))):fallback;
 export function normalizeVideoSettings(s={}){
  if(!s||typeof s!=='object')s={};
- return {enabled:s.enabled!==false,bitrate:bounded(s.bitrate,.25,12,4),delay:bounded(s.delay,0,400,60),freeze:bounded(s.freeze,0,100,3),blocks:bounded(s.blocks,0,100,8),blackout:bounded(s.blackout,0,100,0),vary:s.vary===true,glitch:bounded(s.glitch,0,100,0),trail:bounded(s.trail,0,.35,0)};
+ return {enabled:s.enabled!==false,bitrate:bounded(s.bitrate,.25,12,4),delay:bounded(s.delay,0,400,60),freeze:bounded(s.freeze,0,100,3),blocks:bounded(s.blocks,0,100,40),blackout:bounded(s.blackout,0,100,0),vary:s.vary===true,glitch:bounded(s.glitch,0,100,0),trail:bounded(s.trail,0,.35,0),burst:bounded(s.burst,200,4000,1500),heal:bounded(s.heal,0,100,40)};
 }
 // Generic artistic image grading; optional brightness balance reads only displayed pixels.
 export const gradeDefaults=Object.freeze({enabled:true,exposure:0,contrast:1.03,saturation:.97,warmth:0,vignette:.035,grain:0,sharpness:0,softness:0,colorShift:0,autoBalance:false});
@@ -43,12 +44,13 @@ export function normalizePresentation(value){
 export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
- let settings=normalizePresentation().video,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,blockUntil=0,holes=[],lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
+const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:false}),thumbCanvas=document.createElement('canvas'),thumbCtx=thumbCanvas.getContext('2d',{willReadFrequently:true}),TW=96,TH=54;thumbCanvas.width=TW;thumbCanvas.height=TH;
+ let settings=normalizePresentation().video,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
  let encodeSum=0,decodeSum=0,encoded=0,decodeTimed=0,workerDrops=0,previousPresent=0,intervalSum=0,intervals=0,glitchUntil=0,strips=[];
  function clearQueue(){for(const e of queue)e.frame.close();queue=[]}
  function reset(){
-  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=blockUntil=glitchUntil=0;holes=[];strips=[];previousPresent=0;hasFrame=false;display.hidden=true;
+  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=glitchUntil=0;strips=[];dip=1;quality=1;prevThumb=null;link=w&&h?createLinkModel(w,h):null;previousPresent=0;hasFrame=false;display.hidden=true;
   if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
   mode='starting';bitrate=Math.round(settings.bitrate*1e6);
@@ -80,11 +82,34 @@ export function makeVideoPreview(source,display,renderFps=30){
  function resize(){
   const nw=Math.max(2,source.width-source.width%2),nh=Math.max(2,source.height-source.height%2);
   if(nw===w&&nh===h)return;
-  w=nw;h=nh;display.width=w;display.height=h;reset();
+  w=nw;h=nh;display.width=w;display.height=h;prev.width=w;prev.height=h;reset();
  }
  function configure(s){const next=normalizePresentation({video:s}).video;if(JSON.stringify(next)===JSON.stringify(settings))return;settings=next;if(w&&h)reset()}
  function suspend(){if(suspended)return;suspended=true;reset()}
  function resume(){if(!suspended)return;suspended=false;if(w&&h)reset()}
+ // Effective encoder target = slow wander (vary) x link dip. Sent only on link state changes: a re-configure forces a keyframe in the worker.
+ function sendRate(){if(mode==='avc')worker?.postMessage({type:'rate',generation,bitrate:Math.round(bitrate*dip)})}
+ function thumb(frame){
+  thumbCtx.drawImage(frame,0,0,TW,TH);const d=thumbCtx.getImageData(0,0,TW,TH).data,g=new Uint8Array(TW*TH);
+  for(let i=0,j=0;i<d.length;i+=4,j++)g[j]=(d[i]*77+d[i+1]*150+d[i+2]*29)>>8;
+  return g;
+ }
+ // Repaint damaged macroblock runs over the freshly drawn picture. `prev` holds the picture shown one frame ago.
+ function paintDamage(frame,runs){
+  let dx=0,dy=0;
+  const cur=thumb(frame);
+  if(prevThumb&&runs.some(r=>r.mode!==FROZEN)){const s=estimateShift(prevThumb,cur,TW,TH,4);dx=s.dx*w/TW;dy=s.dy*h/TH}
+  prevThumb=cur;
+  const kx=(frame.displayWidth||frame.width)/w,ky=(frame.displayHeight||frame.height)/h;
+  for(const r of runs){
+   // Lost blocks: the decoder repeats the old picture.
+   if(r.mode===FROZEN){ctx.drawImage(prev,r.x,r.y,r.w,r.h,r.x,r.y,r.w,r.h);continue}
+   // Stale blocks: old picture moved by the current scene motion, with a little new detail leaking in.
+   const sx=Math.min(w-r.w,Math.max(0,r.x-dx)),sy=Math.min(h-r.h,Math.max(0,r.y-dy));
+   ctx.drawImage(prev,sx,sy,r.w,r.h,r.x,r.y,r.w,r.h);
+   ctx.globalAlpha=r.leak;ctx.drawImage(frame,r.x*kx,r.y*ky,r.w*kx,r.h*ky,r.x,r.y,r.w,r.h);ctx.globalAlpha=1;
+  }
+ }
  function capture(now){
   if(suspended||!settings.enabled||!ctx||!stageCtx)return;
   resize();
@@ -92,7 +117,7 @@ export function makeVideoPreview(source,display,renderFps=30){
   if(mode==='avc'&&now-lastDecoded>3500){fallback()}
   if(settings.vary&&now-lastRate>=8000){
    lastRate=now;bitrate=Math.round(settings.bitrate*1e6*(.65+.35*(.5+.5*Math.sin(now/12000))));
-   if(mode==='avc')worker?.postMessage({type:'rate',generation,bitrate});
+   sendRate();
   }
   if(mode==='avc'){
    if(waiting>=2){discarded++;return}
@@ -104,7 +129,7 @@ export function makeVideoPreview(source,display,renderFps=30){
    }catch{frame?.close();fallback()}
   }else if(mode==='approx'&&!fallbackPending){
    // Clearly labelled fallback: downsample pixels, not a software H.264 encoder.
-   const scale=Math.min(1,Math.max(.22,Math.sqrt((bitrate||settings.bitrate*1e6)/6e6)));
+   const scale=Math.min(1,Math.max(.22,Math.sqrt((bitrate||settings.bitrate*1e6)*quality/6e6)));
    const sw=Math.max(2,Math.round(w*scale)),sh=Math.max(2,Math.round(h*scale));
    if(stage.width!==sw||stage.height!==sh){stage.width=sw;stage.height=sh}
    stageCtx.drawImage(source,0,0,sw,sh);const g=generation;fallbackPending=true;
@@ -120,13 +145,6 @@ export function makeVideoPreview(source,display,renderFps=30){
    if(Math.random()<settings.freeze/200)freezeUntil=now+180+Math.random()*420;
    if(Math.random()<settings.blackout/400)blackUntil=now+200+Math.random()*400;
    if(settings.glitch>0&&Math.random()<settings.glitch/200){glitchUntil=now+120+Math.random()*180;strips=Array.from({length:3},()=>({y:Math.random(),dy:.025+Math.random()*.055,shift:(Math.random()-.5)*.06}))}
-   if(Math.random()<settings.blocks/120){
-    blockUntil=now+140+Math.random()*350;holes=[];
-    for(let i=0;i<1+Math.floor(settings.blocks/18);i++){
-     const x=Math.floor(Math.random()*Math.max(1,w/32))*32,y=Math.floor(Math.random()*Math.max(1,h/32))*32;
-     holes.push([x,y,Math.min(w-x,32*(1+Math.floor(Math.random()*3))),Math.min(h-y,32*(1+Math.floor(Math.random()*3)))]);
-    }
-   }
   }
   if(now<blackUntil){ctx.fillStyle='#101010';ctx.fillRect(0,0,w,h);display.hidden=false;hasFrame=false;return}
   if(now<freezeUntil&&hasFrame)return;
@@ -135,12 +153,16 @@ export function makeVideoPreview(source,display,renderFps=30){
   if(!next)return;
   try{
    ctx.save();ctx.imageSmoothingEnabled=mode!=='approx';
-   if(hasFrame&&now<blockUntil&&holes.length){
-    const path=new Path2D();path.rect(0,0,w,h);for(const r of holes)path.rect(...r);ctx.clip(path,'evenodd');
-   }
+   // Link damage: bursty slice loss -> frozen blocks -> stale blocks drifting until refreshed (see link-artifacts.mjs).
+   const plan=link&&settings.blocks>0?link.step(now,settings):null;
+   if(plan){quality=plan.quality;if(plan.rate!==null){dip=plan.rate;sendRate()}}
+   const damaged=!!plan&&hasFrame&&plan.runs.length>0;
+   if(!damaged)prevThumb=null;else prevCtx.drawImage(display,0,0);
    // Artistic frame blending, independent of motion or any simulation state.
    if(hasFrame&&settings.trail>0)ctx.globalAlpha=1-settings.trail;
-   ctx.drawImage(next.frame,0,0,w,h);ctx.restore();
+   ctx.drawImage(next.frame,0,0,w,h);ctx.globalAlpha=1;
+   if(damaged)paintDamage(next.frame,plan.runs);
+   ctx.restore();
    if(now<glitchUntil){
     // Decorative horizontal strip offsets; no alteration of compressed data.
     ctx.save();try{

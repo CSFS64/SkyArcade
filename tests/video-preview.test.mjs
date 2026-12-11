@@ -5,7 +5,7 @@ import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
- assert.deepEqual(s,{enabled:false,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0});
+ assert.deepEqual(s,{enabled:false,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
  assert.deepEqual(normalizeVideoSettings(null),{...defaults});
 });
 test('video preview integration uses completed render and a separate display',()=>{
@@ -16,7 +16,7 @@ test('video preview integration uses completed render and a separate display',()
  assert.ok(html.includes('id="videoView"'));
  for(const id of ['videoSettings','openVideoMenu','videoApply','gradeSettings','openGradeMenu'])assert.ok(!html.includes('id="'+id+'"'),id);
  assert.ok(server.includes('/api/presentation'));
- for(const p of ['video-preview.mjs','video-codec-worker.mjs'])assert.ok(server.includes("'/"+p+"'"),p);
+ for(const p of ['video-preview.mjs','video-codec-worker.mjs','link-artifacts.mjs'])assert.ok(server.includes("'/"+p+"'"),p);
 });
 test('legacy video FPS preference is ignored and no second capture clock exists',()=>{
  assert.equal('fps' in normalizeVideoSettings({fps:24}),false);
@@ -50,3 +50,11 @@ test('host presentation disables retired effects and ignores legacy local settin
 });
 
 test('menus skip expensive local presentation while the multiplayer timer remains independent',()=>{const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');const main=read('public/main.mjs'),html=read('public/index.html'),css=read('public/style.css');assert.ok(main.includes('if(!livePresentation()&&!endCapture)return'));assert.ok(main.includes('return joined&&!needsRestart&&endAt===null&&!document.hidden'));assert.ok(main.includes('if(livePresentation())videoPreview.resume();else videoPreview.suspend()'));assert.ok(main.includes('if(livePresentation())videoPreview.present(now)'));assert.ok(html.includes('СИГНАЛ ВТРАЧЕНО'));assert.ok(main.includes('netTimer=setInterval(network,50)'));assert.ok(!css.includes('backdrop-filter:blur'));for(const id of ['mouseOptions','keyboardOptions','gamepadOptions','hudCenterX','hudCenterY'])assert.ok(html.includes('id="'+id+'"'));});
+
+test('link settings are host-provided, bounded and compatible with older configuration',()=>{
+ assert.equal(defaults.blocks,40);assert.equal(defaults.burst,1500);assert.equal(defaults.heal,40);
+ const p=normalizePresentation({video:{blocks:100,burst:9000,heal:-1}});
+ assert.equal(p.video.blocks,100);assert.equal(p.video.burst,4000);assert.equal(p.video.heal,0);
+ const legacy=normalizePresentation({video:{blocks:8}});
+ assert.equal(legacy.video.blocks,8);assert.equal(legacy.video.burst,1500);
+});
