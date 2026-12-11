@@ -74,30 +74,63 @@ export function bankFromPose(q){
  if(Math.hypot(m21,m22)<1e-5)return null;
  return -Math.atan2(m21,m22);
 }
+export const hudTextDefaults=Object.freeze({top:'SKY',bottom:'ARCADE'});
+export function normalizeHudText(value){
+ const clean=(v,fallback)=>typeof v==='string'?Array.from(v.replace(/[\r\n\t]/g,' ').trim()).slice(0,20).join(''):fallback;
+ return {top:clean(value?.top,hudTextDefaults.top),bottom:clean(value?.bottom,hudTextDefaults.bottom)};
+}
 export function makeRollIndicator(root){
  const svg=add(root,'svg',{viewBox:'0 0 1000 540','aria-hidden':'true'});
- // Neutral, thin solid reference line, independent of the current attitude.
- const fixed=add(svg,'g',{stroke:'#a8b9aa',fill:'none','stroke-linecap':'round'});
- add(fixed,'path',{d:'M133 270 H378 M622 270 H867','stroke-width':1.25});
- const center=add(svg,'g',{fill:'none',stroke:'#83d28a','stroke-width':2.4,'stroke-linejoin':'round','stroke-linecap':'round'});
- add(center,'path',{d:'M500 261 C494 254 488 258 488 266 C488 274 496 281 500 284 C504 281 512 274 512 266 C512 258 506 254 500 261 Z'});
- for(const x of [255.5,744.5]){
-  add(svg,'text',{x,y:267,'text-anchor':'middle','font-size':9.5,'font-weight':600,fill:'#83c58a'},'SKY');
-  add(svg,'text',{x,y:280,'text-anchor':'middle','font-size':9.5,'font-weight':600,fill:'#83c58a'},'ARCADE');
+ // Style proportions measured from the supplied 1917px reference crop.
+ // All positions are normalized to the overlay width, with y=270 fixed.
+ const fixed=add(svg,'g',{fill:'none','stroke-linecap':'butt'});
+ const reference='M190 270 H397 M603 270 H810';
+ add(fixed,'path',{d:reference,stroke:'#102616','stroke-width':2.7});
+ add(fixed,'path',{d:reference,stroke:'#a0b9a3','stroke-width':1.05});
+ const center=add(svg,'g',{fill:'none','stroke-linejoin':'round','stroke-linecap':'round'});
+ const heart='M500 262 C497 259 493 260 491.5 263 C488 270 494 277 500 281 C506 277 512 270 508.5 263 C507 260 503 259 500 262 Z';
+ add(center,'path',{d:heart,stroke:'#194b20','stroke-width':4.2});
+ add(center,'path',{d:heart,stroke:'#80d986','stroke-width':2.0});
+ const captions=[];
+ for(const x of [293.5,706.5]){
+  const common={x,'text-anchor':'middle','font-size':7.5,'font-weight':700,fill:'#79c67f',stroke:'#203e22','stroke-width':.8,'paint-order':'stroke fill'};
+  const top=add(svg,'text',{...common,y:267.4},hudTextDefaults.top);
+  const bottom=add(svg,'text',{...common,y:278},hudTextDefaults.bottom);
+  captions.push({top,bottom});
  }
- const moving=add(svg,'g',{stroke:'#91cc96',fill:'none','stroke-width':2.9,'stroke-linecap':'round'});
- // Explicit mirrored segments: no auto dash clipping or unequal counts.
+ function setText(value){
+  const s=normalizeHudText(value);
+  for(const pair of captions){pair.top.textContent=s.top;pair.bottom.textContent=s.bottom}
+ }
+ const moving=add(svg,'g',{fill:'none','stroke-linecap':'butt'});
+ // Explicitly symmetric six rectangular strokes on each side.
  for(let i=0;i<6;i++){
-  const left=133+i*14.5,right=867-i*14.5;
-  add(moving,'path',{d:'M'+left+' 270 h11.5','data-bank-segment':'left'});
-  add(moving,'path',{d:'M'+right+' 270 h-11.5','data-bank-segment':'right'});
+  const left=190+i*12.1,right=810-i*12.1;
+  for(const [side,d] of [['left','M'+left+' 270 h10.1'],['right','M'+right+' 270 h-10.1']]){
+   add(moving,'path',{d,stroke:'#193a20','stroke-width':4.0});
+   add(moving,'path',{d,stroke:'#9ccea3','stroke-width':2.45,'data-bank-segment':side});
+  }
  }
  let lastBank=0;
- return {update(pose,visible){
+ return {setText,update(pose,visible){
   root.hidden=!visible;if(!visible)return;
   const bank=bankFromPose(pose);if(bank!==null)lastBank=bank;
   const angle=bankDegrees(lastBank);
   moving.setAttribute('transform','rotate('+angle+' 500 270)');
   root.setAttribute('aria-label','Bank '+angle.toFixed(1)+' degrees');
  }};
+}
+export function installHudTextSettings(roll){
+ const get=id=>document.getElementById(id),dialog=get('hudTextSettings'),key='sky.hud.text.v1';
+ let saved=normalizeHudText();try{saved=normalizeHudText(JSON.parse(localStorage.getItem(key)||'null'))}catch{}
+ const fill=s=>{get('hudTextTop').value=s.top;get('hudTextBottom').value=s.bottom};
+ roll.setText(saved);
+ get('openHudTextMenu').onclick=()=>{fill(saved);dialog.showModal()};
+ get('hudTextReset').onclick=()=>fill(hudTextDefaults);
+ get('hudTextCancel').onclick=()=>dialog.close();
+ get('hudTextApply').onclick=()=>{
+  saved=normalizeHudText({top:get('hudTextTop').value,bottom:get('hudTextBottom').value});
+  roll.setText(saved);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}dialog.close();
+ };
+ return dialog;
 }
