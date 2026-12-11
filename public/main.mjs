@@ -154,7 +154,7 @@ const menuMotion=()=>!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)'
 const uiWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const motionWait=ms=>uiWait(menuMotion()?ms:0);
 async function switchToFlightMenu(){if(menuSwitching||launching)return;menuSwitching=true;const o=$('overlay');o.dataset.switching='true';o.classList.remove('menu-enter');o.classList.add('menu-leaving');try{await motionWait(240);if(!canEnterWorld(preflightResult)||preflightBusy)return;showMenuPage('flight');writeText('flightPageTitle','飞行准备');writeText('join','起飞');$('join').disabled=false;writeText('message','');}finally{o.classList.remove('menu-leaving');o.classList.add('menu-enter');delete o.dataset.switching;menuSwitching=false;}}
-function setPause(v){paused=v;keys.clear();clearMouse();$('overlay').hidden=!v;menuMedia.setVisible(v);if(v&&joined)showMenuPage('flight');document.body.classList.toggle('menu-open',v);document.body.classList.toggle('live-menu',v&&joined&&!needsRestart&&endAt===null);if(livePresentation())videoPreview.resume();else videoPreview.suspend();if(v){writeText('join',needsRestart?'起飞':'继续');writeText('flightPageTitle',needsRestart?'飞行准备':'飞行暂停');writeText('message','');} }
+function setPause(v){paused=v;keys.clear();clearMouse();$('overlay').hidden=!v;menuMedia.setVisible(v);if(v&&joined)showMenuPage('flight');if(v){$('overlay').classList.remove('menu-leaving');$('overlay').classList.add('menu-enter');}document.body.classList.toggle('menu-open',v);document.body.classList.toggle('live-menu',v&&joined&&!needsRestart&&endAt===null);if(livePresentation())videoPreview.resume();else videoPreview.suspend();if(v){writeText('join',needsRestart?'起飞':'继续');writeText('flightPageTitle',needsRestart?'飞行准备':'飞行暂停');writeText('message','');} }
 async function setTutorialLink(){
  let brave=false;try{brave=!!(await navigator.brave?.isBrave?.());}catch{}
  $('videoCheckHelp').href=tutorialPath(navigator.userAgent,brave);
@@ -233,7 +233,7 @@ async function launchFlight(){
  }catch(e){reason=String(e.message||e);console.error(e);}
  finally{
   loader.hidden=true;loader.classList.remove('launch-reveal');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
-  if(!ok){
+  if(!ok&&!(joined&&endAt!==null&&!endMenu)){
    if(joined&&!needsRestart&&endAt===null)setPause(true);
    else if(!joined){setPause(true);if(!canEnterWorld(preflightResult))showPreflightFailure();}
    else setPause(true);
