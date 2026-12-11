@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs} from '../public/controller.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs,automaticInputMode} from '../public/controller.mjs';
 const pad={id:'F310',connected:true,mapping:'standard',axes:[.6,.3,.8,-.9],buttons:Array.from({length:8},(_,i)=>({value:i===7?.7:0}))};
 test('default right stick pitch and roll, reversed left stick yaw',()=>{let s=normalizeSettings();assert.equal(s.roll.axis,2);assert.equal(s.pitch.axis,3);assert.equal(s.yaw.axis,0);assert.ok(readAxis(pad,s.roll,s.deadzone)>0);assert.ok(readAxis(pad,s.pitch,s.deadzone)>0);assert.ok(readAxis(pad,s.yaw,s.deadzone)<0);assert.equal(readButton(pad,s.throttleUp),.7);});
 test('remapping and inversion, dead zone, disabled and missing inputs',()=>{let s=normalizeSettings({roll:{axis:1,invert:true},deadzone:.1});assert.ok(readAxis(pad,s.roll,s.deadzone)<0);assert.equal(readAxis({axes:[.05]}, {axis:0,invert:false},.1),0);assert.equal(readAxis(pad,{axis:-1,invert:false},.1),0);assert.equal(readAxis(null,s.roll,.1),0);assert.equal(readButton(null,0),0);});
@@ -14,7 +14,7 @@ test('local sensitivity preserves default response and clamps output',()=>{
  assert.equal(readAxis(full,{...binding,sensitivity:2,invert:true},0),-1);
  assert.equal(normalizeSettings({roll:{sensitivity:99}}).roll.sensitivity,2);
  assert.equal(normalizeSettings({mouseSensitivity:-1}).mouseSensitivity,.25);
- assert.equal(normalizeSettings({mode:'invalid'}).mode,'gamepad');
+ assert.equal(normalizeSettings({mode:'invalid'}).mode,'mouse');
 });
 test('mouse virtual joystick centre, corners, inversion and invalid sizes',()=>{
  assert.deepEqual(mouseAxes(500,300,1000,600),{roll:0,pitch:0});
@@ -30,3 +30,5 @@ test('input modes exclude unintended devices and retain keyboard controls',()=>{
  assert.deepEqual(mixGameInputs('gamepad',key,pad,mouse),{aileron:.6,elevator:.6,rudder:.4});
  const m=mixGameInputs('mouse',key,pad,mouse);assert.ok(Math.abs(m.aileron-.8)<1e-9);assert.equal(m.elevator,-.5);assert.equal(m.rudder,-.4);
 });
+
+test('automatic mode uses visible connected gamepads',()=>{assert.equal(automaticInputMode([]),'mouse');assert.equal(automaticInputMode([null,pad]),'gamepad');assert.equal(automaticInputMode([{...pad,connected:false}]),'mouse');});
