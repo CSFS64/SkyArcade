@@ -5,7 +5,7 @@ import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
- assert.deepEqual(s,{enabled:false,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
+ assert.deepEqual(s,{enabled:false,linkMode:'fixed',bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
  assert.deepEqual(normalizeVideoSettings(null),{...defaults});
 });
 test('video preview integration uses completed render and a separate display',()=>{
@@ -16,7 +16,7 @@ test('video preview integration uses completed render and a separate display',()
  assert.ok(html.includes('id="videoView"'));
  for(const id of ['videoSettings','openVideoMenu','videoApply','gradeSettings','openGradeMenu'])assert.ok(!html.includes('id="'+id+'"'),id);
  assert.ok(server.includes('/api/presentation'));
- for(const p of ['video-preview.mjs','video-codec-worker.mjs','link-artifacts.mjs'])assert.ok(server.includes("'/"+p+"'"),p);
+ for(const p of ['video-preview.mjs','video-codec-worker.mjs','link-artifacts.mjs','game-video-quality.mjs'])assert.ok(server.includes("'/"+p+"'"),p);
 });
 test('legacy video FPS preference is ignored and no second capture clock exists',()=>{
  assert.equal('fps' in normalizeVideoSettings({fps:24}),false);
@@ -57,4 +57,13 @@ test('link settings are host-provided, bounded and compatible with older configu
  assert.equal(p.video.blocks,100);assert.equal(p.video.burst,4000);assert.equal(p.video.heal,0);
  const legacy=normalizePresentation({video:{blocks:8}});
  assert.equal(legacy.video.blocks,8);assert.equal(legacy.video.burst,1500);
+});
+
+test('dynamic presentation mode is opt-in for old config and off bypasses preview',()=>{
+ assert.equal(normalizeVideoSettings({}).linkMode,'fixed');
+ assert.equal(normalizeVideoSettings({linkMode:'dynamic'}).linkMode,'dynamic');
+ assert.equal(normalizeVideoSettings({linkMode:'off'}).enabled,false);
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ assert.match(read('public/main.mjs'),/videoPreview\.updateQuality\(gameVideoQuality\.sample/);
+ assert.equal(JSON.parse(read('presentation.json')).video.linkMode,'dynamic');
 });
