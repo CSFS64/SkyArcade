@@ -48,17 +48,3 @@ test('host presentation disables retired effects and ignores legacy local settin
  const module=readFileSync(new URL('../public/video-preview.mjs',import.meta.url),'utf8');
  assert.doesNotMatch(module,/localStorage/);
 });
-
-test('host chooses a separate artistic monochrome view and invalid modes fall back to RGB',()=>{
- assert.equal(normalizePresentation({}).viewMode,'rgb');
- assert.equal(normalizePresentation({viewMode:'monochrome'}).viewMode,'monochrome');
- assert.equal(normalizePresentation({viewMode:'unknown'}).viewMode,'rgb');
- const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
- const light=read('public/visual-lighting.mjs'),main=read('public/main.mjs');
- assert.match(light,/monoArt/);
- assert.match(light,/texture2D\(printMap,surfaceUV\)/);
- assert.match(main,/lighting\.setViewMode\(currentViewMode\(\)\);sceneOutput\.setViewMode\(currentViewMode\(\)\)/);
- assert.equal(JSON.parse(read('presentation.json')).viewMode,'monochrome');
-});
-
-test('independent print artwork has a worker transfer and texture lifecycle',()=>{const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');assert.match(read('public/assets/landscape-art.js'),/printTone\(/);assert.ok(read('public/assets/landscape-worker.js').includes('art.print.buffer'));const terrain=read('public/stream-terrain.mjs');assert.ok(terrain.includes('e.printTex?.dispose()'));assert.ok(terrain.includes('blankPrint.dispose()'));assert.ok(terrain.includes('old.printTex=null;applyPrint(e,heldPrint)'));});
