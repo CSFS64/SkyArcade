@@ -163,7 +163,7 @@ export function fitHudLayout(item,w,h,vw,vh){
 }
 export function installHudLayoutEditor(){
  const key='sky.hud.layout.v1',get=id=>document.getElementById(id),layer=get('hudEditor');
- const names={hudCompass:'Compass / 航向',hudRoll:'Roll / 横滚',telemetryPanel:'Telemetry / 遥测'};
+ const names={hudCompass:'航向',hudRoll:'横滚',telemetryPanel:'遥测'};
  const roots=Object.fromEntries(layoutIds.map(id=>[id,get(id)]));
  let saved={};try{saved=normalizeHudLayout(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
  let draft=normalizeHudLayout(saved),active=false,selected=null,drag=null;
@@ -187,7 +187,8 @@ export function installHudLayoutEditor(){
    f.classList.toggle('selected',id===selected);
   }
  }
- function select(id){selected=id;refresh()}
+ function select(id){selected=id;for(const k of ['hudCenterX','hudCenterY'])get(k).disabled=!id;refresh()}
+ function center(axis){if(!active||!selected)return;const r=roots[selected].getBoundingClientRect();const item=draft[selected]||{x:(r.left+r.width/2)/Math.max(1,innerWidth),y:(r.top+r.height/2)/Math.max(1,innerHeight),scale:1};draft[selected]=clampItem(selected,{...item,[axis]:.5});apply();refresh();}
  function startDrag(event,id,corner){
   if(!active||drag||event.button!==0)return;
   event.preventDefault();event.stopPropagation();select(id);
@@ -241,15 +242,16 @@ export function installHudLayoutEditor(){
  }
  function open(){
   if(active)return;
-  draft=normalizeHudLayout(saved);active=true;selected=null;
+  draft=normalizeHudLayout(saved);active=true;select(null);
   document.body.classList.add('hud-editing');layer.hidden=false;
   roots.hudCompass.hidden=false;roots.hudRoll.hidden=false;
   apply();refresh();
  }
  get('openHudLayoutMenu').onclick=open;
  get('hudLayoutSave').onclick=()=>finish(true);
+ get('hudCenterX').onclick=()=>center('x');get('hudCenterY').onclick=()=>center('y');
  get('hudLayoutCancel').onclick=()=>finish(false);
- get('hudLayoutReset').onclick=()=>{draft={};apply();refresh()};
+ get('hudLayoutReset').onclick=()=>{draft={};select(null);apply();refresh()};
  addEventListener('resize',()=>{apply();refresh()});
  if(typeof ResizeObserver==='function'){
   const observer=new ResizeObserver(()=>{apply();refresh()});
