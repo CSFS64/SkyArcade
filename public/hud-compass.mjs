@@ -17,12 +17,7 @@ function add(parent,name,attrs,text){
 }
 export function makeCompass(root){
  const svg=add(root,'svg',{viewBox:'0 0 180 180','aria-hidden':'true'});
- const defs=add(svg,'defs',{});
- const shadow=add(defs,'radialGradient',{id:'compass-shadow'});
- add(shadow,'stop',{offset:'0%','stop-color':'#000','stop-opacity':'.21'});
- add(shadow,'stop',{offset:'65%','stop-color':'#000','stop-opacity':'.16'});
- add(shadow,'stop',{offset:'100%','stop-color':'#000','stop-opacity':0});
- add(svg,'circle',{cx:90,cy:90,r:89,fill:'url(#compass-shadow)'});
+ add(svg,'circle',{cx:90,cy:90,r:89,fill:'#202020','fill-opacity':'.25'});
  const ring=add(svg,'g',{});
  // Sparse circular scale, with no enclosing stroke or extra numerals.
  for(let a=0;a<360;a+=30){
@@ -74,41 +69,40 @@ export function bankFromPose(q){
  if(Math.hypot(m21,m22)<1e-5)return null;
  return -Math.atan2(m21,m22);
 }
+export const HUD_INTERVAL_MS=100;
 export const hudTextDefaults=Object.freeze({top:'SKY',bottom:'ARCADE'});
 export function normalizeHudText(value){
  const clean=(v,fallback)=>typeof v==='string'?Array.from(v.replace(/[\r\n\t]/g,' ').trim()).slice(0,20).join(''):fallback;
  return {top:clean(value?.top,hudTextDefaults.top),bottom:clean(value?.bottom,hudTextDefaults.bottom)};
 }
 export function makeRollIndicator(root){
- const svg=add(root,'svg',{viewBox:'0 0 1000 540','aria-hidden':'true'});
- // Style proportions measured from the supplied 1917px reference crop.
- // All positions are normalized to the overlay width, with y=270 fixed.
- const fixed=add(svg,'g',{fill:'none','stroke-linecap':'butt'});
- const reference='M190 270 H397 M603 270 H810';
- add(fixed,'path',{d:reference,stroke:'#102616','stroke-width':2.7});
- add(fixed,'path',{d:reference,stroke:'#a0b9a3','stroke-width':1.05});
+ // Reference-width drawing coordinates, centred vertically in the viewport.
+ const svg=add(root,'svg',{viewBox:'0 0 1917 1080','aria-hidden':'true'});
+ const cx=958.5,cy=540;
+ const fixed=add(svg,'g',{fill:'none','stroke-linecap':'round'});
+ const reference='M364 540 H762 M1155 540 H1553';
+ add(fixed,'path',{d:reference,stroke:'#091608','stroke-width':6});
+ add(fixed,'path',{d:reference,stroke:'#879284','stroke-width':2.8});
  const center=add(svg,'g',{fill:'none','stroke-linejoin':'round','stroke-linecap':'round'});
- const heart='M500 262 C497 259 493 260 491.5 263 C488 270 494 277 500 281 C506 277 512 270 508.5 263 C507 260 503 259 500 262 Z';
- add(center,'path',{d:heart,stroke:'#194b20','stroke-width':4.2});
- add(center,'path',{d:heart,stroke:'#80d986','stroke-width':2.0});
+ const heart='M958.5 525 C950 518 940 523 940 533 C939 545 950 555 958.5 560 C967 555 978 545 977 533 C977 523 967 518 958.5 525 Z';
+ add(center,'path',{d:heart,stroke:'#103812','stroke-width':8});
+ add(center,'path',{d:heart,stroke:'#85d18a','stroke-width':4});
  const captions=[];
- for(const x of [293.5,706.5]){
-  const common={x,'text-anchor':'middle','font-size':7.5,'font-weight':700,fill:'#79c67f',stroke:'#203e22','stroke-width':.8,'paint-order':'stroke fill'};
-  const top=add(svg,'text',{...common,y:267.4},hudTextDefaults.top);
-  const bottom=add(svg,'text',{...common,y:278},hudTextDefaults.bottom);
-  captions.push({top,bottom});
+ for(const x of [563,1354]){
+  const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#7fca7d',stroke:'#112b12','stroke-width':1.6,'stroke-linejoin':'round','paint-order':'stroke fill'};
+  captions.push({top:add(svg,'text',{...common,y:535},hudTextDefaults.top),bottom:add(svg,'text',{...common,y:556},hudTextDefaults.bottom)});
  }
  function setText(value){
   const s=normalizeHudText(value);
   for(const pair of captions){pair.top.textContent=s.top;pair.bottom.textContent=s.bottom}
  }
  const moving=add(svg,'g',{fill:'none','stroke-linecap':'butt'});
- // Explicitly symmetric six rectangular strokes on each side.
+ // Six rectangular segments per side: 19px length, 4.4px gap.
  for(let i=0;i<6;i++){
-  const left=190+i*12.1,right=810-i*12.1;
-  for(const [side,d] of [['left','M'+left+' 270 h10.1'],['right','M'+right+' 270 h-10.1']]){
-   add(moving,'path',{d,stroke:'#193a20','stroke-width':4.0});
-   add(moving,'path',{d,stroke:'#9ccea3','stroke-width':2.45,'data-bank-segment':side});
+  const left=364+i*23.4,right=1553-i*23.4;
+  for(const [side,d] of [['left','M'+left+' 540 h19'],['right','M'+right+' 540 h-19']]){
+   add(moving,'path',{d,stroke:'#133a16','stroke-width':8});
+   add(moving,'path',{d,stroke:'#a1d8a4','stroke-width':3.8,'data-bank-segment':side});
   }
  }
  let lastBank=0;
@@ -116,7 +110,7 @@ export function makeRollIndicator(root){
   root.hidden=!visible;if(!visible)return;
   const bank=bankFromPose(pose);if(bank!==null)lastBank=bank;
   const angle=bankDegrees(lastBank);
-  moving.setAttribute('transform','rotate('+angle+' 500 270)');
+  moving.setAttribute('transform','rotate('+angle+' '+cx+' '+cy+')');
   root.setAttribute('aria-label','Bank '+angle.toFixed(1)+' degrees');
  }};
 }
