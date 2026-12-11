@@ -17,7 +17,12 @@ function add(parent,name,attrs,text){
 }
 export function makeCompass(root){
  const svg=add(root,'svg',{viewBox:'0 0 180 180','aria-hidden':'true'});
- add(svg,'circle',{cx:90,cy:90,r:89,fill:'#202020','fill-opacity':'.25'});
+ const defs=add(svg,'defs',{});
+ const shadow=add(defs,'radialGradient',{id:'compass-shadow'});
+ add(shadow,'stop',{offset:'0%','stop-color':'#000','stop-opacity':'.24'});
+ add(shadow,'stop',{offset:'65%','stop-color':'#000','stop-opacity':'.17'});
+ add(shadow,'stop',{offset:'100%','stop-color':'#000','stop-opacity':0});
+ add(svg,'circle',{cx:90,cy:90,r:89,fill:'url(#compass-shadow)'});
  const ring=add(svg,'g',{});
  // Sparse circular scale, with no enclosing stroke or extra numerals.
  for(let a=0;a<360;a+=30){
@@ -77,17 +82,17 @@ export function normalizeHudText(value){
 }
 export function makeRollIndicator(root){
  // Reference-width drawing coordinates, centred vertically in the viewport.
- const svg=add(root,'svg',{viewBox:'0 0 1917 1080','aria-hidden':'true'});
+ const svg=add(root,'svg',{viewBox:'344 500 1229 80','aria-hidden':'true'});
  const cx=958.5,cy=540;
  const fixed=add(svg,'g',{fill:'none','stroke-linecap':'round'});
  const reference='M364 540 H762 M1155 540 H1553';
- add(fixed,'path',{d:reference,stroke:'#879284','stroke-width':2.8});
+ add(fixed,'path',{d:reference,stroke:'#00ff10','stroke-width':2.8});
  const center=add(svg,'g',{fill:'none','stroke-linejoin':'round','stroke-linecap':'round'});
  const heart='M958.5 525 C950 518 940 523 940 533 C939 545 950 555 958.5 560 C967 555 978 545 977 533 C977 523 967 518 958.5 525 Z';
- add(center,'path',{d:heart,stroke:'#85d18a','stroke-width':4});
+ add(center,'path',{d:heart,stroke:'#00ff10','stroke-width':2.8});
  const captions=[];
  for(const x of [563,1354]){
-  const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#7fca7d'};
+  const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#00ff10'};
   captions.push({top:add(svg,'text',{...common,y:535},hudTextDefaults.top),bottom:add(svg,'text',{...common,y:556},hudTextDefaults.bottom)});
  }
  function setText(value){
@@ -99,7 +104,7 @@ export function makeRollIndicator(root){
  for(let i=0;i<6;i++){
   const left=365.9+i*23.4,right=1551.1-i*23.4;
   for(const [side,d] of [['left','M'+left+' 540 h15.2'],['right','M'+right+' 540 h-15.2']]){
-   add(moving,'path',{d,stroke:'#a1d8a4','stroke-width':3.8,'data-bank-segment':side});
+   add(moving,'path',{d,stroke:'#00ff10','stroke-width':3.8,'data-bank-segment':side});
   }
  }
  let lastBank=0;
@@ -124,4 +129,121 @@ export function installHudTextSettings(roll){
   roll.setText(saved);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}dialog.close();
  };
  return dialog;
+}
+
+// Local, presentation-only layout preferences. No simulation inputs.
+const layoutIds=['hudCompass','hudRoll','telemetryPanel'];
+const limit=(n,a,b)=>Math.max(a,Math.min(b,n));
+export function normalizeHudLayout(input){
+ const result={};
+ for(const id of layoutIds){
+  const item=input?.[id];
+  if(item&&[item.x,item.y,item.scale].every(Number.isFinite)){
+   result[id]={x:limit(item.x,0,1),y:limit(item.y,0,1),scale:limit(item.scale,.35,2.5)};
+  }
+ }
+ return result;
+}
+export function fitHudLayout(item,w,h,vw,vh){
+ const maxScale=Math.max(.01,Math.min(2.5,(vw-8)/Math.max(1,w),(vh-8)/Math.max(1,h)));
+ const scale=limit(item.scale,Math.min(.35,maxScale),maxScale);
+ const halfW=w*scale/2,halfH=h*scale/2;
+ return {scale,x:limit(item.x*vw,halfW,vw-halfW)/vw,y:limit(item.y*vh,halfH,vh-halfH)/vh};
+}
+export function installHudLayoutEditor(){
+ const key='sky.hud.layout.v1',get=id=>document.getElementById(id),layer=get('hudEditor');
+ const names={hudCompass:'Compass / 航向',hudRoll:'Roll / 横滚',telemetryPanel:'Telemetry / 遥测'};
+ const roots=Object.fromEntries(layoutIds.map(id=>[id,get(id)]));
+ let saved={};try{saved=normalizeHudLayout(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
+ let draft=normalizeHudLayout(saved),active=false,selected=null,drag=null;
+ const frames={};
+ const clampItem=(id,item)=>fitHudLayout(item,roots[id].offsetWidth,roots[id].offsetHeight,Math.max(1,innerWidth),Math.max(1,innerHeight));
+ function apply(){
+  for(const id of layoutIds){
+   const el=roots[id],s=draft[id];
+   if(!s){for(const p of ['left','top','bottom','right','transform'])el.style.removeProperty(p);continue}
+   const a=clampItem(id,s);
+   el.style.left=a.x*100+'%';el.style.top=a.y*100+'%';el.style.right='auto';el.style.bottom='auto';
+   el.style.transform='translate(-50%,-50%) scale('+a.scale+')';
+  }
+ }
+ function refresh(){
+  if(!active)return;
+  for(const id of layoutIds){
+   const r=roots[id].getBoundingClientRect(),f=frames[id];
+   const width=Math.max(52,r.width),height=Math.max(42,r.height);
+   Object.assign(f.style,{left:r.left+(r.width-width)/2+'px',top:r.top+(r.height-height)/2+'px',width:width+'px',height:height+'px'});
+   f.classList.toggle('selected',id===selected);
+  }
+ }
+ function select(id){selected=id;refresh()}
+ function startDrag(event,id,corner){
+  if(!active||drag||event.button!==0)return;
+  event.preventDefault();event.stopPropagation();select(id);
+  const r=roots[id].getBoundingClientRect();
+  const start=draft[id]?clampItem(id,draft[id]):{x:(r.left+r.width/2)/innerWidth,y:(r.top+r.height/2)/innerHeight,scale:1};
+  const cx=r.left+r.width/2,cy=r.top+r.height/2;
+  const sx=corner?.includes('e')?1:-1,sy=corner?.includes('s')?1:-1;
+  const ax=cx-sx*r.width/2,ay=cy-sy*r.height/2;
+  drag={id,corner,pointer:event.pointerId,x:event.clientX,y:event.clientY,start,cx,cy,sx,sy,ax,ay,w:r.width,h:r.height};
+  layer.setPointerCapture(event.pointerId);
+ }
+ function move(event){
+  if(!drag||event.pointerId!==drag.pointer)return;
+  event.preventDefault();
+  const d=drag,dx=event.clientX-d.x,dy=event.clientY-d.y;
+  let item;
+  if(!d.corner)item={...d.start,x:(d.cx+dx)/innerWidth,y:(d.cy+dy)/innerHeight};
+  else{
+   const vx=d.sx*d.w,vy=d.sy*d.h;
+   const ratio=1+(dx*vx+dy*vy)/Math.max(1,vx*vx+vy*vy);
+   const scale=clampItem(d.id,{...d.start,scale:limit(d.start.scale*ratio,.35,2.5)}).scale;
+   const factor=scale/d.start.scale;
+   item={scale,x:(d.ax+d.sx*d.w*factor/2)/innerWidth,y:(d.ay+d.sy*d.h*factor/2)/innerHeight};
+  }
+  draft[d.id]=clampItem(d.id,item);apply();refresh();
+ }
+ function release(event){
+  if(!drag||event.pointerId!==drag.pointer)return;
+  const pointer=drag.pointer;drag=null;if(layer.hasPointerCapture(pointer))layer.releasePointerCapture(pointer);
+ }
+ for(const id of layoutIds){
+  const f=document.createElement('div');f.className='hud-edit-frame';f.setAttribute('aria-label',names[id]);
+  const label=document.createElement('span');label.className='hud-edit-label';label.textContent=names[id];f.append(label);
+  f.addEventListener('pointerdown',e=>startDrag(e,id,null));
+  for(const corner of ['nw','ne','sw','se']){
+   const handle=document.createElement('span');handle.className='hud-edit-handle '+corner;handle.addEventListener('pointerdown',e=>startDrag(e,id,corner));f.append(handle);
+  }
+  layer.append(f);frames[id]=f;
+ }
+ layer.addEventListener('pointermove',move);
+ layer.addEventListener('pointerup',release);
+ layer.addEventListener('pointercancel',release);
+ layer.addEventListener('lostpointercapture',release);
+ layer.addEventListener('pointerdown',e=>{if(e.target===layer)select(null)});
+ function finish(commit){
+  if(!active)return;
+  if(drag){const pointer=drag.pointer;drag=null;if(layer.hasPointerCapture(pointer))layer.releasePointerCapture(pointer)}
+  if(commit){saved=normalizeHudLayout(draft);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}}
+  draft=normalizeHudLayout(saved);active=false;layer.hidden=true;document.body.classList.remove('hud-editing');
+  apply();
+ }
+ function open(){
+  if(active)return;
+  draft=normalizeHudLayout(saved);active=true;selected=null;
+  document.body.classList.add('hud-editing');layer.hidden=false;
+  roots.hudCompass.hidden=false;roots.hudRoll.hidden=false;
+  apply();refresh();
+ }
+ get('openHudLayoutMenu').onclick=open;
+ get('hudLayoutSave').onclick=()=>finish(true);
+ get('hudLayoutCancel').onclick=()=>finish(false);
+ get('hudLayoutReset').onclick=()=>{draft={};apply();refresh()};
+ addEventListener('resize',()=>{apply();refresh()});
+ if(typeof ResizeObserver==='function'){
+  const observer=new ResizeObserver(()=>{apply();refresh()});
+  for(const el of Object.values(roots))observer.observe(el);
+ }
+ apply();
+ return {get active(){return active},refresh,cancel:()=>finish(false)};
 }
