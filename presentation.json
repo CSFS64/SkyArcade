@@ -11,7 +11,9 @@
     "vary": false,
     "glitch": 0,
     "trail": 0,
-    "linkMode": "dynamic"
+    "linkMode": "dynamic",
+    "maxWidth": 960,
+    "maxHeight": 540
   },
   "grade": {
     "enabled": true,

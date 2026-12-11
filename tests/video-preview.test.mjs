@@ -1,17 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry} from '../public/video-preview.mjs';
+import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
- assert.deepEqual(s,{enabled:false,linkMode:'fixed',bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
+ assert.deepEqual(s,{enabled:false,linkMode:'fixed',maxWidth:0,maxHeight:0,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0,burst:1500,heal:40});
  assert.deepEqual(normalizeVideoSettings(null),{...defaults});
 });
 test('video preview integration uses completed render and a separate display',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const main=read('public/main.mjs'),html=read('public/index.html'),server=read('server.mjs');
- assert.match(main,/sceneOutput\.render\(scene,camera\);if\(endCapture\)copyEndFrame\(canvas\);if\(endAt===null\)videoPreview\.capture\(now\)/);
+ assert.match(main,/sceneOutput\.render\(scene,camera\);if\(endCapture\)copyEndFrame\(canvas\);if\(endAt===null\)videoPreview\.capture\(performance\.now\(\)\)/);
  assert.match(main,/videoPreview\.present\(now\)/);
  assert.ok(html.includes('id="videoView"'));
  for(const id of ['videoSettings','openVideoMenu','videoApply','gradeSettings','openGradeMenu'])assert.ok(!html.includes('id="'+id+'"'),id);
@@ -86,6 +86,22 @@ test('distance and signal status are shown in the normal telemetry panel',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const html=read('public/index.html'),css=read('public/style.css'),main=read('public/main.mjs');
  for(const id of ['stationDistance','linkTelemetry']){assert.ok(html.includes('id="'+id+'"'));assert.ok(css.includes(':not(#'+id+')'));}
- assert.match(main,/videoPreview\.signalStatus\(now\)/);
+ assert.match(main,/videoPreview\.signalStatus\(performance\.now\(\)\)/);
  assert.match(main,/now-lastTelemetry>=250/);
+});
+
+test('codec dimensions preserve aspect, even sizes, native mode and never upscale',()=>{
+ for(const [args,expected] of [[[1536,735,960,540],{"width":960,"height":458}],[[1920,1080,960,540],{"width":960,"height":540}],[[800,600,960,540],{"width":720,"height":540}],[[640,360,960,540],{"width":640,"height":360}],[[1537,735,0,0],{"width":1536,"height":734}],[[1080,1920,960,540],{"width":302,"height":540}],[[1,1,960,540],{"width":2,"height":2}]])assert.deepEqual(videoDimensions(...args),expected);
+ const defaults=normalizeVideoSettings();assert.equal(defaults.maxWidth,0);assert.equal(defaults.maxHeight,0);
+ assert.equal(normalizeVideoSettings({maxWidth:-1}).maxWidth,0);
+ assert.equal(normalizeVideoSettings({maxHeight:99999}).maxHeight,4320);
+});
+test('codec resolution is independent from render and damage canvas dimensions',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');const v=read('public/video-preview.mjs');
+ assert.match(v,/width:codecW,height:codecH,bitrate,fps:renderFps/);
+ assert.match(v,/display\.width=w;display\.height=h/);
+ assert.match(v,/createLinkModel\(w,h\)/);
+ assert.match(v,/if\(stage\.width!==codecW\|\|stage\.height!==codecH\)/);
+ assert.match(v,/readyAt:performance\.now\(\)/);
+ const c=JSON.parse(read('presentation.json')).video;assert.equal(c.maxWidth,960);assert.equal(c.maxHeight,540);
 });
