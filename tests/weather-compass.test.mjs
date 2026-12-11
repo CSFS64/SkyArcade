@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fictionalWeather,createWeather} from '../weather.mjs';
-import {compassHeading,relativeBearing,smoothAngle,bankDegrees,bankFromPose} from '../public/hud-compass.mjs';
+import {compassHeading,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults} from '../public/hud-compass.mjs';
 test('fictional weather is shared, bounded and continuous',()=>{
  let now=0;const weather=createWeather(42,()=>now);assert.deepEqual(weather(),weather());
  now=50;assert.deepEqual(weather(),fictionalWeather(42,0));
@@ -35,4 +35,11 @@ test('bank follows server quaternion, including combined pitch and heading',()=>
  }
  assert.equal(bankFromPose(pose(Math.PI/2,0,.5)),null);
  assert.equal(bankFromPose({x:0,y:0,z:0,w:0}),null);
+});
+
+test('HUD text supports two independent local labels, including blank lines',()=>{
+ assert.deepEqual(normalizeHudText(null),{...hudTextDefaults});
+ assert.deepEqual(normalizeHudText({top:'  NORTH  ',bottom:''}),{top:'NORTH',bottom:''});
+ assert.equal(normalizeHudText({top:'A'.repeat(30)}).top.length,20);
+ assert.equal(normalizeHudText({bottom:'ONE\nTWO'}).bottom,'ONE TWO');
 });
