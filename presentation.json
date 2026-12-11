@@ -10,7 +10,8 @@
     "blackout": 0,
     "vary": false,
     "glitch": 0,
-    "trail": 0
+    "trail": 0,
+    "linkMode": "dynamic"
   },
   "grade": {
     "enabled": true,
