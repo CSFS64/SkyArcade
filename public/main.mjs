@@ -4,7 +4,7 @@ import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
-import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad} from './controller.mjs';
+import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs} from './controller.mjs';
 import {makeVideoPreview,normalizePresentation,makeImageBalance} from './video-preview.mjs';
 import {makeCompass,makeRollIndicator,installHudTextSettings,installHudLayoutEditor,HUD_INTERVAL_MS} from './hud-compass.mjs';
 const $=id=>document.getElementById(id), canvas=$('view'), keys=new Set();
@@ -46,30 +46,46 @@ async function join(){const b=$('join');b.disabled=true;try{let old;try{old=loca
 const prefKey='sky.controller.v2';
 let prefs=normalizeSettings();try{prefs=normalizeSettings(JSON.parse(localStorage.getItem(prefKey)||'{}'));}catch{}
 const dialog=$('controllerSettings');
+let mousePoint=null;
+function clearMouse(){mousePoint=null}
+function currentMouse(){if(!mousePoint)return {roll:0,pitch:0};const r=canvas.getBoundingClientRect();return mouseAxes(mousePoint.x-r.left,mousePoint.y-r.top,r.width,r.height,prefs);}
+canvas.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'&&joined&&!paused&&!document.hidden&&prefs.mode==='mouse')mousePoint={x:e.clientX,y:e.clientY};});
+canvas.addEventListener('pointerleave',clearMouse);
+canvas.addEventListener('pointercancel',clearMouse);
+addEventListener('resize',clearMouse);
 const allPads=()=>Array.from(navigator.getGamepads?.()||[]).filter(p=>p?.connected);
 const selectedPad=()=>choosePad(allPads(),prefs);
 function option(value,label){const o=document.createElement('option');o.value=String(value);o.textContent=label;return o;}
 function fillOptions(select,count,prefix,current){select.replaceChildren(option(-1,'Disabled'));for(let i=0;i<count;i++)select.append(option(i,`${prefix} ${i}`));select.value=String(current);}
 function fillSettings(){
+ $('inputMode').value=prefs.mode;$('mouseSensitivity').value=String(prefs.mouseSensitivity);$('mouseSensitivityValue').textContent=prefs.mouseSensitivity.toFixed(2)+'×';$('mouseInvertPitch').checked=prefs.mouseInvertPitch;
  const dev=$('controllerDevice'),ids=[...new Set(allPads().map(p=>p.id))];dev.replaceChildren(option('','Auto select'));if(prefs.device&&!ids.includes(prefs.device))ids.push(prefs.device);for(const id of ids)dev.append(option(id,id));dev.value=prefs.device;
- const p=selectedPad();for(const k of ['roll','pitch','yaw']){fillOptions($(k+'Axis'),Math.max(8,p?.axes.length||0,prefs[k].axis+1),'Axis',prefs[k].axis);$(k+'Invert').checked=prefs[k].invert;}
+ const p=selectedPad();for(const k of ['roll','pitch','yaw']){fillOptions($(k+'Axis'),Math.max(8,p?.axes.length||0,prefs[k].axis+1),'Axis',prefs[k].axis);$(k+'Invert').checked=prefs[k].invert;$(k+'Sensitivity').value=String(prefs[k].sensitivity);}
  for(const k of ['throttleUp','throttleDown'])fillOptions($(k),Math.max(16,p?.buttons.length||0,prefs[k]+1),'Button',prefs[k]);$('controllerDeadzone').value=String(prefs.deadzone);$('deadzoneValue').textContent=prefs.deadzone.toFixed(2);
 }
-function applySettings(){const raw={device:$('controllerDevice').value,deadzone:Number($('controllerDeadzone').value)};for(const k of ['roll','pitch','yaw'])raw[k]={axis:Number($(k+'Axis').value),invert:$(k+'Invert').checked};for(const k of ['throttleUp','throttleDown'])raw[k]=Number($(k).value);prefs=normalizeSettings(raw);try{localStorage.setItem(prefKey,JSON.stringify(prefs));$('settingsStatus').textContent='Saved on this browser.';}catch{$('settingsStatus').textContent='Applied for this session; browser storage unavailable.';}showPad();}
-function showPad(){const p=selectedPad(),label=p?`Gamepad: ${p.id}`:'Keyboard / press any controller button';$('pad').textContent=label;const v=n=>Number.isFinite(n)?n.toFixed(2):'--';const raw=p?Array.from(p.axes,(n,i)=>`A${i}: ${v(n)}`).join('  '):'No active controller';const active=p?Array.from(p.buttons,(b,i)=>b.value>.1?`B${i}: ${v(b.value)}`:'').filter(Boolean).join('  '):'';$('padDiagnostic').textContent=label+' | '+raw;$('rawAxes').textContent=raw;$('rawButtons').textContent=active||'No pressed buttons';$('mappedAxes').textContent=['roll','pitch','yaw'].map(k=>`${k.toUpperCase()} ${v(readAxis(p,prefs[k],prefs.deadzone))}`).join('  |  ');}
+function applySettings(){const raw={mode:$('inputMode').value,mouseSensitivity:Number($('mouseSensitivity').value),mouseInvertPitch:$('mouseInvertPitch').checked,device:$('controllerDevice').value,deadzone:Number($('controllerDeadzone').value)};for(const k of ['roll','pitch','yaw'])raw[k]={axis:Number($(k+'Axis').value),invert:$(k+'Invert').checked,sensitivity:Number($(k+'Sensitivity').value)};for(const k of ['throttleUp','throttleDown'])raw[k]=Number($(k).value);prefs=normalizeSettings(raw);clearMouse();keys.clear();try{localStorage.setItem(prefKey,JSON.stringify(prefs));$('settingsStatus').textContent='Saved on this browser.';}catch{$('settingsStatus').textContent='Applied for this session; browser storage unavailable.';}showPad();}
+function showPad(){const p=selectedPad(),label=prefs.mode==='mouse'?'Mouse + keyboard':prefs.mode==='keyboard'?'Keyboard only':p?`Gamepad: ${p.id}`:'Gamepad / keyboard fallback';$('pad').textContent=label;const v=n=>Number.isFinite(n)?n.toFixed(2):'--';const raw=p?Array.from(p.axes,(n,i)=>`A${i}: ${v(n)}`).join('  '):'No active controller';const active=p?Array.from(p.buttons,(b,i)=>b.value>.1?`B${i}: ${v(b.value)}`:'').filter(Boolean).join('  '):'';$('padDiagnostic').textContent=label+' | '+raw;$('rawAxes').textContent=raw;$('rawButtons').textContent=active||'No pressed buttons';const mouse=currentMouse();$('mappedAxes').textContent=prefs.mode==='mouse'?`MOUSE X ${v(mouse.roll)} | Y ${v(mouse.pitch)}`:['roll','pitch','yaw'].map(k=>`${k.toUpperCase()} ${v(readAxis(p,prefs[k],prefs.deadzone))}`).join('  |  ');}
 $('openSettings').onclick=()=>{if(joined&&!paused)setPause(true);keys.clear();fillSettings();showPad();dialog.showModal();};
 $('openSettingsMenu').onclick=$('openSettings').onclick;
 $('settingsForm').addEventListener('change',()=>{applySettings();fillSettings();});
 $('controllerDeadzone').addEventListener('input',()=>{$('deadzoneValue').textContent=Number($('controllerDeadzone').value).toFixed(2);});
+$('mouseSensitivity').addEventListener('input',()=>{$('mouseSensitivityValue').textContent=Number($('mouseSensitivity').value).toFixed(2)+'×';});
 $('resetSettings').onclick=()=>{prefs=normalizeSettings(DEFAULTS);fillSettings();applySettings();};
 $('closeSettings').onclick=()=>{applySettings();dialog.close();};
 dialog.addEventListener('close',()=>keys.clear());
 for(const event of ['gamepadconnected','gamepaddisconnected'])addEventListener(event,()=>{showPad();if(dialog.open)fillSettings();});setInterval(showPad,100);
-function controls(dt){const p=selectedPad();const aileron=clamp(axis('KeyD','KeyA')+readAxis(p,prefs.roll,prefs.deadzone),-1,1),elevator=clamp(axis('KeyW','KeyS')+readAxis(p,prefs.pitch,prefs.deadzone),-1,1),rudder=clamp(axis('KeyE','KeyQ')+readAxis(p,prefs.yaw,prefs.deadzone),-1,1);const increment=axis('ArrowUp','ArrowDown')+readButton(p,prefs.throttleUp)-readButton(p,prefs.throttleDown);throttle=clamp(throttle+increment*dt*.32,0,1);return {aileron,elevator,rudder,throttle};}
+function controls(dt){
+ const p=prefs.mode==='gamepad'?selectedPad():null;
+ const keyboard={roll:axis('KeyD','KeyA'),pitch:axis('KeyW','KeyS'),yaw:axis('KeyE','KeyQ')};
+ const pad=Object.fromEntries(['roll','pitch','yaw'].map(k=>[k,readAxis(p,prefs[k],prefs.deadzone)]));
+ const command=mixGameInputs(prefs.mode,keyboard,pad,currentMouse());
+ const increment=axis('ArrowUp','ArrowDown')+readButton(p,prefs.throttleUp)-readButton(p,prefs.throttleDown);
+ throttle=clamp(throttle+increment*dt*.32,0,1);return {...command,throttle};
+}
 async function network(){if(!joined||busy)return;busy=true;try{if(resetting){resetting=false;await begin(true);setPause(false);}else if(needsRestart){const r=await api('/api/state');compass.setWeather(r.weather);syncPeers(r.peers);}else{const c=paused||document.hidden?{aileron:0,elevator:0,rudder:0,throttle}:controls(.05);const r=await api('/api/civilian/step',{controls:c});const selected=throttle;restore(r.state);throttle=selected;compass.setWeather(r.weather);syncPeers(r.peers);}$('net').textContent='ONLINE';}catch(e){$('net').textContent='FLIGHT STOPPED';needsRestart=true;setPause(true);$('message').textContent=e.message+' — press R or Restart flight.';$('join').textContent='Restart flight';}finally{busy=false;}}
-function setPause(v){paused=v;keys.clear();$('overlay').hidden=!v;if(v){$('join').textContent='Resume';$('message').textContent='Menu open. The shared world continues running.';} }
+function setPause(v){paused=v;keys.clear();clearMouse();$('overlay').hidden=!v;if(v){$('join').textContent='Resume';$('message').textContent='Menu open. The shared world continues running.';} }
 $('join').onclick=()=>joined?(needsRestart?resetting=true:setPause(false)):join();
-addEventListener('keydown',e=>{if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel()}return}if(!joined||dialog.open||hudTextDialog.open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){resetting=true;return;}if(e.code==='Escape'){if(!needsRestart)setPause(!paused);return;}if(!paused)keys.add(e.code);});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());document.addEventListener('visibilitychange',()=>{keys.clear();if(document.hidden){videoPreview.suspend();if(joined&&!paused)setPause(true);if(joined)network();}else{videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
+addEventListener('keydown',e=>{if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel()}return}if(!joined||dialog.open||hudTextDialog.open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){resetting=true;return;}if(e.code==='Escape'){if(!needsRestart)setPause(!paused);return;}if(!paused)keys.add(e.code);});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListener('visibilitychange',()=>{keys.clear();clearMouse();if(document.hidden){videoPreview.suspend();if(joined&&!paused)setPause(true);if(joined)network();}else{videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
 addEventListener('pagehide',()=>{videoPreview.dispose();if(joined&&token)fetch('/api/leave',{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});});
 function axis(pos,neg){return Number(keys.has(pos))-Number(keys.has(neg));}function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
 function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
