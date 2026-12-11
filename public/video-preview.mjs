@@ -49,6 +49,15 @@ export function formatStationDistance(position,station){
  const fmt=m=>m>=1000?(m/1000).toFixed(2)+' km':Math.round(m)+' m';
  return '地面站距离 '+fmt(Math.hypot(dx,dy,dz))+' · 水平 '+fmt(Math.hypot(dx,dz));
 }
+export function formatFlightDistance(position,station){
+ if(!station||!position||![position.x,position.y,position.z,station.x,station.y,station.z].every(Number.isFinite))return '—';
+ const d=Math.hypot(position.x-station.x,position.y-station.y,position.z-station.z);
+ return d>=1000?(d/1000).toFixed(2)+' km':Math.round(d)+' m';
+}
+export function linkQualityDisplay(s,ended=false){
+ const q=ended?0:s.mode==='avc'&&Number.isFinite(s.gameQuality)?Math.max(0,Math.min(100,Math.round(s.gameQuality*100))):null;
+ return {text:q===null?'LQ —':'LQ '+q+'%',bars:q===null||q===0?0:q>=85?5:q>=65?4:q>=45?3:q>=20?2:1};
+}
 export function formatSignalTelemetry(s){
  if(!s.enabled||s.linkMode==='off')return '模拟信号：关闭 · 原始画面';
  if(s.mode==='raw')return '模拟信号：原始画面（处理不可用）';
@@ -117,7 +126,8 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
  }
  function fallback(){
   rateSampled=false;
-  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;mode='approx';lastDecoded=0;lastRate=performance.now();bytes=0;measured=0;
+  generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;mode=localProfile?.requireAvc?'failed':'approx';lastDecoded=0;lastRate=performance.now();bytes=0;measured=0;
+  if(mode==='failed'){hasFrame=false;display.hidden=true;}
  }
  function enqueue(frame,t){
   if(!settings.enabled){frame.close();return}
@@ -202,7 +212,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
  function present(now){
   now=performance.now();
   if(now-statsStart>=1000){stats={fps:presented*1000/(now-statsStart),age:presented?ageSum/presented:0,decodeAge:decoded?decodeAgeSum/decoded:0,decodedCount:decoded,discarded,workerDrops,encodeMs:encoded?encodeSum/encoded:0,decodeMs:decodeTimed?decodeSum/decodeTimed:0,intervalMs:intervals?intervalSum/intervals:0,captureMs:captureCount?captureSum/captureCount:null,displayWaitMs:presented?displayWaitSum/presented:null,mailboxDrops,codecDrops};captureSum=captureCount=displayWaitSum=mailboxDrops=codecDrops=0;presented=discarded=ageSum=decoded=decodeAgeSum=encodeSum=decodeSum=encoded=decodeTimed=workerDrops=intervalSum=intervals=0;statsStart=now}
-  if(suspended||!settings.enabled||!ctx||mode==='raw'||mode==='starting')return;
+  if(suspended||!settings.enabled||!ctx||mode==='raw'||mode==='starting'||mode==='failed')return;
   if(now-rateStart>=1000){measured=bytes*8/(now-rateStart)/1000;rateSampled=true;bytes=0;rateStart=now}
   if(now-lastEffect>=500){
    lastEffect=now;
