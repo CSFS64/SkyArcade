@@ -21,28 +21,22 @@ export function makeVisualLighting(scene,camera,renderer){
  const artisticTerrain=!!m.userData.surfaceMask;
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
  if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);
- // Artistic monochrome albedo remapping before ordinary visible-light shading.
- // No temperatures, emissivity, sensor signatures or night-vision illumination.
+ // Separate decorative print texture, still shaded by the normal visible-light renderer.
  if(artisticTerrain&&shader.fragmentShader.includes('#include <color_fragment>')){
   shader.uniforms.monoArt=shared.monoArt;
-  shader.fragmentShader='uniform float monoArt;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-   if(monoArt>.5){
-    // A high-contrast photographic print palette. Sample the original
-    // artwork, before close-up texture layers compress its field colors.
-    vec3 artBase=clamp(diffuseColor.rgb,0.0,1.0);
-    #ifdef USE_MAP
-      artBase=clamp(texture2D(map,vMapUv).rgb,0.0,1.0);
-    #endif
-    // Widen the tonal separation of the existing painted colors.
-    // This is an artistic channel mixer, not a thermal or sensor model.
-    float artTone=clamp(.045+1.35*(artBase.r-.055)+.30*(artBase.g-artBase.r),.035,.54);
-    vec3 artResidual=diffuseColor.rgb-artBase;
-    float artDetail=dot(artResidual,vec3(.333333));
-    artTone=clamp(artTone+clamp(artDetail*.78,-.075,.075),.025,.62);
-    diffuseColor.rgb=vec3(clamp(artTone,.025,.62));
+  shader.uniforms.printMap=m.userData.printMap;
+  shader.uniforms.printReady=m.userData.printReady;
+  shader.fragmentShader='uniform float monoArt; uniform sampler2D printMap; uniform float printReady;\\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+   if(monoArt>.5 && printReady>.5){
+    float ink=texture2D(printMap,surfaceUV).r;
+    // Keep the ordinary illustrated surface detail and shading. The separate
+    // print layer provides a decorative broad tonal pattern, not sensing.
+    float original=dot(clamp(diffuseColor.rgb,0.0,1.0),vec3(.2126,.7152,.0722));
+    float artTone=mix(original,ink,.55);
+    diffuseColor.rgb=vec3(artTone);
    }`);
  }
- };m.customProgramCacheKey=()=>key+'|visual-csm-air-v5|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ };m.customProgramCacheKey=()=>key+'|visual-csm-air-v6|'+(artisticTerrain?'mono-terrain':'regular');m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
