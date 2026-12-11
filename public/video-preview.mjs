@@ -158,5 +158,5 @@ export function makeVideoPreview(source,display,renderFps=30){
  }
  function label(){if(!settings.enabled||mode==='raw')return 'RAW';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return 'VIDEO FX';return 'VIDEO …'}
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
- return {configure,suspend,resume,capture,present,label,dispose,stats:()=>({...stats,mode})};
+ return {configure,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,stats:()=>({...stats,mode})};
 }
