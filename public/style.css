@@ -32,3 +32,5 @@ body.hud-editing #overlay{display:none}
 #hudEditToolbar small{white-space:nowrap}
 
 #hudCompass svg>text{filter:drop-shadow(0 1px 1px #0007)}
+
+.axis-settings{grid-template-columns:minmax(64px,1fr) minmax(80px,1.2fr) 55px 76px;gap:8px}.axis-settings input[type=number]{margin:0;min-width:0;padding:7px 5px}.axis-settings strong{font-size:12px}.axis-settings input[type=checkbox]{margin:0}#mouseSensitivity{accent-color:#9ed3e7}
