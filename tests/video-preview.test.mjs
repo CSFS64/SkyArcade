@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults} from '../public/video-preview.mjs';
+import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
- assert.deepEqual(s,{enabled:false,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true});
+ assert.deepEqual(s,{enabled:false,bitrate:12,delay:0,freeze:100,blocks:0,blackout:0,vary:true,glitch:0,trail:0});
  assert.deepEqual(normalizeVideoSettings(null),{...defaults});
 });
 test('video preview integration uses completed render and a separate display',()=>{
@@ -28,8 +28,14 @@ test('legacy video FPS preference is ignored and no second capture clock exists'
 
 test('optional image grade is bounded and defaults are stable',()=>{
  assert.deepEqual(normalizeGrade(),{...gradeDefaults});
- assert.deepEqual(normalizeGrade({enabled:false,exposure:99,contrast:-2,saturation:10,warmth:-8,vignette:4,grain:-1,sharpness:2}),{enabled:false,exposure:1,contrast:.8,saturation:1.5,warmth:-1,vignette:.25,grain:0,sharpness:.6});
+ assert.deepEqual(normalizeGrade({enabled:false,exposure:99,contrast:-2,saturation:10,warmth:-8,vignette:4,grain:-1,sharpness:2}),{enabled:false,exposure:1,contrast:.8,saturation:1.5,warmth:-1,vignette:.25,grain:0,sharpness:.6,softness:0,colorShift:0,autoBalance:false});
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
- assert.match(read('public/main.mjs'),/sceneOutput\.setGrade\(grade\.settings\(\),now\);sceneOutput\.render/);
+ assert.match(read('public/main.mjs'),/sceneOutput\.setGrade\(balance\.settings\(grade\.settings\(\)\),now\);sceneOutput\.render/);
  for(const id of ['gradeSettings','gradeEnabled','grade_exposure','grade_contrast','grade_saturation','grade_warmth','grade_vignette','grade_grain','grade_sharpness','videoDiagnostics'])assert.ok(read('public/index.html').includes('id="'+id+'"'));
+});
+
+test('optional artistic controls are off by default and brightness correction is bounded',()=>{
+ assert.equal(normalizeGrade().autoBalance,false);assert.equal(normalizeVideoSettings().glitch,0);assert.equal(normalizeVideoSettings().trail,0);
+ assert.ok(nextBalance(0,.1)>0);assert.ok(nextBalance(0,.9)<0);assert.equal(nextBalance(0,.43),0);assert.equal(nextBalance(.65,.02),.65);
+ const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');for(const id of ['video_glitch','video_trail','gradeAutoBalance','grade_softness','grade_colorShift'])assert.ok(html.includes('id="'+id+'"'));
 });
