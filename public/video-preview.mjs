@@ -156,7 +156,7 @@ export function makeVideoPreview(source,display,renderFps=30){
   }catch{display.hidden=true;hasFrame=false;try{ctx.restore()}catch{}}
   finally{next.frame.close()}
  }
- function label(){if(!settings.enabled||mode==='raw')return 'RAW';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return 'VIDEO FX';return 'VIDEO …'}
+ function label(){if(!settings.enabled||mode==='raw')return '原始';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return '画面效果';return '画面加载中…'}
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
  return {configure,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,stats:()=>({...stats,mode})};
 }
