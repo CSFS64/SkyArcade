@@ -17,14 +17,20 @@ function add(parent,name,attrs,text){
 }
 export function makeCompass(root){
  const svg=add(root,'svg',{viewBox:'0 0 180 180','aria-hidden':'true'});
+ const defs=add(svg,'defs',{});
+ const shadow=add(defs,'radialGradient',{id:'compass-shadow'});
+ add(shadow,'stop',{offset:'0%','stop-color':'#000','stop-opacity':'.21'});
+ add(shadow,'stop',{offset:'65%','stop-color':'#000','stop-opacity':'.16'});
+ add(shadow,'stop',{offset:'100%','stop-color':'#000','stop-opacity':0});
+ add(svg,'circle',{cx:90,cy:90,r:89,fill:'url(#compass-shadow)'});
  const ring=add(svg,'g',{});
  // Sparse circular scale, with no enclosing stroke or extra numerals.
  for(let a=0;a<360;a+=30){
   const mark=add(ring,'g',{transform:'rotate('+a+' 90 90)'});
   if(a%90===0){
-   add(mark,'text',{x:90,y:21,'text-anchor':'middle','dominant-baseline':'central','font-size':15,'font-weight':800,fill:'currentColor'},['N','E','S','W'][a/90]);
-   add(mark,'path',{d:'M90 31v3',stroke:'currentColor','stroke-width':2.5,'stroke-linecap':'round'});
-  }else add(mark,'path',{d:'M90 21v3',stroke:'currentColor','stroke-width':2.5,'stroke-linecap':'round'});
+   add(mark,'text',{x:90,y:21,'text-anchor':'middle','dominant-baseline':'central','font-size':15,'font-weight':500,fill:'currentColor'},['N','E','S','W'][a/90]);
+   add(mark,'path',{d:'M90 31v3',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round'});
+  }else add(mark,'path',{d:'M90 21v3',stroke:'currentColor','stroke-width':1.65,'stroke-linecap':'round'});
  }
  // Blue through-centre wind cue. The arrow points downwind; source bearing
  // comes from shared fictional weather. The white aircraft masks the centre.
@@ -32,7 +38,7 @@ export function makeCompass(root){
  const shaft=add(wind,'path',{d:''});
  const tip=add(wind,'path',{d:''});
  const chevron=add(wind,'path',{d:'M84 62 L90 69 L96 62'});
- add(svg,'path',{d:'M88 51 Q90 46 92 51 L94 68 L94 76 L119 94 L120 100 L95 89 L95 108 L104 116 L104 121 L90 117 L76 121 L76 116 L85 108 L85 89 L60 100 L61 94 L86 76 L86 68 Z',fill:'currentColor'});
+ add(svg,'path',{transform:'translate(90 90) scale(1.16) translate(-90 -90)',d:'M90 72 L93 75 L93 86 L110 98 L110 103 L94 97 L94 108 L101 113 L101 117 L90 113 L79 117 L79 113 L86 108 L86 97 L70 103 L70 98 L87 86 L87 75 Z',fill:'currentColor'});
  let from=0,speed=0,target=null,heading=0,first=true;
  function setWeather(w){
   if(w&&Number.isFinite(w.fromDeg)&&Number.isFinite(w.speedMs)&&w.speedMs>=0){target=w;if(first){from=w.fromDeg;speed=w.speedMs;first=false}}
@@ -56,24 +62,41 @@ export function makeCompass(root){
  return {setWeather,update};
 }
 
-// A generic bank indicator: fixed reference bars plus rotating dashed bars.
-// It is an SVG overlay, not part of the video render or encoding path.
+// Generic bank indicator. Its input is the same interpolated attitude as the camera,
+// not the aileron command. YXZ matches the server's pose composition.
 export function bankDegrees(bank){return Number.isFinite(bank)?bank*180/Math.PI:0}
+export function bankFromPose(q){
+ if(!q||![q.x,q.y,q.z,q.w].every(Number.isFinite))return null;
+ const n=Math.hypot(q.x,q.y,q.z,q.w);if(n<1e-8)return null;
+ const x=q.x/n,y=q.y/n,z=q.z/n,w=q.w/n;
+ const m21=2*(x*y+w*z),m22=1-2*(x*x+z*z);
+ // Euler bank is undefined at vertical pitch; preserve last valid readout.
+ if(Math.hypot(m21,m22)<1e-5)return null;
+ return -Math.atan2(m21,m22);
+}
 export function makeRollIndicator(root){
  const svg=add(root,'svg',{viewBox:'0 0 1000 540','aria-hidden':'true'});
- const fixed=add(svg,'g',{stroke:'currentColor',fill:'none','stroke-linecap':'round'});
- add(fixed,'path',{d:'M130 270 H380 M620 270 H870','stroke-width':1.8});
- const center=add(svg,'g',{fill:'none',stroke:'currentColor','stroke-width':2.5,'stroke-linejoin':'round'});
- add(center,'path',{d:'M500 254 L514 260 L512 273 Q508 281 500 286 Q492 281 488 273 L486 260 Z'});
- for(const x of [255,745]){
-  add(svg,'text',{x,y:266,'text-anchor':'middle','font-size':10,'font-weight':700,fill:'currentColor'},'SKY');
-  add(svg,'text',{x,y:283,'text-anchor':'middle','font-size':10,'font-weight':700,fill:'currentColor'},'ARCADE');
+ // Neutral, thin solid reference line, independent of the current attitude.
+ const fixed=add(svg,'g',{stroke:'#a8b9aa',fill:'none','stroke-linecap':'round'});
+ add(fixed,'path',{d:'M133 270 H378 M622 270 H867','stroke-width':1.25});
+ const center=add(svg,'g',{fill:'none',stroke:'#83d28a','stroke-width':2.4,'stroke-linejoin':'round','stroke-linecap':'round'});
+ add(center,'path',{d:'M500 261 C494 254 488 258 488 266 C488 274 496 281 500 284 C504 281 512 274 512 266 C512 258 506 254 500 261 Z'});
+ for(const x of [255.5,744.5]){
+  add(svg,'text',{x,y:267,'text-anchor':'middle','font-size':9.5,'font-weight':600,fill:'#83c58a'},'SKY');
+  add(svg,'text',{x,y:280,'text-anchor':'middle','font-size':9.5,'font-weight':600,fill:'#83c58a'},'ARCADE');
  }
- const moving=add(svg,'g',{stroke:'currentColor',fill:'none','stroke-width':3.4,'stroke-linecap':'round','stroke-dasharray':'9 5'});
- add(moving,'path',{d:'M130 270 H215 M785 270 H870'});
- return {update(bank,visible){
+ const moving=add(svg,'g',{stroke:'#91cc96',fill:'none','stroke-width':2.9,'stroke-linecap':'round'});
+ // Explicit mirrored segments: no auto dash clipping or unequal counts.
+ for(let i=0;i<6;i++){
+  const left=133+i*14.5,right=867-i*14.5;
+  add(moving,'path',{d:'M'+left+' 270 h11.5','data-bank-segment':'left'});
+  add(moving,'path',{d:'M'+right+' 270 h-11.5','data-bank-segment':'right'});
+ }
+ let lastBank=0;
+ return {update(pose,visible){
   root.hidden=!visible;if(!visible)return;
-  const angle=bankDegrees(bank);
+  const bank=bankFromPose(pose);if(bank!==null)lastBank=bank;
+  const angle=bankDegrees(lastBank);
   moving.setAttribute('transform','rotate('+angle+' 500 270)');
   root.setAttribute('aria-label','Bank '+angle.toFixed(1)+' degrees');
  }};
