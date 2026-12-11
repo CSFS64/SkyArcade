@@ -58,3 +58,43 @@ body.live-menu #overlay{background:#101b224d}body.live-menu #view,body.live-menu
 #linkQualityBars[data-level="3"] i:nth-child(-n+3){opacity:1}
 #linkQualityBars[data-level="4"] i:nth-child(-n+4){opacity:1}
 #linkQualityBars[data-level="5"] i:nth-child(-n+5){opacity:1}
+
+/* Cinematic menu, with an optional local video as the artwork. */
+#overlay,#overlay[data-page]{background:#111b20;display:flex;align-items:center;justify-content:flex-start;isolation:isolate}
+#overlay[hidden],body.hud-editing #overlay,#overlay [hidden]{display:none!important}
+#menuBackground{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-3;pointer-events:none}
+#menuBackground.media-unavailable{display:none}
+.menu-shade{position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,#081015f5 0%,#081015d4 25%,#08101566 55%,#08101519 100%),linear-gradient(0deg,#081015b0,transparent 25%);pointer-events:none}
+.menu-brand{position:absolute;top:clamp(20px,5vh,48px);left:clamp(22px,6vw,100px);display:flex;align-items:center;gap:12px;color:#e2e6e6;font:600 12px system-ui;letter-spacing:.17em}
+.menu-mark{width:18px;height:18px;border:2px solid #b9d6c6;transform:rotate(45deg)}
+.menu-brand>span:last-child{font-size:10px;color:#aebdba;border-left:1px solid #ffffff45;padding-left:12px}
+#overlay .menu-shell{width:min(470px,90vw);max-height:calc(100dvh - 170px);margin-left:clamp(22px,6vw,100px);padding:0 8px 0 0;background:none;border:0;box-shadow:none;overflow:auto;scrollbar-width:thin}
+.menu-eyebrow{font:600 11px system-ui;letter-spacing:.18em;color:#b9d6c6;margin-bottom:12px}
+#overlay h1{font:800 clamp(38px,5.4vw,74px)/.97 system-ui;letter-spacing:-.065em;margin:0;color:#f0f2ef;white-space:nowrap}
+#overlay h1 span{font-weight:300;color:#b9d6c6}
+.menu-lead{font:500 12px system-ui;letter-spacing:.33em;color:#b7c6c5;margin:12px 0 38px}
+.menu-heading{font:600 18px system-ui;margin:0 0 14px;color:#edf4f8}
+#videoPreflight{margin:0;padding:0;border:0;font:14px/1.55 system-ui}
+#videoCheckStatus{margin:0 0 10px;color:#c5d1ce}
+#videoCheckHint{font:13px/1.6 system-ui;color:#d1d8d5;margin:0 0 16px}
+#overlay .menu-primary,#overlay .menu-secondary{display:flex;align-items:center;justify-content:space-between;min-height:46px;width:100%;padding:12px 16px;border-radius:2px;letter-spacing:.06em;text-align:left;font:600 14px/1.3 system-ui;text-decoration:none;margin:0 0 8px}
+#overlay .menu-primary{color:#11231d;background:#c3dfcd;border:1px solid #d5ecde}
+#overlay .menu-primary:hover:not(:disabled){background:#e0f1e4}
+#overlay .menu-secondary{color:#e3e9e5;background:#13252a9c;border:1px solid #a7c0b347}
+#overlay .menu-secondary:hover:not(:disabled){background:#354941b8;border-color:#c3dfcd}
+#overlay button:focus-visible,#overlay a:focus-visible,#overlay input:focus-visible{outline:2px solid #e1f0e5;outline-offset:3px}
+#overlay button:disabled{cursor:not-allowed}
+#overlay .menu-name{font:13px/1.5 system-ui;color:#c0cfca;margin:0 0 16px}
+#overlay .menu-name input{margin-top:7px;background:#0b181dc9;border:1px solid #8baba073;border-radius:2px;padding:12px 14px;color:#f1f5f2}
+#overlay .menu-actions{display:flex;gap:8px}#overlay .menu-actions button{flex:1}
+#padDiagnostic{font-size:11px;line-height:1.4;color:#9db0ac;overflow-wrap:anywhere}
+.menu-footer{position:absolute;bottom:clamp(14px,4vh,36px);left:clamp(22px,6vw,100px);right:clamp(22px,6vw,100px);display:flex;align-items:center;justify-content:space-between;gap:14px}
+.menu-audio{display:flex;align-items:center;gap:10px;color:#d9e4dd;font:12px system-ui}
+#overlay .menu-audio button{width:auto;padding:7px 10px;border:1px solid #a7c0b347;background:#14262ab0;color:#e4ece7;border-radius:2px;font-size:12px}
+#overlay .menu-audio label{margin:0;white-space:nowrap}
+#menuVolume{width:100px;margin:0;padding:0;accent-color:#c3dfcd}
+#menuVolumeValue{min-width:30px;text-align:right;font-variant-numeric:tabular-nums}
+.menu-version{color:#aebdba;letter-spacing:.12em;font:10px system-ui}
+@media(max-width:600px){.menu-brand>span:last-child,.menu-version{display:none}#overlay .menu-shell{max-height:calc(100dvh - 145px);width:calc(100vw - 44px)}.menu-lead{margin-bottom:23px}.menu-shade{background:linear-gradient(90deg,#081015e8,#08101570)}}
+@media(max-height:480px){.menu-brand{top:10px}.menu-footer{bottom:8px}#overlay .menu-shell{max-height:calc(100dvh - 85px)}.menu-lead{margin-bottom:14px}.menu-eyebrow{margin-bottom:5px}}
+@media(prefers-reduced-motion:reduce){#menuBackground{display:none}}

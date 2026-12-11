@@ -9,3 +9,9 @@ export const gameEndMessage=Object.freeze({ground_contact:'Ground contact',world
 // Local game-over presentation timing (not a communications model).
 export const endScreenTiming=Object.freeze({message:3000,menuAfterNotice:5000});
 export function endCountdown(elapsed){return Math.max(0,Math.ceil((endScreenTiming.menuAfterNotice-Math.max(0,elapsed))/1000));}
+
+// Save the next-flight spawn immediately on ground contact; preserve the last
+// displayed pose in the live flight entry for the end screen.
+export function spawnAfterGroundContact(reason,spawn){
+ return reason==='ground_contact'?{x:spawn.x,y:spawn.y,z:spawn.z,qx:0,qy:0,qz:0,qw:1}:null;
+}

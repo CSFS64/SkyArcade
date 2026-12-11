@@ -52,6 +52,7 @@ test('standard client blocks failed startup and has no silent compatibility admi
  assert.match(main,/async function join\(\)\{if\(!canEnterWorld\(preflightResult\)\|\|preflightBusy\)return/);
  assert.match(main,/finally\{preflightBusy=false;\$\('join'\)\.disabled=!canEnterWorld\(preflightResult\)/);
  assert.match(main,/requireAvc:true/);
+ assert.match(main,/\$\('enterWorld'\)\.onclick=\(\)=>\{if\(!canEnterWorld\(preflightResult\)\|\|preflightBusy\)return/);
  assert.match(preview,/mode=localProfile\?\.requireAvc\?'failed':'approx'/);
  assert.match(main,/stopForVideoFailure\(\);return/);
  assert.doesNotMatch(main,/使用兼容效果进入/);
