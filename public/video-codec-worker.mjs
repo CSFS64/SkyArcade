@@ -20,13 +20,13 @@ async function init(m){
   encoder=new VideoEncoder({output(chunk,metadata){
    if(g!==generation||!ready)return;
    try{
-    if(metadata?.decoderConfig)decoder.configure({...metadata.decoderConfig,optimizeForLatency:true});
+    if(metadata?.decoderConfig)decoder.configure({...metadata.decoderConfig,optimizeForLatency:true,hardwareAcceleration:'prefer-hardware'});
     if(decoder.state!=='configured')throw Error('Missing AVC decoder configuration');
     const ms=elapsed(encodeTimes,chunk.timestamp);mark(decodeTimes,chunk.timestamp);decoder.decode(chunk);
     postMessage({type:'bytes',generation:g,bytes:chunk.byteLength,ms});
    }catch(e){fail(g,e)}
   },error:e=>fail(g,e)});
-  encoder.configure(config);ready=true;postMessage({type:'ready',generation:g});
+  encoder.configure(config);ready=true;postMessage({type:'ready',generation:g,codec:config.codec});
  }catch(e){fail(g,e)}
 }
 self.onmessage=({data:m})=>{
