@@ -35,25 +35,21 @@ export function makeImageBalance(source){
   }
  };
 }
-export function installGradeSettings(){
- const get=id=>document.getElementById(id),key='sky.grade.v1',dialog=get('gradeSettings'),fields=['exposure','contrast','saturation','warmth','vignette','grain','sharpness','softness','colorShift'];
- let s=normalizeGrade();try{s=normalizeGrade(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
- function fill(v){get('gradeEnabled').checked=v.enabled;get('gradeAutoBalance').checked=v.autoBalance;for(const k of fields)get('grade_'+k).value=String(v[k])}
- get('openGradeMenu').onclick=()=>{fill(s);dialog.showModal()};
- get('gradeReset').onclick=()=>fill(gradeDefaults);
- get('gradeCancel').onclick=()=>dialog.close();
- get('gradeApply').onclick=()=>{const raw={enabled:get('gradeEnabled').checked,autoBalance:get('gradeAutoBalance').checked};for(const k of fields)raw[k]=Number(get('grade_'+k).value);s=normalizeGrade(raw);try{localStorage.setItem(key,JSON.stringify(s))}catch{}dialog.close()};
- return {dialog,settings:()=>s};
+// Host-provided presentation preferences, independent of simulation inputs.
+export function normalizePresentation(value){
+ const v=value&&typeof value==='object'?value:{};
+ return {video:{...normalizeVideoSettings(v.video),blackout:0,glitch:0},grade:normalizeGrade(v.grade)};
 }
 export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
- let settings=normalizeVideoSettings(),worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,blockUntil=0,holes=[],lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
+ let settings=normalizePresentation().video,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,blockUntil=0,holes=[],lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
  let encodeSum=0,decodeSum=0,encoded=0,decodeTimed=0,workerDrops=0,previousPresent=0,intervalSum=0,intervals=0,glitchUntil=0,strips=[];
  function clearQueue(){for(const e of queue)e.frame.close();queue=[]}
  function reset(){
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=blockUntil=glitchUntil=0;holes=[];strips=[];previousPresent=0;hasFrame=false;display.hidden=true;
+  if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
   mode='starting';bitrate=Math.round(settings.bitrate*1e6);
   try{
@@ -86,9 +82,11 @@ export function makeVideoPreview(source,display,renderFps=30){
   if(nw===w&&nh===h)return;
   w=nw;h=nh;display.width=w;display.height=h;reset();
  }
- function configure(s){settings=normalizeVideoSettings(s);if(w&&h)reset()}
+ function configure(s){const next=normalizePresentation({video:s}).video;if(JSON.stringify(next)===JSON.stringify(settings))return;settings=next;if(w&&h)reset()}
+ function suspend(){if(suspended)return;suspended=true;reset()}
+ function resume(){if(!suspended)return;suspended=false;if(w&&h)reset()}
  function capture(now){
-  if(!settings.enabled||!ctx||!stageCtx)return;
+  if(suspended||!settings.enabled||!ctx||!stageCtx)return;
   resize();
   if(mode==='starting'){if(now-started>5000)fallback();return}
   if(mode==='avc'&&now-lastDecoded>3500){fallback()}
@@ -115,7 +113,7 @@ export function makeVideoPreview(source,display,renderFps=30){
  }
  function present(now){
   if(now-statsStart>=1000){stats={fps:presented*1000/(now-statsStart),age:presented?ageSum/presented:0,decodeAge:decoded?decodeAgeSum/decoded:0,discarded,workerDrops,encodeMs:encoded?encodeSum/encoded:0,decodeMs:decodeTimed?decodeSum/decodeTimed:0,intervalMs:intervals?intervalSum/intervals:0};presented=discarded=ageSum=decoded=decodeAgeSum=encodeSum=decodeSum=encoded=decodeTimed=workerDrops=intervalSum=intervals=0;statsStart=now}
-  if(!settings.enabled||!ctx||mode==='raw'||mode==='starting')return;
+  if(suspended||!settings.enabled||!ctx||mode==='raw'||mode==='starting')return;
   if(now-rateStart>=1000){measured=bytes*8/(now-rateStart)/1000;bytes=0;rateStart=now}
   if(now-lastEffect>=500){
    lastEffect=now;
@@ -160,17 +158,5 @@ export function makeVideoPreview(source,display,renderFps=30){
  }
  function label(){if(!settings.enabled||mode==='raw')return 'RAW';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return 'VIDEO FX';return 'VIDEO …'}
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
- return {configure,capture,present,label,dispose,stats:()=>({...stats,mode})};
-}
-export function installVideoSettings(preview){
- const key='sky.video.preview.v1',get=id=>document.getElementById(id);
- let s=normalizeVideoSettings();try{s=normalizeVideoSettings(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
- const dialog=get('videoSettings'),fields=['bitrate','delay','freeze','blocks','blackout','glitch','trail'];
- function fill(){get('videoEnabled').checked=s.enabled;get('videoVary').checked=s.vary;for(const k of fields)get('video_'+k).value=String(s[k]);}
- function apply(){const raw={enabled:get('videoEnabled').checked,vary:get('videoVary').checked};for(const k of fields)raw[k]=Number(get('video_'+k).value);s=normalizeVideoSettings(raw);preview.configure(s);try{localStorage.setItem(key,JSON.stringify(s))}catch{}}
- get('openVideoMenu').onclick=()=>{fill();dialog.showModal()};
- get('videoApply').onclick=()=>{apply();dialog.close()};
- get('videoReset').onclick=()=>{const previous=s;s=normalizeVideoSettings(defaults);fill();s=previous};
- get('videoCancel').onclick=()=>dialog.close();
- fill();preview.configure(s);return dialog;
+ return {configure,suspend,resume,capture,present,label,dispose,stats:()=>({...stats,mode})};
 }
