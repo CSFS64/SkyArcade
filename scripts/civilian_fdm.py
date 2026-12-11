@@ -36,7 +36,9 @@ def create(x, y, z, heading=0):
         raise RuntimeError('Rascal 110 initial conditions failed')
     f['propulsion/set-running']=-1
     f['fcs/throttle-cmd-norm']=0.65
-    f['simulation/do_simple_trim']=1
+    # The stock recreational Rascal can start untrimmed. Do not require the
+    # former C172P automatic trim procedure; it can raise Trim Failed here.
+    # The real JSBSim startup smoke test still checks the resulting state.
     return {'fdm':f,'x':x,'z':z,'power':max(0,min(1,f['fcs/throttle-cmd-norm'])),'last':time.monotonic()}
 
 def dispatch(req):
