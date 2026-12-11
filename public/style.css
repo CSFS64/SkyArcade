@@ -9,4 +9,24 @@ body:not(.show-diagnostics) header,body:not(.show-diagnostics) #help,body:not(.s
 
 #hudCompass{position:fixed;bottom:max(8px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:clamp(130px,20vh,200px);z-index:2;color:#f5f8fa;pointer-events:none;filter:none;font-family:Arial,system-ui,sans-serif}#hudCompass[hidden]{display:none}#hudCompass svg{display:block;width:100%;height:auto;overflow:visible}body.show-diagnostics #help{bottom:190px}
 
-#hudRoll{position:fixed;left:50%;top:50%;width:100vw;transform:translate(-50%,-50%);z-index:2;color:#85d18a;pointer-events:none;filter:none;font-family:Arial,system-ui,sans-serif}#hudRoll[hidden]{display:none}#hudRoll svg{display:block;width:100%;height:auto;overflow:visible}
+#hudRoll{position:fixed;left:50%;top:50%;width:64.1105895vw;transform:translate(-50%,-50%);z-index:2;color:#00ff10;pointer-events:none;filter:none;font-family:Arial,system-ui,sans-serif}#hudRoll[hidden]{display:none}#hudRoll svg{display:block;width:100%;height:auto;overflow:visible}
+
+/* Soft, unobtrusive symbol shadows, without hard outlines. */
+#hudRoll svg{filter:drop-shadow(0 1px 1.1px #0008)}
+#hudCompass svg>g,#hudCompass svg>path{filter:drop-shadow(0 1px 1px #0007)}
+#overlay section{max-height:94vh;overflow:auto}
+body.hud-editing #overlay{display:none}
+#hudEditor{position:fixed;inset:0;z-index:4;touch-action:none;user-select:none}
+#hudEditor[hidden]{display:none}
+.hud-edit-frame{position:absolute;border:1px dashed #ffffff70;cursor:move;touch-action:none}
+.hud-edit-frame.selected{border:1px solid #9ed3e7;box-shadow:0 0 0 1px #0008;z-index:1}
+.hud-edit-label{position:absolute;left:0;top:-21px;background:#142630ed;color:#fff;padding:2px 5px;font:11px system-ui,sans-serif;white-space:nowrap;pointer-events:none}
+.hud-edit-handle{display:none;position:absolute;width:12px;height:12px;background:#edf4f8;border:1px solid #45616c;border-radius:2px}
+.hud-edit-frame.selected .hud-edit-handle{display:block}
+.hud-edit-handle.nw{left:-6px;top:-6px;cursor:nwse-resize}
+.hud-edit-handle.ne{right:-6px;top:-6px;cursor:nesw-resize}
+.hud-edit-handle.sw{left:-6px;bottom:-6px;cursor:nesw-resize}
+.hud-edit-handle.se{right:-6px;bottom:-6px;cursor:nwse-resize}
+#hudEditToolbar{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 24px);flex-wrap:wrap;padding:10px 14px;background:#142630ed;border:1px solid #7395a066;border-radius:7px}
+#hudEditToolbar button{width:auto;padding:6px 12px;font-size:12px}
+#hudEditToolbar small{white-space:nowrap}
