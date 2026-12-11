@@ -101,7 +101,7 @@ const server=createServer(async(req,res)=>{try{
     const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
-   const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready'});
+   const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
    return json(res,200,{state:entry.state,peers:active(),weather:entry.weather});
