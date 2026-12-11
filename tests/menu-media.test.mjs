@@ -91,3 +91,22 @@ test('night terminal keeps unselected navigation transparent and selected entrie
  assert.match(html,/class="wordmark-sky"/);
  assert.doesNotMatch(html,/menu-title-index|menu-title-rule/);
 });
+
+test('menu fields share a lightweight baseline and no solid default background',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),css=read('public/style.css');
+ assert.match(html,/class="menu-data-field status-field"/);
+ assert.match(html,/class="menu-data-field name-field"/);
+ assert.match(css,/\.menu-data-field\{[^}]*background:none/);
+ assert.match(css,/#videoCheckStatus\{[^}]*background:transparent/);
+ assert.match(css,/#overlay \.menu-name input\{[^}]*background:transparent/);
+});
+test('menu controller hint follows connection state, not idle axis values',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const main=read('public/main.mjs'),html=read('public/index.html'),css=read('public/style.css');
+ assert.match(html,/id="padDiagnostic" data-state="waiting"[^>]*>未检测到手柄，若使用手柄，请晃动摇杆/);
+ assert.match(main,/state=p\?'ready':'waiting'/);
+ assert.match(main,/writeText\('padDiagnostic',p\?'手柄已连接':'未检测到手柄，若使用手柄，请晃动摇杆'\)/);
+ assert.match(css,/#padDiagnostic\[data-state=waiting\]\{[^}]*animation:pad-wait-pulse/);
+ assert.match(css,/#padDiagnostic\[data-state=ready\]\{animation:none\}/);
+});
