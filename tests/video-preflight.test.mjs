@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {candidateSizes,usableSample,runVideoPreflight,browserHelp,canEnterWorld,tutorialPath} from '../public/video-preflight.mjs';
 const settings={enabled:true,autoResolution:true,maxWidth:1920,maxHeight:1080,bitrate:4};
 const env={isSecureContext:true,VideoFrame:true,Worker:true},renderer={getContext:()=>({getExtension:()=>null})};
@@ -43,4 +44,22 @@ test('tutorial links select corresponding local HTML sections',()=>{
  assert.equal(tutorialPath('Firefox/140'),'/hardware-acceleration.html#firefox');
  assert.equal(tutorialPath('Macintosh Safari/600'),'/hardware-acceleration.html#safari');
  assert.equal(tutorialPath('iPhone CriOS/150'),'/hardware-acceleration.html#mobile');
+});
+
+test('standard client blocks failed startup and has no silent compatibility admission',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const main=read('public/main.mjs'),preview=read('public/video-preview.mjs');
+ assert.match(main,/async function join\(\)\{if\(!canEnterWorld\(preflightResult\)\|\|preflightBusy\)return/);
+ assert.match(main,/finally\{preflightBusy=false;\$\('join'\)\.disabled=!canEnterWorld\(preflightResult\)/);
+ assert.match(main,/requireAvc:true/);
+ assert.match(preview,/mode=localProfile\?\.requireAvc\?'failed':'approx'/);
+ assert.match(main,/stopForVideoFailure\(\);return/);
+ assert.doesNotMatch(main,/使用兼容效果进入/);
+});
+test('tutorial is served by the server and opens in a separate tab',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ assert.match(read('public/index.html'),/id="videoCheckHelp"[^>]*target="_blank"/);
+ assert.ok(read('server.mjs').includes("routes['/hardware-acceleration.html']"));
+ const html=read('public/hardware-acceleration.html');
+ for(const section of ['edge','chrome','firefox','brave','opera','safari','mobile','general','windows'])assert.ok(html.includes('id="'+section+'"'));
 });
