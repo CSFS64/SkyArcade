@@ -64,3 +64,22 @@ export function visualSkirt(rect,top,sample,transform){
  }
  return {vertices,uv,indices};
 }
+
+// Measured median sRGB of the supplied color maps, not their normal/roughness maps.
+// Texture color is preserved; the paint tint is a restrained multiplier.
+export const ART_MAP_MEDIANS=Object.freeze({
+ asphalt:[68,56,46],concrete:[148,132,116],gravel:[122,88,63],dirt:[143,130,100],
+ forest:[157,128,91],rock:[97,74,43],foundation:[132,116,97],
+ brick:[154,129,106],plaster:[171,163,160],metalRoof:[169,178,175],
+ tileRoof:[173,143,110],wood:[80,68,59]
+});
+export function srgbToLinear(v){const c=Math.max(0,Math.min(1,v));return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}
+export function mappedTint(rgb,hasMap){
+ const channels=[(rgb>>16)&255,(rgb>>8)&255,rgb&255].map(v=>srgbToLinear(v/255));
+ return hasMap?channels.map(v=>.72+.28*v):channels;
+}
+// Median luminance in the same linear color space as Three.js color textures.
+export function mapReference(key){
+ const c=ART_MAP_MEDIANS[key]||[128,128,128];
+ return c.map(v=>srgbToLinear(v/255)).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+}
