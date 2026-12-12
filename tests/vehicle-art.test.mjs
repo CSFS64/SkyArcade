@@ -1,7 +1,18 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,visualJunctionOwner} from '../public/vehicle-art.mjs';
 test('optional vehicle catalogue uses distinct local GLBs and credited sources',()=>{assert.equal(VEHICLE_ART.length,10);assert.equal(new Set(VEHICLE_ART.map(a=>a.id)).size,10);assert.equal(VEHICLE_ART.filter(a=>a.url).length,5);for(const a of VEHICLE_ART){assert.match(vehicleURL(a),/^\/assets\/models\/vehicles\/[a-z0-9-]+\.glb$/);assert.ok(a.author&&a.license&&a.page);if(a.url)assert.match(a.url,/^https:\/\/cdn\.mint\.gg\/owned-artifacts\/[a-f0-9]{64}$/);else assert.match(a.uid,/^[a-f0-9]{32}$/);}assert.equal(VEHICLE_LIMIT,36);assert.equal(VEHICLE_SOURCE_TRIANGLES,24000);});
 
-test('civilian visual traffic no longer resets at each strip and stays bounded',async()=>{const {readFileSync}=await import('node:fs');const s=readFileSync(new URL('../public/ambient-traffic.mjs',import.meta.url),'utf8');assert.match(s,/remaining=VEHICLE_LIMIT-cars.length/);assert.match(s,/triangleBudget=420000/);assert.match(s,/c.s=next.s;c.dir=next.dir/);assert.match(s,/n.owner/);assert.match(s,/ambientFade/);assert.doesNotMatch(s,/candidates.slice\(0,VEHICLE_LIMIT\)/);});
+test('shared civilian scenery moves on the server and the browser only presents snapshots',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const server=readFileSync(new URL('../shared-ambient.mjs',import.meta.url),'utf8');
+ const client=readFileSync(new URL('../public/ambient-traffic.mjs',import.meta.url),'utf8');
+ assert.match(server,/AMBIENT_MAX_CARS=256/);
+ assert.match(server,/c.s=next.s;c.dir=next.dir/);
+ assert.match(server,/n.owner/);
+ assert.match(client,/triangleBudget=420000/);
+ assert.match(client,/ambientFade/);
+ assert.match(client,/function accept\(snapshot/);
+ assert.doesNotMatch(client,/function populate\(/);
+});
 
 test('three waiting visual cars are served one at a time without mutual reservation',()=>{
  const a={id:1},b={id:2},c={id:3};

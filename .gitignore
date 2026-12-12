@@ -4,7 +4,10 @@ data/
 public/assets/*.jpg
 public/assets/*.tmp
 .venv/
-public/assets/models/
+public/assets/models/*
+!public/assets/models/vehicles/
+public/assets/models/vehicles/*
+!public/assets/models/vehicles/*.glb
 public/assets/.scenery-ready
 __pycache__/
 # Additional exclusions
