@@ -1,4 +1,6 @@
 import {readClock,clockEpoch} from './world-clock-store.mjs';
+import {makeSharedAmbient,AMBIENT_TICK_MS} from './shared-ambient.mjs';
+import {VEHICLE_ART} from './public/vehicle-art.mjs';
 import { CivilianFDM } from './fdm.mjs';
 import { createWeather } from './weather.mjs';
 import {gameEnd,gameEndMessage,spawnAfterGroundContact} from './game-end.mjs';
@@ -50,6 +52,7 @@ const legacy=db.prepare('SELECT seed,version FROM world WHERE id=1').get();
 const world={...pack,seed:pack.generator==='legacy-island-v1'?legacy.seed:pack.seed};
 world.revision=createHash('sha256').update(JSON.stringify(world)).digest('hex');
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
+const ambient=makeSharedAmbient(world,VEHICLE_ART.filter(a=>existsSync(resolve(root,'public/assets/models/vehicles',a.id+'.glb'))).map(a=>a.id));
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function readBody(req){let s='';for await(const b of req){s+=b;if(s.length>8192)throw Error('body too large');}return JSON.parse(s||'{}');}
 const active=()=>{const now=Date.now();for(const [id,p] of live)if(now-p.at>timeout)live.delete(id);return [...live.values()].map(p=>publicPlayer(p.player));};
@@ -99,6 +102,13 @@ function tickFlights(){
  }
 }
 const flightTimer=setInterval(tickFlights,50);flightTimer.unref();
+const ambientTimer=setInterval(()=>{
+ if(stopping)return;
+ try{const now=performance.now(),players=[];
+  for(const entry of flights.values())if(!entry.ended&&!entry.initializing&&entry.state&&now-entry.contact<15000)players.push(entry.state);
+  ambient.advance(players,now);
+ }catch(e){console.warn('Ambient scenery:',e.message);}
+},AMBIENT_TICK_MS);ambientTimer.unref();
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
  if(path.startsWith('/api/')&&path!=='/api/health'&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
@@ -118,13 +128,13 @@ const server=createServer(async(req,res)=>{try{
    if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
    const entry={busy:true,initializing:true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?world.spawn.x:p.x,z=reset?world.spawn.z:p.z,y=Math.max(reset?world.spawn.y:p.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
-   return json(res,200,{state:entry.state,peers:active(),weather:entry.weather});
+   return json(res,200,{state:entry.state,peers:active(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1)});
   }
   return json(res,404,{error:'unknown civilian route'});
  }
@@ -151,4 +161,4 @@ const server=createServer(async(req,res)=>{try{
  json(res,404,{error:'not found'});
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
 const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(`Sky Arcade: http://${host}:${port}`));
-function stop(){stopping=true;clearInterval(flightTimer);fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
+function stop(){stopping=true;clearInterval(flightTimer);clearInterval(ambientTimer);fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
