@@ -24,7 +24,7 @@ function macro(p,x,z,village){
  const soil=[135,111,78], shoulder=[124,110,81], asphalt=[[83,83,80],[137,133,120],[132,118,96],[119,96,68]][Math.round(m.roadType*3)];
  const land=c.map((v,k)=>{
    let q=mix(v+broad+rows-boundary*4,soil[k]+broad,dryPatch);
-   q=mix(q,woods[k],f);q=mix(q,soil[k]+broad*.5,m.yard*.54);
+   q=mix(q,woods[k],f);const garden=[98+patch*27,111+patch*23,69+patch*13];q=mix(q,garden[k]+broad*.65+rows*.25,m.yard*.62);
    q=mix(q,shoulder[k]+broad*.4,m.verge*.78);
    q=mix(q,asphalt[k]+broad*.22,m.road*.94);
    return mix([102,111,83][k],q,smooth(clamp((h+2)/8)));
