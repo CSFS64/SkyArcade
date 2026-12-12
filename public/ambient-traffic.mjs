@@ -33,7 +33,7 @@ export function makeAmbientTraffic(scene,world){
  async function start(){
   if(started)return;started=true;
   for(const a of VEHICLE_ART){
-   if(disposed)return;let root=null;
+   if(disposed)return;let root=null;const ignoredMaps=new Set();
    try{
     ({scene:root}=await loader.loadAsync(vehicleURL(a)));
     if(disposed){releaseRoot(root);return;}
@@ -41,7 +41,7 @@ export function makeAmbientTraffic(scene,world){
     const bounds=new THREE.Box3().setFromObject(root),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3()),long=Math.max(size.x,size.z);
     if(![size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>.001)||long<.001)throw Error('Invalid vehicle bounds');
     const scale=Math.min(a.length/long,2.65/Math.min(size.x,size.z),3.4/size.y),parts=[];let tris=0;
-    const sanitized=new Set(),ignoredMaps=new Set();
+    const materialParts=new Map();
     const origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
     root.traverse(o=>{
      if(!o.isMesh)return;
@@ -50,11 +50,14 @@ export function makeAmbientTraffic(scene,world){
      parts.push({geometry:o.geometry,material:o.material,matrix:origin.clone().multiply(o.matrixWorld)});
     });
     if(!parts.length||parts.length>VEHICLE_PART_LIMIT||tris>VEHICLE_SOURCE_TRIANGLES)throw Error('Vehicle art exceeds visual budget: '+tris+' triangles, '+parts.length+' parts');
-    for(const p of parts)if(!sanitized.has(p.material)){
-     sanitized.add(p.material);p.material.userData.thermalClass=THERMAL_CLASS.VEHICLE;
-     for(const ignored of prepareVehicleMaterial(p.material)){
+    for(const p of parts){
+     const list=materialParts.get(p.material)||[];list.push(p.geometry);materialParts.set(p.material,list);
+    }
+    for(const [material,geometries] of materialParts){
+     material.userData.thermalClass=THERMAL_CLASS.VEHICLE;
+     for(const ignored of prepareVehicleMaterial(material,geometries)){
       ignoredMaps.add(ignored.texture);
-      console.info('Vehicle material compatibility:',a.id,p.material.name,'optional AO UV'+ignored.channel+' omitted');
+      console.info('Vehicle material compatibility:',a.id,material.name,'optional AO UV'+ignored.channel+' omitted');
      }
     }
     // These are instanced decorative meshes, not individually sorted glass.
@@ -70,11 +73,11 @@ export function makeAmbientTraffic(scene,world){
     const meshes=batched.map(p=>{
      p.geometry.setAttribute('ambientFade',fade);fadeMaterial(p.material);
      resources.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);
-     const mesh=new THREE.InstancedMesh(p.geometry,p.material,VEHICLE_LIMIT);mesh.count=0;mesh.frustumCulled=false;mesh.castShadow=false;mesh.receiveShadow=true;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);return {mesh,local:p.matrix};
+     const mesh=new THREE.InstancedMesh(p.geometry,p.material,VEHICLE_LIMIT);mesh.name=a.id;mesh.count=0;mesh.frustumCulled=false;mesh.castShadow=false;mesh.receiveShadow=true;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);return {mesh,local:p.matrix};
     });
     assets.push({...a,scale,yaw:size.x>size.z?Math.PI/2:0,meshes,fade,tris,count:0});
     console.info('Optional civilian vehicle art:',a.id,tris,'triangles;',meshes.length,'batches');
-   }catch(e){releaseRoot(root);console.warn('Optional vehicle unavailable:',a.id,e.message);}
+   }catch(e){releaseRoot(root);for(const t of ignoredMaps)t.dispose();console.warn('Optional vehicle unavailable:',a.id,e.message);}
   }
   ready=true;
  }

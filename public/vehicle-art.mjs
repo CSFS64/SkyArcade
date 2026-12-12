@@ -31,15 +31,23 @@ export function visualJunctionOwner(previous,clearing,waiting){
 // Three r180's built-in vertex shader exposes UV sets 0 through 3.
 // Keep the base colour, metallic/roughness, normal and emissive maps intact.
 // AO is optional for decorative art; discard only an unsupported AO channel.
-export function prepareVehicleMaterial(material){
+export function prepareVehicleMaterial(material,geometries=[]){
  const ignored=[];
  for(const [name,texture] of Object.entries(material)){
-  if(!texture?.isTexture)continue;
+  if(!texture?.isTexture||name==='envMap')continue;
   const channel=texture.channel??0;
-  if(Number.isInteger(channel)&&channel>=0&&channel<=3)continue;
-  if(name==='aoMap'){material.aoMap=null;ignored.push({name,channel,texture});}
-  else throw Error('Unsupported vehicle texture UV: '+name+' channel '+channel);
+  const supported=Number.isInteger(channel)&&channel>=0&&channel<=3;
+  const attribute=channel===0?'uv':'uv'+channel;
+  const present=supported&&geometries.every(g=>{
+   const uv=g.attributes[attribute],position=g.attributes.position;
+   return uv&&position&&uv.itemSize===2&&uv.count===position.count;
+  });
+  if(present)continue;
+  if(name==='aoMap')ignored.push({name,channel,texture});
+  else throw Error('Unsupported vehicle texture UV: '+name+' channel '+channel+(supported?' (missing or invalid '+attribute+')':''));
  }
+ // Do not mutate the material until every required texture has been checked.
+ for(const {name} of ignored)material[name]=null;
  if(material.transparent)material.forceSinglePass=true;
  if(ignored.length)material.needsUpdate=true;
  return ignored;

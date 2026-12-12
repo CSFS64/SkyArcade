@@ -72,6 +72,7 @@ routes['/vehicle-art.mjs']=['public/vehicle-art.mjs','text/javascript; charset=u
 routes['/ambient-traffic.mjs']=['public/ambient-traffic.mjs','text/javascript; charset=utf-8'];
 routes['/village-original-art.mjs']=['public/village-original-art.mjs','text/javascript; charset=utf-8'];
 routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
+routes['/vehicle-check.html']=['public/vehicle-check.html','text/html; charset=utf-8'];
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
 routes['/building-credits.html']=['public/building-credits.html','text/html; charset=utf-8'];
 const menuMediaRoutes={'/menu-media/background.mp4':['public/assets/menu/MenuPage_Background.mp4','video/mp4'],'/menu-media/music.mp3':['public/assets/menu/Closer [LvUsP58IkWU].mp3','audio/mpeg'],'/menu-media/takeoff.mp4':['public/assets/menu/Takeoff.mp4','video/mp4']};
