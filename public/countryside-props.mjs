@@ -2,7 +2,7 @@ import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {YARD_ART} from './yard-art.mjs';
-import {visualFamily,selectVisual} from './village-visual.mjs';
+import {visualFamily,selectVisual,edgeBlend,visualSkirt} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
@@ -77,19 +77,46 @@ export async function loadYardArt(){
  }
  return out;
 }
-export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[]){
+// Match existing sky/terrain illumination using one generic material hook.
+export function applySceneryCloud(material,weather){
+ if(!weather||!material?.isMeshStandardMaterial||material.userData.sceneryCloud)return;
+ material.userData.sceneryCloud=true;
+ const previous=material.onBeforeCompile,cache=material.customProgramCacheKey();
+ material.onBeforeCompile=function(shader,renderer){
+  previous.call(this,shader,renderer);
+  shader.uniforms.artCloudTime=weather.time;
+  shader.uniforms.artSolarDirection=weather.light.direction;
+  shader.uniforms.artSolarDirect=weather.light.direct;
+  shader.vertexShader='varying float artCloudShade; uniform float artCloudTime; uniform vec3 artSolarDirection; uniform float artSolarDirect;\n'+weather.glsl+shader.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
+   vec4 artWorld=vec4(transformed,1.0);
+   #ifdef USE_INSTANCING
+    artWorld=instanceMatrix*artWorld;
+   #endif
+   artWorld=modelMatrix*artWorld;
+   vec2 artHit=artWorld.xz+max(0.0,2200.0-artWorld.y)*artSolarDirection.xz/max(.08,artSolarDirection.y);
+   artCloudShade=1.0-.16*artSolarDirect*cloudOpacity(skyCloudFbm(cloudCoord(artHit,artCloudTime)));
+  `);
+  shader.fragmentShader='varying float artCloudShade;\n'+shader.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+   reflectedLight.directDiffuse*=artCloudShade;reflectedLight.directSpecular*=artCloudShade;
+  `);
+ };
+ material.customProgramCacheKey=()=>cache+'|scenery-cloud-v1';
+ material.needsUpdate=true;
+}
+export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null){
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
- const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1});
+ const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1,side:THREE.DoubleSide});
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
- const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt'].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,color:surfaces[k]?0xffffff:k==='asphalt'?0x62615c:k==='concrete'?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
+ const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt'].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,color:surfaces[k]?0xffffff:k==='asphalt'?0x62615c:k==='concrete'?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
  const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces);
+ const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(roadMats),...[...buildingArt,...yardArt,...originalArt.assets.values()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
-  if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[]};batches.set(material,data);
-  const {vertices,uv,indices}=data,base=vertices.length/3,n=Math.ceil(length/.75),cols=Math.max(3,Math.ceil(width/.9)+1);
-  for(let i=0;i<=n;i++)for(let j=0;j<cols;j++){const along=-length/2+length*i/n,off=(j/(cols-1)-.5)*width,q=point(along,off);vertices.push(q.x,nearGroundHeight(world,q.x,q.z,lod)+raise,q.z);uv.push(off/3,along/3);}
+  if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
+  const {vertices,uv,indices,colors}=data,base=vertices.length/3,n=Math.ceil(length/.75),cols=Math.max(3,Math.ceil(width/.9)+1);
+  for(let i=0;i<=n;i++)for(let j=0;j<cols;j++){const along=-length/2+length*i/n,off=(j/(cols-1)-.5)*width,q=point(along,off);vertices.push(q.x,nearGroundHeight(world,q.x,q.z,lod)+raise,q.z);uv.push(off/3,along/3);colors.push(1,1,1,edgeBlend(off,length/2-Math.abs(along),width,Math.min(.65,width*.22)));}
   for(let i=0;i<n;i++)for(let j=0;j<cols-1;j++){const a=base+i*cols+j,b=a+cols;indices.push(a,a+1,b,a+1,b+1,b);}
  }
- function flushRibbons(group,batches){for(const [material,{vertices,uv,indices}] of batches){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();const m=new THREE.Mesh(g,material);m.receiveShadow=true;group.add(m);}}
+ function flushRibbons(group,batches){for(const [material,{vertices,uv,indices,colors}] of batches){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,4));g.setIndex(indices);g.computeVertexNormals();const m=new THREE.Mesh(g,material);m.receiveShadow=true;m.renderOrder=material===roadMats.asphalt||material===roadMats.concrete?2:1;group.add(m);}}
  function batch(group,items,material=trimMat){
   if(!items.length)return;const mesh=new THREE.InstancedMesh(unit,material,items.length);
   for(let i=0;i<items.length;i++){const a=items[i];dummy.position.set(a.x,a.y,a.z);dummy.rotation.set(0,a.angle,0);dummy.scale.set(a.w,a.h,a.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,new THREE.Color(a.color));}
@@ -98,7 +125,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  function drop(key){const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
  return {drop,get count(){return chunks.size;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);if(!v)return;
-  const group=new THREE.Group(),models=new Map(),trim=[],footings=[],ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
+  const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   if(t.lod===0){
    const road=roadMats[villageRoadType(world,v)===1/3?'concrete':'asphalt'];
    for(const row of v.rows){
@@ -114,7 +141,14 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    }
    flushRibbons(group,ribbons);
   }
-  for(const a of v.homes){const spec=selectVisual(family,a,world.seed);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});}
+  for(const a of v.homes){const spec=selectVisual(family,a,world.seed);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);
+   if(asset.baseRects){
+    const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
+    for(const r of asset.baseRects){const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform),offset=skirts.vertices.length/3;
+     for(const x of mesh.vertices)skirts.vertices.push(x);for(const x of mesh.uv)skirts.uv.push(x);for(const i of mesh.indices)skirts.indices.push(i+offset);}
+   }else if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});
+  }
+  if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
   for(const [asset,homes] of models){
    for(const part of t.lod===0?asset.parts:asset.lodParts){
     const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
