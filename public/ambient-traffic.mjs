@@ -2,7 +2,7 @@ import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {batchBuildingParts} from './building-assets.mjs';
-import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES} from './vehicle-art.mjs';
+import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,visualJunctionOwner} from './vehicle-art.mjs';
 import {scenicRoadPaths,nearGroundHeight,hash,villageForTile} from './countryside-layout.mjs';
 import {elevation} from './world-pack.mjs';
 // Cosmetic background animation only: local display meshes, no game entities,
@@ -176,30 +176,41 @@ export function makeAmbientTraffic(scene,world){
   // Refresh membership only when needed. Cars are not reselected by distance
   // each frame; each retains its model and local animation state.
   if(initial||Math.floor(seconds)!==Math.floor(seconds-dt))populate(camera,initial);
-  for(const n of nodes.values())n.owner=null;
-  // Reserve a junction for the vehicle already entering/leaving it.
-  for(const c of cars){
-   if(c.retire)continue;
-   const n=nodes.get(c.dir===1?c.s.a:c.s.b);
-   if(n?.links.length>2&&c.d<14&&!n.owner)n.owner=c;
-   const end=nodes.get(c.dir===1?c.s.b:c.s.a);
-   if(end?.links.length>2&&c.s.length-c.d<9&&!end.owner)end.owner=c;
-  }
   const laneGroups=new Map();
   for(const c of cars)if(!c.retire){const k=c.s.id+':'+c.dir;const list=laneGroups.get(k)||[];list.push(c);laneGroups.set(k,list);}
   for(const list of laneGroups.values())list.sort((a,b)=>a.d-b.d);
+  const plans=new Map(),approaches=new Map(),clearing=new Map();
+  // Only the first car in a lane may request a junction. A car still
+  // clearing the junction holds it; waiting cars never hold each other.
+  for(const list of laneGroups.values()){
+   const front=list.at(-1);
+   for(const c of list){
+    const startNode=nodes.get(c.dir===1?c.s.a:c.s.b);
+    if(startNode?.links.length>2&&c.d<14){
+     const occupants=clearing.get(startNode)||[];occupants.push(c);clearing.set(startNode,occupants);
+    }
+    const remaining=c.s.length-c.d,endNode=nodes.get(c.dir===1?c.s.b:c.s.a),next=choice(c);
+    plans.set(c,next);
+    if(c!==front||endNode?.links.length<=2||!endNode||remaining>20||!next)continue;
+    const outgoing=laneGroups.get(next.s.id+':'+next.dir)||[];
+    const exitClear=!outgoing.some(v=>v.d<24);
+    c.wait+=dt;
+    const requests=approaches.get(endNode)||[];
+    requests.push({car:c,exitClear,wait:c.wait,distance:remaining});approaches.set(endNode,requests);
+   }
+  }
+  for(const n of nodes.values())n.owner=visualJunctionOwner(n.owner,clearing.get(n)||[],approaches.get(n)||[]);
   for(const list of laneGroups.values())for(let i=list.length-1;i>=0;i--){
    const c=list[i];if(c.retire)continue;
    const n=nodes.get(c.dir===1?c.s.b:c.s.a),remaining=c.s.length-c.d,lead=list[i+1];
    let desired=c.cruise;
    if(c.s.type!==0)desired*=.75;
    if(lead){const gap=lead.d-c.d;desired=Math.min(desired,Math.max(0,(gap-9)*.65));}
-   const next=choice(c),junction=n?.links.length>2;
+   const next=plans.get(c),junction=n?.links.length>2;
    if(junction){
     if(remaining<34)desired=Math.min(desired,4.5+remaining*.15);
     if(remaining<12){
-     if(!n.owner&&c.wait>=.7)n.owner=c;
-     if(n.owner!==c){desired=Math.min(desired,Math.max(0,(remaining-7)*.8));if(remaining<10)c.wait+=dt;}
+     if(n.owner!==c)desired=Math.min(desired,Math.max(0,(remaining-7)*.8));
     }
    }
    if(!next&&remaining<28)desired=Math.min(desired,Math.max(0,(remaining-3)*.6));

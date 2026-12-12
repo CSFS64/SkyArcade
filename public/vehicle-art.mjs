@@ -16,3 +16,14 @@ export const VEHICLE_ART=Object.freeze([
 export const vehicleURL=a=>'/assets/models/vehicles/'+a.id+'.glb';
 export const VEHICLE_LIMIT=36;
 export const VEHICLE_SOURCE_TRIANGLES=24000;
+
+// Pick one visual junction occupant or one eligible approach, deterministically.
+// A car clearing the junction must finish before the next car can enter.
+export function visualJunctionOwner(previous,clearing,waiting){
+ if(clearing.length)return clearing.includes(previous)?previous:clearing[0];
+ const eligible=waiting.filter(v=>v.exitClear);
+ const retained=eligible.find(v=>v.car===previous);
+ if(retained)return retained.car;
+ eligible.sort((a,b)=>b.wait-a.wait||a.distance-b.distance||a.car.id-b.car.id);
+ return eligible[0]?.car??null;
+}
