@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions,formatFlightDistance,linkQualityDisplay,VIDEO_BASELINE,fitVideoViewport} from '../public/video-preview.mjs';
+import {codecWatchdogTime,normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions,formatFlightDistance,linkQualityDisplay,VIDEO_BASELINE,fitVideoViewport} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
@@ -127,3 +127,5 @@ test('fixed sampling baseline is independent of fitted viewport',()=>{
  assert.match(main,/fixedBaseline:true/);
  assert.match(preview,/const \{width:cw,height:ch\}=fixed\?VIDEO_BASELINE/);
 });
+
+test('codec watchdog starts at first actual capture after a long deliberate warmup',()=>{assert.deepEqual(codecWatchdogTime(12000,null,1000,1100),{started:12000,lastDecoded:12000});assert.deepEqual(codecWatchdogTime(12033,12000,12000,12000),{started:12000,lastDecoded:12000});assert.deepEqual(codecWatchdogTime(17033,12033,12000,12000),{started:16967,lastDecoded:16967});});

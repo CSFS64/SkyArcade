@@ -95,12 +95,19 @@ export function videoDimensions(width,height,maxWidth=0,maxHeight=0){
  const scale=Math.min(1,maxWidth>0?maxWidth/w:1,maxHeight>0?maxHeight/h:1);
  return {width:Math.max(2,Math.floor(w*scale/2)*2),height:Math.max(2,Math.floor(h*scale/2)*2)};
 }
+// Time spent deliberately withholding frames before the first capture is not
+// encoder silence. A stalled main thread is not a codec timeout either.
+export function codecWatchdogTime(now,previous,started,lastDecoded){
+ if(previous===null)return {started:now,lastDecoded:now};
+ const gap=now-previous,excluded=gap>250?gap-33:0;
+ return {started:started+excluded,lastDecoded:lastDecoded+excluded};
+}
 export function makeVideoPreview(source,display,renderFps=30){
  const ctx=display.getContext('2d',{alpha:false});
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
 const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:false}),thumbCanvas=document.createElement('canvas'),thumbCtx=thumbCanvas.getContext('2d',{willReadFrequently:true}),TW=96,TH=54;thumbCanvas.width=TW;thumbCanvas.height=TH;
  let baseSettings=normalizePresentation().video,settings=baseSettings,gameQuality=null,lastSentRate=0,lastRateSent=0,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,codecW=0,codecH=0,localProfile=null,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
- let lastDisplayedT=null,lastDisplayedAt=null,visibleDamaged=0,linkBad=false,rateSampled=false,presentSerial=0;
+ let lastDisplayedT=null,lastDisplayedAt=null,visibleDamaged=0,linkBad=false,rateSampled=false,presentSerial=0,lastFailure=null;const failureHistory=[];
  let captureSum=0,captureCount=0,displayWaitSum=0,mailboxDrops=0,codecDrops=0;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
  let encodeSum=0,decodeSum=0,encoded=0,decodeTimed=0,workerDrops=0,previousPresent=0,intervalSum=0,intervals=0,glitchUntil=0,strips=[];
@@ -113,25 +120,26 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=glitchUntil=0;strips=[];dip=1;quality=1;prevThumb=null;link=w&&h?createLinkModel(w,h):null;previousPresent=0;hasFrame=false;display.hidden=true;
   if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
-  captureSeenAt=0;mode='starting';bitrate=Math.round(settings.bitrate*1e6);lastSentRate=bitrate;lastRateSent=started;
-  if(localProfile?.forceApprox){fallback();return}
+  captureSeenAt=null;mode='starting';bitrate=Math.round(settings.bitrate*1e6);lastSentRate=bitrate;lastRateSent=started;
+  if(localProfile?.forceApprox){fallback('Compatible preview requested');return}
   try{
    if(!globalThis.VideoFrame||!globalThis.Worker||!globalThis.isSecureContext)throw Error('WebCodecs unavailable');
    const g=generation;worker=new Worker('/video-codec-worker.mjs',{type:'module'});
-   worker.onerror=()=>{if(g===generation)fallback()};
+   worker.onerror=e=>{if(g===generation)fallback(e.message||'Video worker error')};
    worker.onmessage=({data:m})=>{
     if(m.generation!==generation){m.frame?.close();return}
     if(m.type==='ready'){mode='avc';lastDecoded=performance.now()}
-    else if(m.type==='error')fallback();
+    else if(m.type==='error')fallback(m.message||'Codec worker error');
     else if(m.type==='ack')waiting=Math.max(0,waiting-1);
     else if(m.type==='bytes'){bytes+=m.bytes;if(Number.isFinite(m.ms)){encoded++;encodeSum+=m.ms}}
     else if(m.type==='dropped'){workerDrops++;codecDrops++;}
     else if(m.type==='decoded'){if(Number.isFinite(m.ms)){decodeTimed++;decodeSum+=m.ms}lastDecoded=performance.now();decoded++;decodeAgeSum+=Math.max(0,lastDecoded-m.frame.timestamp/1000);enqueue(m.frame,m.frame.timestamp/1000)}
    };
    worker.postMessage({type:'init',generation:g,width:codecW,height:codecH,bitrate,fps:renderFps});
-  }catch{fallback()}
+  }catch(e){fallback(e.message||String(e))}
  }
- function fallback(){
+ function fallback(reason='Unknown video error'){
+  lastFailure={reason,at:Math.round(performance.now()),mode,generation};failureHistory.push(lastFailure);if(failureHistory.length>12)failureHistory.shift();
   rateSampled=false;
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;mode=localProfile?.requireAvc?'failed':'approx';lastDecoded=0;lastRate=performance.now();bytes=0;measured=0;
   if(mode==='failed'){hasFrame=false;display.hidden=true;}
@@ -186,16 +194,15 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
    ctx.globalAlpha=r.leak;ctx.drawImage(frame,r.x*kx,r.y*ky,r.w*kx,r.h*ky,r.x,r.y,r.w,r.h);ctx.globalAlpha=1;
   }
  }
- let captureSeenAt=0;
+ let captureSeenAt=null;
  function capture(now){
   if(suspended||!settings.enabled||!ctx||!stageCtx)return;
   resize();
   // A frozen main thread (shader compile, large uploads) is not a codec failure: the time the page was
    // stalled does not count towards the start-up and decoder-silence watchdogs.
-   const stall=captureSeenAt?now-captureSeenAt:0;captureSeenAt=now;
-   if(stall>250){started+=stall-33;lastDecoded+=stall-33;}
-   if(mode==='starting'){if(now-started>5000)fallback();return}
-  if(mode==='avc'&&now-lastDecoded>3500){fallback()}
+   const clock=codecWatchdogTime(now,captureSeenAt,started,lastDecoded);captureSeenAt=now;started=clock.started;lastDecoded=clock.lastDecoded;
+   if(mode==='starting'){if(now-started>5000)fallback('AVC initialization timeout (active capture)');return}
+  if(mode==='avc'&&now-lastDecoded>3500){fallback('AVC decoder silence timeout (active capture)')}
   if(settings.linkMode==='dynamic'){
    bitrate=Math.round(settings.bitrate*1e6*(settings.vary ? .65+.35*(.5+.5*Math.sin(now/12000)):1));sendRate(now);
   }else if(settings.vary&&now-lastRate>=8000){
@@ -211,7 +218,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
      stageCtx.drawImage(source,0,0,codecW,codecH);frame=new VideoFrame(stage,{timestamp:Math.round(t*1000)});
     }else frame=new VideoFrame(source,{timestamp:Math.round(t*1000)});
     worker.postMessage({type:'frame',generation,frame},[frame]);waiting++;captureCount++;captureSum+=performance.now()-t;
-   }catch{frame?.close();fallback()}
+   }catch(e){frame?.close();fallback(e.message||String(e))}
   }else if(mode==='approx'&&!fallbackPending){
    // Clearly labelled fallback: downsample pixels, not a software H.264 encoder.
    const scale=Math.min(1,Math.max(.22,Math.sqrt((bitrate||settings.bitrate*1e6)*quality/6e6)));
@@ -264,13 +271,13 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
    const displayedAt=performance.now();
    display.hidden=false;hasFrame=true;lastDisplayedT=next.t;lastDisplayedAt=displayedAt;presentSerial++;presented++;ageSum+=Math.max(0,displayedAt-next.t);displayWaitSum+=Math.max(0,displayedAt-next.readyAt);
    if(previousPresent){intervalSum+=now-previousPresent;intervals++}previousPresent=now;
-  }catch{display.hidden=true;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;try{ctx.restore()}catch{}if(localProfile?.requireAvc)fallback()}
+  }catch(e){display.hidden=true;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;try{ctx.restore()}catch{}if(localProfile?.requireAvc)fallback(e.message||String(e))}
   finally{next.frame.close()}
  }
  function label(){if(!settings.enabled||mode==='raw')return '原始';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return '画面效果';return '画面加载中…'}
  function signalStatus(now=performance.now()){
   const active=mode==='avc'||mode==='approx',totalBlocks=Math.ceil(w/MB)*Math.ceil(h/MB);
-  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,presentSerial,codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
+  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,presentSerial,lastFailure,failureHistory:failureHistory.slice(),codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
  }
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
  return {configure,setLocalProfile,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
