@@ -139,14 +139,14 @@ export function scenicRoadEdge(p,axis,tx,tz){
  if(authored(p,tx,tz)||authored(p,tx-(ax?1:0),tz-(ax?0:1)))return null;
  if(!ax&&hash(tx,tz,p.seed+820)>.54)return null;
  const t=.23+.54*hash(tx,tz,p.seed+(ax?821:822)),offset=t*s;
- return {x:tx*s+(ax?0:offset),z:tz*s+(ax?offset:0),width:ax?8:6.5,type:ax?0:2/3};
+ return {x:tx*s+(ax?0:offset),z:tz*s+(ax?offset:0),width:ax?8:6.5,type:ax?0:hash(tx,tz,p.seed+829)<.48?1/3:2/3};
 }
 function scenicRoadTile(p,tx,tz){
  let cache=roadCache.get(p);if(!cache){cache=new Map();roadCache.set(p,cache);}
  const key=tx+','+tz;
  if(cache.has(key)){const cached=cache.get(key);cache.delete(key);cache.set(key,cached);return cached;}
  const s=p.tileSize,cell=128,bins=new Map(),ox=tx*s,oz=tz*s;
- const result={bins,ox,oz,cell};
+ const result={bins,ox,oz,cell,paths:[]};
  cache.set(key,result);if(cache.size>128)cache.delete(cache.keys().next().value);
  if(p.generator!=='fictional-rolling-v1'||authored(p,tx,tz)||s<1000)return result;
  const v=villageForTile(p,tx,tz),row=v?.rows.find(r=>r.offset===0);
@@ -180,15 +180,17 @@ function scenicRoadTile(p,tx,tz){
   const len=Math.hypot(inner.x-end.x,inner.z-end.z),reach=Math.min(260,len*.32);
   if(!v){ex=(inner.x-end.x)/(len||1);ez=(inner.z-end.z)/(len||1);}
   const a={x:inner.x+nx*reach,z:inner.z+nz*reach},b={x:end.x+ex*reach,z:end.z+ez*reach};
-  const n=Math.max(12,Math.ceil(len/20));let last=inner;
+  const n=Math.max(12,Math.ceil(len/20));let last=inner;const points=[edge,inner];
   for(let i=1;i<=n;i++){
    const t=i/n,q=1-t;
    const pt={x:q*q*q*inner.x+3*q*q*t*a.x+3*q*t*t*b.x+t*t*t*end.x,z:q*q*q*inner.z+3*q*q*t*a.z+3*q*t*t*b.z+t*t*t*end.z};
-   add(last,pt,edge.width,edge.type);last=pt;
+   add(last,pt,edge.width,edge.type);last=pt;points.push(pt);
   }
+  result.paths.push({points,width:edge.width,type:edge.type,variation:hash(Math.round(edge.x),Math.round(edge.z),p.seed+830),phase:hash(Math.round(edge.x),Math.round(edge.z),p.seed+831)*7.5,flip:nx<0||nz<0});
  }
  return result;
 }
+export function scenicRoadPaths(p,tx,tz){return scenicRoadTile(p,tx,tz).paths;}
 export function scenicRoadMask(p,x,z,h){
  if(p.generator!=='fictional-rolling-v1'||h<1||p.tileSize<1000)return {road:0,verge:0,type:0};
  const s=p.tileSize,tx=Math.floor(x/s),tz=Math.floor(z/s),r=scenicRoadTile(p,tx,tz);

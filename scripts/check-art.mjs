@@ -5,9 +5,11 @@ import {fileURLToPath} from 'node:url';
 import {BUILDING_ASSETS} from '../public/building-assets.mjs';
 import {FACADE_TEXTURES} from '../public/village-visual.mjs';
 import {YARD_ART} from '../public/yard-art.mjs';
+import {ROAD_FILES} from '../public/road-art.mjs';
 import {validateBuildingGLB} from './fetch-buildings.mjs';
 
 export const requiredFiles=Object.freeze([
+ ...ROAD_FILES.map(({path,kind})=>({path,kind})),
  ...BUILDING_ASSETS.map(a=>({path:'models/buildings/'+a.id+'.glb',kind:'glb'})),
  ...['asphalt','concrete','gravel','dirt','forest','rock'].map(k=>({path:'surfaces/'+k+'.jpg',kind:'jpg'})),
  ...['wood','foundation',...Object.keys(FACADE_TEXTURES)].flatMap(k=>['','-normal','-rough'].map(s=>({path:'surfaces/'+k+s+'.jpg',kind:'jpg'}))),

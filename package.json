@@ -13,7 +13,8 @@
     "assets:grounded": "node scripts/fetch-art.mjs --grounded",
     "assets:buildings": "node scripts/fetch-buildings.mjs",
     "test:scenery": "npm run assets:grounded && npm run assets:buildings && npm run assets:check && npm test",
-    "assets:check": "node scripts/check-art.mjs"
+    "assets:check": "node scripts/check-art.mjs",
+    "assets:roads": "node scripts/fetch-art.mjs --roads"
   },
   "engines": {
     "node": ">=22.13.0"
