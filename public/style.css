@@ -223,3 +223,6 @@ html,body{background:#000}
 #overlay #startGame:active span{transform:scale(.97)}
 @keyframes welcome-pulse{0%,100%{opacity:1}50%{opacity:.65}}
 @media(prefers-reduced-motion:reduce){#startGame span{animation:none!important}}
+
+/* OSD display options stay in the editor; the existing flight display is unchanged. */
+#hudElementOptions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;flex-basis:100%;padding:5px 0;border-top:1px solid var(--ui-line,#7395a066);border-bottom:1px solid var(--ui-line,#7395a066)}#hudElementOptions label{display:inline-flex;align-items:center;gap:5px;margin:0;color:var(--ui-text,#edf4f8);font:12px system-ui;white-space:nowrap}#hudElementOptions input{width:14px;height:14px;margin:0;accent-color:#9ed3e7;padding:0}
