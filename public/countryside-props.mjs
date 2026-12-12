@@ -114,7 +114,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    }
    flushRibbons(group,ribbons);
   }
-  for(const a of v.homes){const spec=selectVisual(family,a,world.seed);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=asset.id==='farm-house';const y=compound?f.low-.06:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});}
+  for(const a of v.homes){const spec=selectVisual(family,a,world.seed);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});}
   for(const [asset,homes] of models){
    for(const part of t.lod===0?asset.parts:asset.lodParts){
     const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
@@ -122,7 +122,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
      const a=homes[i];dummy.position.set(a.x,a.groundY,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
      mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));mesh.setColorAt(i,new THREE.Color().setScalar(a.tint));
     }
-    mesh.computeBoundingSphere();mesh.castShadow=t.lod===0;mesh.receiveShadow=true;group.add(mesh);
+    mesh.computeBoundingSphere();mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;group.add(mesh);
    }
   }
   if(t.lod===0)for(const lot of v.lots){
