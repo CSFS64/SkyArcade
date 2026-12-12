@@ -1,0 +1,29 @@
+// Deterministic, renderer-independent scenery preparation for the fictional game.
+import {tileMesh,elevation,vegetation} from './world-pack.mjs';
+import {shelterAt,villageForTile,villageMask,fieldAt,surfaceAt,nearGroundHeight} from './countryside-layout.mjs';
+function grain(x,y){let n=Math.imul(x+17,374761393)^Math.imul(y+31,668265263);return ((Math.imul(n^(n>>>13),1274126177)>>>0)/4294967295);}
+export function buildTerrainData(world,t){
+ const raw=tileMesh(world,t.x,t.z,t.lod);
+ return {positions:new Float32Array(raw.positions),normals:new Float32Array(raw.normals),colors:new Float32Array(raw.colors),uv:new Float32Array(raw.uv),indices:new Uint16Array(raw.indices)};
+}
+export function forestLists(world,t,maskData=null){
+ const key=t.x+','+t.z,mask=maskData?(u,v)=>maskData[(Math.min(127,Math.floor(v*128))*128+Math.min(127,Math.floor(u*128)))*4]/255:null;
+ const lists=[[],[]],s=world.tileSize,n=Math.ceil(s/10);const density=[.95,.95,.85][t.lod],village=villageForTile(world,t.x,t.z),custom=!!world.tiles?.[key]?.albedo||!!mask;
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){const gx=t.x*n+i,gz=t.z*n+j;if(t.lod===1&&((gx+gz)&1)||t.lod===2&&((gx&1)||(gz&1)))continue;if(grain(gx+1277,gz-471)>density)continue;const u=(i+.12+.76*grain(gx,gz))/n,v=(j+.12+.76*grain(gz+453,gx))/n,x=(t.x+u)*s,z=(t.z+v)*s,y=elevation(world,x,z);if(y<7)continue;const cover=mask?mask(u,v):vegetation(world,x,z);const field=custom?null:fieldAt(world,x,z);const belt=custom?0:shelterAt(world,x,z,field,y);const yard=villageMask(village,x,z).yard;const road=custom?0:surfaceAt(world,x,z,field,y,cover,village).road;const coverage=Math.max(Math.pow(cover,.64),belt*.98)*(1-yard)*(1-Math.min(1,road*2));if(grain(gx+1277,gz-471)>coverage*density)continue;const grove=grain(Math.floor(gx/21)+763,Math.floor(gz/21)+17),mix=grain(gx+763,gz+17),k=mix>(grove>.69?.28:.85)?1:0;lists[k].push({x,y:nearGroundHeight(world,x,z,t.lod)-.18,z,r:grain(gx+123,gz+31),s:grain(gz+83,gx+4)});}
+  for(const tree of village?.gardenTrees||[])lists[0].push({...tree,y:nearGroundHeight(world,tree.x,tree.z,t.lod)-.10});
+
+ return lists;
+}
+function fillMatrix(out,i,p,shadow=false,species=0){
+ const h=p.height??(10+p.r*9),angle=p.s*Math.PI*2,sy=Math.sin(angle/2),cy=Math.cos(angle/2),c=1-2*sy*sy,s=2*sy*cy,xz=h*(shadow?(species===1?.72:1.15):1),j=i*16;
+ out.set([c*xz,0,-s*xz,0,0,h,0,0,s*xz,0,c*xz,0,p.x,p.y+(shadow?h*.63:0),p.z,1],j);
+}
+export function buildForestData(world,t,maskData=null){
+ return forestLists(world,t,maskData).map((list,k)=>{
+  const matrices=new Float32Array(list.length*16),step=Math.max(1,Math.ceil(list.length/(t.lod===0?1800:800))),shadowCount=t.lod<=1?Math.ceil(list.length/step):0,shadows=new Float32Array(shadowCount*16);
+  for(let i=0;i<list.length;i++){fillMatrix(matrices,i,list[i]);if(shadowCount&&i%step===0)fillMatrix(shadows,i/step,list[i],true,k);}
+  return {list,matrices,shadows};
+ });
+}
+export function buildSceneData(kind,world,t,mask){if(kind==='terrain')return buildTerrainData(world,t);if(kind==='forest')return buildForestData(world,t,mask);throw Error('Unknown scene build type');}
+export function sceneTransfers(kind,data){return kind==='terrain'?Object.values(data).map(a=>a.buffer):data.flatMap(e=>[e.matrices.buffer,e.shadows.buffer]);}

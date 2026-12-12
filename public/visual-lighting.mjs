@@ -152,9 +152,9 @@ export const CONTACT_FRAGMENT = `
    }
    #include <colorspace_fragment>
  }`;
-export function makeSceneOutput(renderer){
+export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
  const opts=new URLSearchParams(location.search);
- const fallback={mode:'DIRECT',gradeSupported:false,thermalSupported:false,setGrade(){},setThermal(){return false;},setThermalAir(){},thermalInfo:()=>null,cycleThermalPalette:()=>null,render:(scene,camera)=>renderer.render(scene,camera)};
+ const fallback={mode:'DIRECT',gradeSupported:false,thermalSupported:false,setGrade(){},setThermal(){return false;},setThermalAir(){},thermalInfo:()=>null,cycleThermalPalette:()=>null,render:(scene,camera)=>timed('scenePass',()=>renderer.render(scene,camera))};
  if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
  const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
  // Keep the HDR scene at exactly the browser drawing-buffer size.
@@ -178,7 +178,7 @@ export function makeSceneOutput(renderer){
  let thermalOut=null,thermalOn=false;
  return {thermalSupported:true,setThermal(on,air=15){
    if(!on){thermalOn=false;return true;}
-   try{thermalOut??=makeThermalOutput(renderer);}catch(e){console.warn('Thermal output unavailable',e);thermalOut=null;return false;}
+   try{thermalOut??=makeThermalOutput(renderer,timed);}catch(e){console.warn('Thermal output unavailable',e);thermalOut=null;return false;}
    thermalOut.reset(air);thermalOn=true;return true;
   },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
    uniforms.gradeEnabled.value=s.enabled?1:0;
@@ -190,7 +190,7 @@ export function makeSceneOutput(renderer){
    if(thermalOn&&thermalOut){thermalOut.render(scene,camera,now,stats);return;}
    renderer.getDrawingBufferSize(size);if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y);uniforms.resolution.value.copy(size);
    uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);
-   renderer.setRenderTarget(target);try{renderer.render(scene,camera);Object.assign(stats,renderer.info.render);}finally{renderer.setRenderTarget(null);}
-   renderer.render(passScene,passCamera);
+   renderer.setRenderTarget(target);try{timed('scenePass',()=>renderer.render(scene,camera));Object.assign(stats,renderer.info.render);}finally{renderer.setRenderTarget(null);}
+   timed('hdrPass',()=>renderer.render(passScene,passCamera));
  }};
 }

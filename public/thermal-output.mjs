@@ -3,7 +3,7 @@ import {THERMAL_SENSOR,THERMAL_PALETTES,THERMAL_PALETTE_LABELS,THERMAL_VERTEX,TH
 // Renders the scene at sensor resolution (temperature in the green channel). A small read-back grid drives the
 // AGC: a smoothed range plus a plateau-equalised tone curve over the sky-excluded region of interest. The final
 // pass applies optics blur, detector noise, the curve, digital detail enhancement and the palette.
-export function makeThermalOutput(renderer){
+export function makeThermalOutput(renderer,timed=(name,fn)=>fn()){
  const S=THERMAL_SENSOR,[gw,gh]=S.statsGrid,BINS=256;
  const target=new THREE.WebGLRenderTarget(Math.round(S.width*S.supersample),Math.round(S.height*S.supersample),{
   type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false,samples:0});
@@ -53,14 +53,14 @@ export function makeThermalOutput(renderer){
   render(scene,camera3d,now,statsOut){
    const prior=renderer.getRenderTarget();
    renderer.setRenderTarget(target);
-   try{renderer.render(scene,camera3d);if(statsOut)Object.assign(statsOut,renderer.info.render);}finally{renderer.setRenderTarget(prior);}
+   try{timed('thermalScene',()=>renderer.render(scene,camera3d));if(statsOut)Object.assign(statsOut,renderer.info.render);}finally{renderer.setRenderTarget(prior);}
    if(!reading&&failures<3&&now-lastStats>=100){
     lastStats=now;
-    renderer.setRenderTarget(statsTarget);try{renderer.render(statsScene,camera);}finally{renderer.setRenderTarget(prior);}
+    renderer.setRenderTarget(statsTarget);try{timed('thermalStats',()=>renderer.render(statsScene,camera));}finally{renderer.setRenderTarget(prior);}
     read(now,generation);
    }
    uniforms.thermalTime.value=(frame++%997)*.61803;
-   renderer.setRenderTarget(null);renderer.render(finalScene,camera);
+   renderer.setRenderTarget(null);timed('thermalPost',()=>renderer.render(finalScene,camera));
   },
   dispose(){target.dispose();statsTarget.dispose();curve.dispose();for(const s of [finalScene,statsScene])s.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});}
  };
