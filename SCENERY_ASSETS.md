@@ -73,3 +73,6 @@ One server-owned decorative traffic simulation runs at 10 Hz; clients only inter
 
 ## Vehicle asset version control
 Only licensed GLB files immediately inside `public/assets/models/vehicles/` are eligible for normal Git tracking. Other model folders remain ignored. Keep the original model attribution and license in the vehicle catalogue; verify redistribution rights for manually downloaded exports before committing them. Never commit Sketchfab access tokens or local credentials. Install optional missing exports with `npm run assets:vehicles` before adding GLBs. A model file being present does not guarantee browser acceptance; inspect the browser's vehicle-art loading messages.
+
+### Final vehicle catalogue
+The checked-in ten GLBs are the seven Mint CC0 vehicles (including Container Truck and Refrigerated Truck) and three attributed Sketchfab models (LADA 2107, Trinity '03, LCT 3000). The two unwanted old entries Low Poly Truck and MAN TGX are replaced. New Mint source pages: https://mint.gg/free-3d-models/container-truck and https://mint.gg/free-3d-models/refrigerated-truck. With all ten files present, the installer uses the cached local files; no token is needed. Browser acceptance still depends on the existing model budget.

@@ -10,8 +10,8 @@ export const VEHICLE_ART=Object.freeze([
  sketch('lada-2107','LADA VAZ 2107',4.2,'08919ffc20a149e487165902114e1e91','lada-vaz-2107','dograaman999'),
  sketch('trinity-03',"Trinity '03",4.6,'32ac065960334899afc8ff6fbb2d79ee','trinity-03-low-poly-model','Daniel Zhabotinsky'),
  sketch('lct-3000',"LCT 3000 '95",6.1,'663a0953c038434a918cb85725c88ffa','lct-3000-95-low-poly-model','Daniel Zhabotinsky','truck'),
- sketch('low-poly-truck','Low Poly Truck Game Ready',6.3,'f83ddcf2baca4a19916fa5a9f543de5c','low-poly-truck-game-ready','sansarsarda','truck'),
- sketch('man-tgx','MAN TGX 2010 V8',6.2,'34ce748d9a4b4de7b035cfe5cb97f5d1','man-tgx-2010-v8-high-detail-semi-truck','DevPoly3D','truck')
+ mint('container-truck','Container Truck',13,'657944e3da6e791031da1c62c2ef25e7a214a29faf42993779620d193dabf622','truck'),
+ mint('refrigerated-truck','Refrigerated Truck',6.2,'5f74924a73c0fe0d787da8537c58899e7eeb50e130804a7309c904a9979d3e80','truck')
 ]);
 export const vehicleURL=a=>'/assets/models/vehicles/'+a.id+'.glb';
 export const VEHICLE_LIMIT=36;
