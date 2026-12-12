@@ -64,6 +64,7 @@ routes['/menu-media.mjs']=['public/menu-media.mjs','text/javascript; charset=utf
 routes['/building-assets.mjs']=['public/building-assets.mjs','text/javascript; charset=utf-8'];
 routes['/yard-art.mjs']=['public/yard-art.mjs','text/javascript; charset=utf-8'];
 routes['/village-visual.mjs']=['public/village-visual.mjs','text/javascript; charset=utf-8'];
+routes['/road-art.mjs']=['public/road-art.mjs','text/javascript; charset=utf-8'];
 routes['/village-original-art.mjs']=['public/village-original-art.mjs','text/javascript; charset=utf-8'];
 routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
