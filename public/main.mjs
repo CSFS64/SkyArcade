@@ -197,7 +197,7 @@ async function checkVideoBeforeJoin(){
   rememberPreflightFailureCount(0);showPreflightGuidance(true);
   preflightResult=result;
   $('videoCheckStatus').dataset.result='pass';
-  writeText('videoCheckStatus','性能测试通过 · '+s.width+' × '+s.height+' · 30 FPS');$('enterWorld').hidden=false;$('enterWorld').disabled=false;
+  writeText('videoCheckStatus','性能测试通过');$('enterWorld').hidden=false;$('enterWorld').disabled=false;
  }catch(e){console.error(e);rememberPreflightFailureCount(preflightFailures+1);showPreflightFailure();}
  finally{preflightBusy=false;$('join').disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}
 }

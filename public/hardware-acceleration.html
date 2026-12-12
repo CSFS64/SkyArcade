@@ -1,17 +1,54 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SkyArcade · 显卡加速教程</title>
-<style>body{margin:0;background:#101b22;color:#edf4f8;font:16px/1.7 system-ui,sans-serif}main{max-width:780px;margin:auto;padding:28px 20px 64px}h1{font-size:30px}h2{margin:32px 0 8px;border-bottom:1px solid #536d78;padding-bottom:8px}a{color:#9ed3e7}code{background:#29414d;border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}li{margin:6px 0}section{scroll-margin-top:16px}section:target h2{color:#9ed3e7}</style></head><body><main>
-<h1>开启显卡加速与完整视频模式</h1>
-<p>游戏需要通过真实 AVC 编解码性能测试才能进入。请按你的浏览器及系统完成下面的设置，然后返回游戏重新测试。</p>
-<nav><a href="#edge">Edge</a> · <a href="#chrome">Chrome</a> · <a href="#firefox">Firefox</a> · <a href="#brave">Brave</a> · <a href="#opera">Opera</a> · <a href="#safari">Safari</a> · <a href="#mobile">移动设备</a> · <a href="#windows">Windows 双显卡</a> · <a href="#general">其他问题</a></nav>
-<section id="edge"><h2>Microsoft Edge</h2><ol><li>地址栏输入 <code>edge://settings/system</code>。</li><li>找到“使用图形加速（如果可用）”，将其开启。</li><li>完全退出浏览器并重新启动。</li><li>地址栏输入 <code>edge://gpu</code>，检查 WebGL、Video Encode、Video Decode 是否显示硬件加速。</li><li>如果仍在使用核显或性能不足，请继续查看 <a href="#windows">Windows 双显卡设置</a>。</li></ol><!-- 在这里添加 Edge 截图 --></section>
-<section id="chrome"><h2>Google Chrome</h2><ol><li>地址栏输入 <code>chrome://settings/system</code>。</li><li>开启“使用图形加速（如果可用）”，重新启动浏览器。</li><li>在 <code>chrome://gpu</code> 检查 WebGL、Video Encode、Video Decode。</li><li>若为双显卡 Windows 电脑，继续查看 <a href="#windows">独显设置</a>。</li></ol><!-- 在这里添加 Chrome 截图 --></section>
-<section id="firefox"><h2>Mozilla Firefox</h2><ol><li>打开设置 → 常规 → 性能。</li><li>如有必要，取消“使用推荐的性能设置”，开启“使用硬件加速（如果可用）”。</li><li>重启，在 <code>about:support</code> 查看图形和媒体信息。</li><li>若仍未通过，当前系统或 Firefox 版本可能不支持所需 AVC 配置，请更新浏览器或试用最新版 Chrome / Edge。</li></ol><!-- 在这里添加 Firefox 截图 --></section>
-<section id="brave"><h2>Brave</h2><ol><li>地址栏输入 <code>brave://settings/system</code>，开启图形加速。</li><li>重启，在 <code>brave://gpu</code> 查看硬件加速状态。</li><li>Windows 双显卡设备请继续执行 <a href="#windows">独显设置</a>。</li></ol><!-- 在这里添加 Brave 截图 --></section>
-<section id="opera"><h2>Opera</h2><ol><li>打开设置，搜索“硬件加速”或“图形加速”，启用可用的加速选项。</li><li>完全关闭并重新启动浏览器。</li><li>地址栏输入 <code>opera://gpu</code> 查看图形状态。</li><li>Windows 双显卡设备请继续执行 <a href="#windows">独显设置</a>。</li></ol><!-- 在这里添加 Opera 截图 --></section>
-<section id="safari"><h2>Safari</h2><p>Safari 通常由系统管理硬件加速，没有适用于所有版本的强制开关。更新 macOS / iOS 及 Safari，关闭低电量模式和其他高负载应用后重新测试。如果系统不支持所需 AVC 编解码配置，可在电脑上尝试其他最新版浏览器。</p><!-- 在这里添加 Safari 截图 --></section>
-<section id="mobile"><h2>移动设备</h2><p>更新系统及浏览器，关闭省电模式，关闭其他视频及游戏应用，保持游戏页面在前台重新测试。iOS 浏览器的能力可能受系统限制，并非所有移动设备都能通过。</p><!-- 在这里添加移动端截图 --></section>
-<section id="windows"><h2>Windows 双显卡：为浏览器选择高性能 GPU</h2><ol><li>按 Win + I 打开设置，进入 系统 → 显示 → 图形。</li><li>找到正在使用的浏览器。如列表中没有，选择添加桌面应用并找到浏览器的 exe 文件。</li><li>打开图形首选项，选择“高性能”（通常显示 NVIDIA 或 AMD 独显），保存。</li><li>完全退出浏览器及后台进程，再重新打开。必要时通过任务管理器结束剩余浏览器进程。</li><li>重新查看浏览器 GPU 页面，确认渲染设备变化。在任务管理器的 GPU 性能页可观察 3D、Video Encode 和 Video Decode。</li><li>返回游戏重新测试。也可接通电源、更新显卡驱动及关闭其他占用 GPU 的应用。</li></ol><p>仅有核显的设备不需要执行独显切换，只要实际性能通过即可。硬件功能可用不等于当前任务一定使用了该硬件。</p><!-- 在这里添加 Windows 图形首选项截图 --></section>
-<section id="general"><h2>仍然未通过怎么办？</h2><ol><li>确认通过 HTTPS 或本机 localhost / 127.0.0.1 访问，普通远程 HTTP 页面可能缺少 WebCodecs。</li><li>确认浏览器为最新版，更新系统及显卡驱动，避免在远程桌面或禁用 GPU 的环境中运行。</li><li>关闭其他高负载应用、保持游戏页面前台，然后点击“重新测试”。</li><li>若仍未通过，尝试其他支持 AVC WebCodecs 的最新版浏览器或性能更好的设备。</li></ol><p>游戏不能强制改变系统显卡选择，也无法可靠识别所有浏览器的真实编解码硬件。最终以实际测试结果为准。未通过时不能进入游戏。</p></section>
-<p>完成设置后，关闭本教程标签页，返回游戏并点击“重新测试”。</p>
-</main></body></html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SkyArcade · 浏览器硬件加速教程</title>
+<style>
+:root{color-scheme:dark;--red:#ff525c;--cyan:#67e5ed;--yellow:#f9eb49;--line:#74333c}*{box-sizing:border-box}body{margin:0;background:#090d13;color:#e2e7e8;font:15px/1.75 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:clamp(24px,7vh,76px) 24px 48px}h1{font-size:clamp(24px,4vw,32px);font-weight:700;letter-spacing:.04em;margin:0 0 28px;color:var(--yellow)}h2{font-size:19px;margin:6px 0 14px;color:var(--cyan)}p{margin:12px 0}ol{padding-left:25px}li{padding-left:4px;margin:10px 0}code,kbd{background:#171e25;color:var(--cyan);padding:2px 5px;overflow-wrap:anywhere}button{font:inherit;cursor:pointer;color:var(--red);background:transparent;border:1px solid transparent;text-align:left;padding:12px 16px;transition:color .14s,border-color .14s,background .14s}button:hover,button:focus-visible{color:var(--yellow);border-color:var(--yellow);background:#17170b;outline:none}button:active{background:var(--yellow);color:#090d13}.choices{display:grid;gap:8px}.choices button{font-size:18px;border-bottom:1px solid var(--line);min-height:56px}.choices button::after{content:'›';float:right}.back{padding:5px 0;margin-bottom:15px}.step{border-top:1px solid var(--line);margin:26px 0;padding-top:14px}.step-label{display:block;color:var(--red);font:600 12px/1.5 monospace;letter-spacing:.12em}.finish{border-top:1px solid var(--line);padding-top:16px;color:var(--yellow)}details{margin:22px 0;color:#b7c8cb}summary{cursor:pointer;color:var(--cyan)}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>浏览器硬件加速教程</h1>
+<div id="choicePage" class="choices">
+<button type="button" data-choice="discrete">1. 我的电脑有独立显卡</button>
+<button type="button" data-choice="integrated">2. 我的电脑没有独立显卡</button>
+</div>
+<div id="guidePage" hidden>
+<button type="button" id="backToChoice" class="back">‹ 重新选择显卡类型</button>
+<div id="windowsStep" class="step" hidden><span class="step-label">步骤 01</span><section id="windows"><h2>为浏览器指定高性能显卡</h2><ol><li>按 <kbd>Win</kbd> + <kbd>I</kbd>，打开 Windows 设置 → 系统 → 显示 → 图形。</li><li>找到你正在使用的浏览器：<strong id="windowsBrowser"></strong>。如果列表中没有它，选择添加桌面应用，找到浏览器的 exe 文件。</li><li>打开该浏览器的图形首选项，选择“高性能”（通常显示 NVIDIA 或 AMD 独显），保存。</li></ol><p>这一步是让 Windows 优先为浏览器选择独显，不是打开浏览器内部的硬件加速开关。完成后继续下一步。</p><!-- 在这里添加 Windows 图形首选项截图 --></section></div>
+<div id="otherSystemStep" class="step" hidden><span class="step-label">步骤 01</span><h2>确认系统的显卡设置</h2><p>当前系统不是 Windows。请使用系统提供的显卡或图形设置确认浏览器可使用独显；如果系统自动管理显卡，可直接继续下一步。</p></div>
+<div class="step"><span class="step-label" id="browserStepLabel">步骤 01</span><h2 id="browserStepTitle">开启浏览器硬件加速</h2><p id="browserStepIntro"></p>
+<section id="edge" data-browser hidden><h3>Microsoft Edge</h3><ol><li>地址栏输入 <code>edge://settings/system</code>。</li><li>找到“使用图形加速（如果可用）”，将其开启。</li><li>完全退出浏览器并重新启动。</li><li>地址栏输入 <code>edge://gpu</code>，检查 WebGL、Video Encode、Video Decode 是否显示硬件加速。</li></ol><!-- 在这里添加 Edge 截图 --></section>
+<section id="chrome" data-browser hidden><h3>Google Chrome</h3><ol><li>地址栏输入 <code>chrome://settings/system</code>。</li><li>开启“使用图形加速（如果可用）”，重新启动浏览器。</li><li>在 <code>chrome://gpu</code> 检查 WebGL、Video Encode、Video Decode。</li></ol><!-- 在这里添加 Chrome 截图 --></section>
+<section id="firefox" data-browser hidden><h3>Mozilla Firefox</h3><ol><li>打开设置 → 常规 → 性能。</li><li>如有必要，取消“使用推荐的性能设置”，开启“使用硬件加速（如果可用）”。</li><li>重启，在 <code>about:support</code> 查看图形和媒体信息。</li><li>若仍未通过，当前系统或 Firefox 版本可能不支持所需 AVC 配置，请更新浏览器或试用最新版 Chrome / Edge。</li></ol><!-- 在这里添加 Firefox 截图 --></section>
+<section id="brave" data-browser hidden><h3>Brave</h3><ol><li>地址栏输入 <code>brave://settings/system</code>，开启图形加速。</li><li>重启，在 <code>brave://gpu</code> 查看硬件加速状态。</li></ol><!-- 在这里添加 Brave 截图 --></section>
+<section id="opera" data-browser hidden><h3>Opera</h3><ol><li>打开设置，搜索“硬件加速”或“图形加速”，启用可用的加速选项。</li><li>完全关闭并重新启动浏览器。</li><li>地址栏输入 <code>opera://gpu</code> 查看图形状态。</li></ol><!-- 在这里添加 Opera 截图 --></section>
+<section id="safari" data-browser hidden><h3>Safari</h3><p>Safari 通常由系统管理硬件加速，没有适用于所有版本的强制开关。更新 macOS / iOS 及 Safari，关闭低电量模式和其他高负载应用后重新测试。如果系统不支持所需 AVC 编解码配置，可在电脑上尝试其他最新版浏览器。</p><!-- 在这里添加 Safari 截图 --></section>
+<section id="mobile" data-browser hidden><h3>移动设备</h3><p>更新系统及浏览器，关闭省电模式，关闭其他视频及游戏应用，保持游戏页面在前台重新测试。iOS 浏览器的能力可能受系统限制，并非所有移动设备都能通过。</p><!-- 在这里添加移动端截图 --></section>
+<section id="general" data-browser hidden><h3>其他浏览器</h3><p>在浏览器设置中搜索“硬件加速”或“图形加速”，如有可用选项则开启，然后完全退出并重启浏览器。若无此选项，确认系统、驱动和浏览器为最新版本。</p></section>
+</div>
+<p class="finish">完成设置后，返回游戏并点击“重新测试”。如果浏览器要求重新启动，请重新打开游戏。</p>
+<details><summary>仍然未通过怎么办？</summary><p>关闭其他高负载应用，确认通过 HTTPS 或本机 localhost / 127.0.0.1 访问，更新显卡驱动和浏览器。浏览器硬件加速设置对核显和独显使用同一个开关；实际编解码设备由浏览器及系统决定，最终以测试结果为准。</p></details>
+</div>
+<noscript>请开启 JavaScript 后选择显卡类型。</noscript>
+</main><script>
+(() => {
+ const $=id=>document.getElementById(id);
+ const names={edge:'Microsoft Edge',chrome:'Google Chrome',firefox:'Mozilla Firefox',brave:'Brave',opera:'Opera',safari:'Safari',mobile:'移动浏览器',general:'当前浏览器'};
+ const ua=navigator.userAgent||'';
+ const fromHash=location.hash.slice(1);
+ let browser=Object.hasOwn(names,fromHash)&&fromHash!=='general'?fromHash:/iPhone|iPad|iPod/i.test(ua)?'mobile':/Edg/i.test(ua)?'edge':/Firefox|FxiOS/i.test(ua)?'firefox':/OPR|Opera/i.test(ua)?'opera':/Brave/i.test(ua)?'brave':/Chrome|Chromium|CriOS/i.test(ua)?'chrome':/Safari/i.test(ua)?'safari':/Android/i.test(ua)?'mobile':'general';
+ const isWindows=/Windows/i.test(ua)||navigator.userAgentData?.platform==='Windows';
+ let selected=null;
+ function display(choice){
+  selected=choice;
+  const discrete=choice==='discrete';
+  $('choicePage').hidden=true;$('guidePage').hidden=false;
+  $('windowsStep').hidden=!(discrete&&isWindows);$('otherSystemStep').hidden=!(discrete&&!isWindows);
+  $('windowsBrowser').textContent=names[browser];
+  $('browserStepLabel').textContent=discrete?'步骤 02':'步骤 01';
+  $('browserStepTitle').textContent='开启浏览器硬件加速';
+  $('browserStepIntro').textContent=discrete?'完成系统设置后，确认浏览器已开启硬件加速。':'没有独立显卡也可以使用核显进行硬件加速，只需确认浏览器已开启对应设置。';
+  for(const el of document.querySelectorAll('[data-browser]'))el.hidden=el.id!==browser;
+  window.scrollTo(0,0);
+ }
+ for(const el of document.querySelectorAll('[data-choice]'))el.addEventListener('click',()=>display(el.dataset.choice));
+ $('backToChoice').addEventListener('click',()=>{selected=null;$('guidePage').hidden=true;$('choicePage').hidden=false;window.scrollTo(0,0);});
+ if(browser==='chrome'&&navigator.brave?.isBrave)navigator.brave.isBrave().then(yes=>{if(yes){browser='brave';if(selected)display(selected);}}).catch(()=>{});
+})();
+</script></body></html>

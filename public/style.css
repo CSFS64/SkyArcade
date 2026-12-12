@@ -188,6 +188,7 @@ dialog :focus-visible,#hudEditToolbar :focus-visible{outline:1px solid var(--ui-
 
 /* Fixed game viewport: no stretching or extra field of view; menus remain full-screen. */
 html,body{background:#000}
-#videoPreflight .video-baseline{margin:0 0 5px;color:var(--ui-cyan);font:12px/1.5 monospace;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
-#videoPreflight .video-baseline span{color:var(--ui-red)}
 #videoResizeHint{font:13px/1.55 system-ui;color:var(--ui-yellow);margin:-6px 0 12px;text-shadow:0 1px 3px #000}
+
+/* Keep the game-over action inside the actual viewport, not in canvas document flow. */
+#endRestart{position:fixed;right:max(6px,env(safe-area-inset-right));bottom:max(6px,env(safe-area-inset-bottom));left:auto;top:auto;z-index:5;width:max-content;max-width:calc(100vw - 12px);min-height:32px;white-space:normal;padding:6px 10px}

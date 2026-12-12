@@ -21,7 +21,7 @@ test('menu pages share one media pair and entry is gated',()=>{
  const html=read('public/index.html'),main=read('public/main.mjs'),server=read('server.mjs');
  for(const id of ['videoPreflight','enterWorld','flightPreparation','menuBackground','menuMusic','menuVolume','menuMute','videoCheckHint'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(html,/id="flightPreparation" hidden/);assert.match(html,/id="enterWorld"[^>]*disabled hidden/);
- assert.match(html,/请按如下步骤开启浏览器硬件加速，随后重新测试。/);
+ assert.match(html,/请按照浏览器硬件加速教程操作，随后重新测试。/);
  assert.doesNotMatch(main,/menuMedia\.setTesting/);
  assert.match(html,/id="menuBackground" autoplay muted loop playsinline preload="auto"/);
  assert.match(html,/id="menuMusic" loop preload="auto"/);
@@ -109,4 +109,13 @@ test('menu controller hint follows connection state, not idle axis values',()=>{
  assert.match(main,/writeText\('padDiagnostic',p\?'手柄已连接':'未检测到手柄，若使用手柄，请晃动摇杆'\)/);
  assert.match(css,/#padDiagnostic\[data-state=waiting\]\{[^}]*animation:pad-wait-pulse/);
  assert.match(css,/#padDiagnostic\[data-state=ready\]\{animation:none\}/);
+});
+
+test('performance page has plain-language status and matching tutorial link',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),main=read('public/main.mjs'),css=read('public/style.css');
+ assert.doesNotMatch(html,/class="video-baseline"/);
+ assert.match(html,/id="videoCheckHelp"[^>]*>浏览器硬件加速教程<\/a>/);
+ assert.match(main,/writeText\('videoCheckStatus','性能测试通过'\)/);
+ assert.match(css,/#endRestart\{position:fixed;right:max\(6px,env\(safe-area-inset-right\)\);bottom:max\(6px,env\(safe-area-inset-bottom\)\)/);
 });
