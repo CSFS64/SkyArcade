@@ -11,6 +11,7 @@ function bakeBuildingLOD(renderer,root,bounds){
  const N=128,atlas=document.createElement('canvas');atlas.width=N*3;atlas.height=N*2;const cx=atlas.getContext('2d');
  const scene=new THREE.Scene();scene.add(root.clone(true),new THREE.AmbientLight(0xffffff,Math.PI));
  const target=new THREE.WebGLRenderTarget(N,N),old=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),auto=renderer.autoClear;
+ target.texture.colorSpace=THREE.SRGBColorSpace;
  const dirs=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]],dims=[[size.z,size.y],[size.z,size.y],[size.x,size.z],[size.x,size.z],[size.x,size.y],[size.x,size.y]];
  const dist=Math.max(size.x,size.y,size.z)*3;
  try{
