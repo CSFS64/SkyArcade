@@ -17,33 +17,55 @@ export const requiredFiles=Object.freeze([
 export function checkJpeg(bytes){
  if(bytes.length<16||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||bytes[bytes.length-2]!==255||bytes[bytes.length-1]!==217)throw Error('Not a complete JPEG file');
 }
+// Source-model statistics, independent of rendering and game placement.
+export function inspectMeshMetadata(g){
+ const accessors=g.accessors||[],materials=g.materials||[];let triangles=0,primitives=0;
+ for(const mesh of g.meshes||[])for(const p of mesh.primitives||[]){
+  primitives++;
+  const position=accessors[p.attributes?.POSITION],index=p.indices===undefined?position:accessors[p.indices];
+  if(!position||!Number.isSafeInteger(position.count)||position.count<1||!index||!Number.isSafeInteger(index.count)||index.count<1)throw Error('Invalid mesh accessor');
+  const mode=p.mode??4,n=index.count;
+  if(mode===4){if(n%3!==0)throw Error('Incomplete mesh triangle');triangles+=n/3;}
+  else if(mode===5||mode===6)triangles+=Math.max(0,n-2);
+ }
+ if(primitives===0)throw Error('No mesh primitives');
+ const warnings=[];
+ if(triangles>100000)warnings.push('High-poly source: '+triangles+' triangles');
+ if(primitives>32)warnings.push('Many source primitives: '+primitives);
+ return {triangles,primitives,materials:materials.length,warnings};
+}
 export async function auditAssets(root){
  const entries=[];
  for(const item of [...requiredFiles,...YARD_ART.map(a=>({path:'models/'+a.id+'/tree.gltf',kind:'gltf',optional:true}))]){
   try{
-   const path=join(root,item.path),bytes=await readFile(path);
-   if(item.kind==='glb')validateBuildingGLB(bytes);
+   const path=join(root,item.path),bytes=await readFile(path);let metadata={};
+   if(item.kind==='glb')metadata=inspectMeshMetadata(validateBuildingGLB(bytes));
    else if(item.kind==='jpg')checkJpeg(bytes);
    else {
     const g=JSON.parse(bytes.toString('utf8'));
     if(g.asset?.version!=='2.0'||!g.meshes?.length)throw Error('No glTF 2.0 mesh');
+    metadata=inspectMeshMetadata(g);
     for(const resource of [...(g.buffers||[]),...(g.images||[])]){
      if(!resource.uri||resource.uri.startsWith('data:'))continue;
      const uri=decodeURIComponent(resource.uri);
      if(!/^[A-Za-z0-9_./ -]+$/.test(uri)||uri.startsWith('/')||uri.split('/').includes('..'))throw Error('Unsupported dependency path');
      const dep=await stat(resolve(path,'..',uri));if(!dep.isFile()||dep.size<1)throw Error('Empty dependency '+uri);
+     if(Number.isSafeInteger(resource.byteLength)&&dep.size<resource.byteLength)throw Error('Truncated dependency '+uri);
     }
    }
-   entries.push({...item,ok:true,bytes:bytes.length});
+   entries.push({...item,ok:true,bytes:bytes.length,...metadata});
   }catch(e){entries.push({...item,ok:false,error:e.code==='ENOENT'?'File or dependency missing':e.message});}
  }
  return {pass:entries.every(e=>e.optional||e.ok),entries};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const report=await auditAssets(fileURLToPath(new URL('../public/assets/',import.meta.url)));
- for(const e of report.entries)console.log((e.ok?'OK':e.optional?'OPTIONAL MISSING':'FAIL')+' '+e.path+(e.error?' — '+e.error:''));
+ const arg=process.argv.slice(2);const rootArg=arg.find(a=>!a.startsWith('--'));const report=await auditAssets(rootArg?resolve(rootArg):fileURLToPath(new URL('../public/assets/',import.meta.url)));
+ if(arg.includes('--json'))console.log(JSON.stringify(report,null,2));
+ else{
+ for(const e of report.entries)console.log((e.ok?'OK':e.optional?'OPTIONAL MISSING':'FAIL')+' '+e.path+(e.error?' — '+e.error:'')+(e.triangles===undefined?'':' — '+e.triangles+' triangles / '+e.primitives+' primitives')+(e.warnings?.length?' — WARNING: '+e.warnings.join('; '):''));
  console.log('Required assets: '+report.entries.filter(e=>!e.optional&&e.ok).length+'/'+requiredFiles.length);
  console.log('Optional assets: '+report.entries.filter(e=>e.optional&&e.ok).length+'/'+YARD_ART.length);
  console.log(report.pass?'ASSET CHECK PASSED (visual inspection still required)':'ASSET CHECK FAILED');
+ }
  if(!report.pass)process.exitCode=1;
 }
