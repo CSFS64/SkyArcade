@@ -40,3 +40,6 @@ The supplied archive contents were independently examined: all five GLB JSON chu
 | shrub_02 | 27254 | 4 | 1 |
 
 The offline checker now distinguishes source mesh complexity warnings from invalid or missing files, and checks the declared external buffer length. Run `npm run assets:check -- --json` for structured diagnostics. The independent model inspector stops drawing when hidden and reports WebGL context loss. No settlement geometry, navigation, collision or game simulation changes were made in this inspection revision. Whole-scene visual acceptance remains unverified.
+
+## Material harmonization
+Measured median color of the supplied JPEG albedo maps informs relative texture luminance in the terrain shader. Existing procedural color masks remain unchanged; photographic details no longer replace the base palette with raw brown/gray tones. Original facade materials use a restrained tint in linear color space instead of multiplying full paint colors by already-colored textures. Imported mesh tint is restrained. No real-world geographic data, layout changes, collision or flight simulation changes. Browser visual validation remains required.
