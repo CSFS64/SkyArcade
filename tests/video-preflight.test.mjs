@@ -1,19 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {candidateSizes,usableSample,runVideoPreflight,browserHelp,canEnterWorld,tutorialPath} from '../public/video-preflight.mjs';
+import {candidateSizes,usableSample,runVideoPreflight,browserHelp,canEnterWorld,tutorialPath,preflightGuidance} from '../public/video-preflight.mjs';
 const settings={enabled:true,autoResolution:true,maxWidth:1920,maxHeight:1080,bitrate:4};
 const env={isSecureContext:true,VideoFrame:true,Worker:true},renderer={getContext:()=>({getExtension:()=>null})};
 const good={sent:42,decoded:40,mean:50,p90:90};
-test('resolution tiers preserve aspect and deduplicate',()=>{
- assert.deepEqual(candidateSizes(1920,1080,settings).map(s=>s.width),[1920,1280,960,640]);
- assert.deepEqual(candidateSizes(640,360,settings),[{width:640,height:360}]);
- assert.equal(candidateSizes(1920,1080,{...settings,autoResolution:false}).length,1);
- assert.equal(candidateSizes(2560,1440,{...settings,maxWidth:1280,maxHeight:720})[0].width,1280);
+test('fixed baseline ignores window dimensions and legacy resolution settings',()=>{
+ for(const [w,h] of [[1920,1080],[640,360],[2560,1080],[720,1280]])assert.deepEqual(candidateSizes(w,h,settings),[{width:1280,height:720}]);
+ assert.deepEqual(candidateSizes(800,600,{...settings,maxWidth:640,maxHeight:360}),[{width:1280,height:720}]);
 });
-test('preflight selects highest tested acceptable tier, not reported GPU name',async()=>{
- const result=await runVideoPreflight({w:1920,h:1080,settings,fps:30,renderer,env,probe:async size=>({...size,...good,mean:size.width>1280?400:50})});
- assert.equal(result.status,'pass');assert.equal(result.sample.width,1280);assert.equal(result.attempts.length,2);
+test('preflight tests exactly 720p at 30 fps without a lower-resolution fallback',async()=>{
+ let calls=[];
+ const result=await runVideoPreflight({w:640,h:360,settings,fps:60,renderer,env,probe:async(size,fps)=>{calls.push({...size,fps});return {...size,...good}}});
+ assert.equal(result.status,'pass');assert.equal(result.sample.width,1280);assert.equal(result.attempts.length,1);
+ assert.deepEqual(calls,[{width:1280,height:720,fps:30}]);
 });
 test('unsupported, slow, off, and insecure contexts are distinct',async()=>{
  const common={w:1280,h:720,settings,fps:30,renderer,env};
@@ -21,7 +21,7 @@ test('unsupported, slow, off, and insecure contexts are distinct',async()=>{
  assert.equal((await runVideoPreflight({...common,settings:{...settings,enabled:false}})).status,'off');
  assert.equal((await runVideoPreflight({...common,probe:async size=>({...size,sent:40,decoded:0,reason:'unsupported'})})).status,'unsupported');
  const slow=await runVideoPreflight({...common,probe:async size=>({...size,sent:40,decoded:20,mean:500,p90:700})});
- assert.equal(slow.status,'slow');assert.equal(slow.sample.width,640);
+ assert.equal(slow.status,'slow');assert.equal(slow.sample.width,1280);assert.equal(slow.attempts.length,1);
  assert.equal(usableSample({sent:10,decoded:10,mean:1,p90:1},30),false);
  assert.equal(usableSample({sent:24,decoded:24,mean:1,p90:1},30),false);
  assert.equal(usableSample(good,30),true);
@@ -36,7 +36,8 @@ test('instructions are appropriate for browser and system',()=>{
 test('admission requires successful real AVC preflight and valid resolution',()=>{
  for(const status of ['slow','unsupported','off','failed'])assert.equal(canEnterWorld({status,sample:{width:640,height:360}}),false);
  assert.equal(canEnterWorld(null),false);assert.equal(canEnterWorld({status:'pass'}),false);
- assert.equal(canEnterWorld({status:'pass',sample:{width:640,height:360}}),true);
+ assert.equal(canEnterWorld({status:'pass',sample:{width:640,height:360}}),false);
+ assert.equal(canEnterWorld({status:'pass',sample:{width:1280,height:720}}),true);
 });
 test('tutorial links select corresponding local HTML sections',()=>{
  assert.equal(tutorialPath('Windows Chrome/150 Edg/150'),'/hardware-acceleration.html#edge');
@@ -63,4 +64,13 @@ test('tutorial is served by the server and opens in a separate tab',()=>{
  assert.ok(read('server.mjs').includes("routes['/hardware-acceleration.html']"));
  const html=read('public/hardware-acceleration.html');
  for(const section of ['edge','chrome','firefox','brave','opera','safari','mobile','general','windows'])assert.ok(html.includes('id="'+section+'"'));
+});
+
+test('guidance for passed, first failure and repeated failure',()=>{
+ assert.match(preflightGuidance(true,2).hint,/为达到最佳性能/);
+ assert.equal(preflightGuidance(true,2).resizeHint,'');
+ assert.match(preflightGuidance(false,1).hint,/随后重新测试/);
+ assert.equal(preflightGuidance(false,1).resizeHint,'');
+ assert.match(preflightGuidance(false,2).resizeHint,/缩小窗口/);
+ assert.match(preflightGuidance(false,2).resizeHint,/采样分辨率保持不变/);
 });
