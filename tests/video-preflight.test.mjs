@@ -74,3 +74,14 @@ test('guidance for passed, first failure and repeated failure',()=>{
  assert.match(preflightGuidance(false,2).resizeHint,/缩小窗口/);
  assert.match(preflightGuidance(false,2).resizeHint,/采样分辨率保持不变/);
 });
+
+test('hardware tutorial begins with a choice and reveals only the appropriate browser and system steps',()=>{
+ const html=readFileSync(new URL('../public/hardware-acceleration.html',import.meta.url),'utf8');
+ assert.match(html,/data-choice="discrete">1\. 我的电脑有独立显卡/);
+ assert.match(html,/data-choice="integrated">2\. 我的电脑没有独立显卡/);
+ assert.match(html,/id="guidePage" hidden/);
+ assert.match(html,/\$\('windowsStep'\)\.hidden=!\(discrete&&isWindows\)/);
+ assert.match(html,/el\.hidden=el\.id!==browser/);
+ assert.match(preflightGuidance(true).hint,/浏览器硬件加速教程/);
+ assert.match(preflightGuidance(false).hint,/浏览器硬件加速教程/);
+});
