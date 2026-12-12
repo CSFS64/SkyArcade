@@ -108,21 +108,21 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
  const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1,side:THREE.DoubleSide});
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
- const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
+ const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
  const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces);
  const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(roadMats),...[...buildingArt,...yardArt,...originalArt.assets.values()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
-  const {vertices,uv,indices,colors}=data,base=vertices.length/3,n=Math.ceil(length/.75),cols=Math.max(3,Math.ceil(width/.9)+1);
+  const {vertices,uv,indices,colors}=data,base=vertices.length/3,n=Math.max(1,Math.ceil(length/2)),cols=5;
   for(let i=0;i<=n;i++)for(let j=0;j<cols;j++){const along=-length/2+length*i/n,off=(j/(cols-1)-.5)*width,q=point(along,off);vertices.push(q.x,nearGroundHeight(world,q.x,q.z,lod)+raise,q.z);uv.push(off/3,along/3);colors.push(1,1,1,edgeBlend(off,length/2-Math.abs(along),width,Math.min(.65,width*.22)));}
   for(let i=0;i<n;i++)for(let j=0;j<cols-1;j++){const a=base+i*cols+j,b=a+cols;indices.push(a,a+1,b,a+1,b+1,b);}
  }
- function flushRibbons(group,batches){for(const [material,{vertices,uv,indices,colors}] of batches){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,4));g.setIndex(indices);g.computeVertexNormals();const m=new THREE.Mesh(g,material);m.receiveShadow=true;m.renderOrder=material===roadMats.roadDamage?4:material===roadMats.gravel||material===roadMats.dirt?1:3;group.add(m);}}
+ function flushRibbons(group,batches){for(const [material,{vertices,uv,indices,colors}] of batches){if(!indices.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,4));g.setIndex(indices);g.computeVertexNormals();const m=new THREE.Mesh(g,material);m.receiveShadow=true;m.renderOrder=material===roadMats.roadDamage?4:material===roadMats.gravel||material===roadMats.dirt?1:3;group.add(m);}}
  function scenicRibbons(batches,t){
   for(const path of scenicRoadPaths(world,t.x,t.z)){
    const key=roadVisual(path.type,path.variation),material=roadMats[key];
    const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
-   const pts=path.points,cols=7,sign=path.flip?-1:1;
+   const pts=path.points,cols=5,sign=path.flip?-1:1;
    let distance=0,previous=null,previousWet=true;
    for(let i=0;i<pts.length;i++){
     const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)],p=pts[i];
@@ -158,7 +158,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  return {drop,get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
-  if(t.lod<=1)scenicRibbons(ribbons,t);
+  // Mid/far tiles already have the continuous baked road surface mask.
+  if(t.lod===0)scenicRibbons(ribbons,t);
   if(!v){flushRibbons(group,ribbons);if(group.children.length){scene.add(group);chunks.set(key,group);}return;}
   group.userData.village=true;
   if(t.lod===0){
