@@ -3,9 +3,9 @@ import { makeCountryside, makeGroundCover } from './countryside-props.mjs';
 import { tileMesh, visibleTiles, tileURL } from './world-pack.mjs';
 // Streaming is independent of the simulation loop. Geometry is limited to the
 // current 9x9 tile window; custom textures are released when the tile leaves it.
-export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,surfaces={},grass=null){
+export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,surfaces={},grass=null,buildingArt=[]){
  const loader=new THREE.TextureLoader(),loaded=new Map(),pending=new Map();let wanted=new Map(),queue=[],lastCenter='',disposed=false,failures=0;
- const countryside=makeCountryside(scene,world,surfaces),cover=makeGroundCover(scene,world,grass);
+ const countryside=makeCountryside(scene,world,surfaces,buildingArt),cover=makeGroundCover(scene,world,grass);
  // A single background worker keeps texture generation off the render thread.
  let worker=null,serial=0;const jobs=new Map();
  function stopArt(reason){worker?.terminate();worker=null;for(const j of jobs.values()){clearTimeout(j.timer);j.reject(Error(reason));}jobs.clear();}
