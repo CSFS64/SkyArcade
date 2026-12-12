@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMediaRange} from '../menu-media-http.mjs';
-import {normalizeMenuAudio,installMenuMedia,createTakeoffMedia,takeoffTailGain,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS,transitionBands,TAKEOFF_TRANSITION_MS} from '../public/menu-media.mjs';
+import {normalizeMenuAudio,installMenuMedia,createTakeoffMedia,takeoffTailGain,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS,transitionBands,TAKEOFF_TRANSITION_MS,transitionElapsed} from '../public/menu-media.mjs';
 test('media ranges support sequential streaming, suffix and invalid ranges',()=>{
  assert.equal(parseMediaRange(undefined,100),null);
  assert.deepEqual(parseMediaRange('bytes=10-19',100),{start:10,end:19});
@@ -181,3 +181,5 @@ test('transition bands progressively replace real image fragments and settle cle
  assert.ok(transitionBands(1).every(b=>b.blend===1&&Math.abs(b.shift)<1e-8));
  assert.equal(transitionBands(.4).length,16);
 });
+
+test('transition time is bounded per frame, so a stall cannot skip the transfer',()=>{assert.equal(transitionElapsed(0,800),50);assert.equal(transitionElapsed(50,16),66);assert.equal(transitionElapsed(510,40),520);assert.equal(transitionElapsed(100,-4),100);});

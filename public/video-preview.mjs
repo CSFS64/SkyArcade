@@ -100,7 +100,7 @@ export function makeVideoPreview(source,display,renderFps=30){
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
 const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:false}),thumbCanvas=document.createElement('canvas'),thumbCtx=thumbCanvas.getContext('2d',{willReadFrequently:true}),TW=96,TH=54;thumbCanvas.width=TW;thumbCanvas.height=TH;
  let baseSettings=normalizePresentation().video,settings=baseSettings,gameQuality=null,lastSentRate=0,lastRateSent=0,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,codecW=0,codecH=0,localProfile=null,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
- let lastDisplayedT=null,lastDisplayedAt=null,visibleDamaged=0,linkBad=false,rateSampled=false;
+ let lastDisplayedT=null,lastDisplayedAt=null,visibleDamaged=0,linkBad=false,rateSampled=false,presentSerial=0;
  let captureSum=0,captureCount=0,displayWaitSum=0,mailboxDrops=0,codecDrops=0;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
  let encodeSum=0,decodeSum=0,encoded=0,decodeTimed=0,workerDrops=0,previousPresent=0,intervalSum=0,intervals=0,glitchUntil=0,strips=[];
@@ -262,7 +262,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
     }finally{ctx.restore()}
    }
    const displayedAt=performance.now();
-   display.hidden=false;hasFrame=true;lastDisplayedT=next.t;lastDisplayedAt=displayedAt;presented++;ageSum+=Math.max(0,displayedAt-next.t);displayWaitSum+=Math.max(0,displayedAt-next.readyAt);
+   display.hidden=false;hasFrame=true;lastDisplayedT=next.t;lastDisplayedAt=displayedAt;presentSerial++;presented++;ageSum+=Math.max(0,displayedAt-next.t);displayWaitSum+=Math.max(0,displayedAt-next.readyAt);
    if(previousPresent){intervalSum+=now-previousPresent;intervals++}previousPresent=now;
   }catch{display.hidden=true;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;try{ctx.restore()}catch{}if(localProfile?.requireAvc)fallback()}
   finally{next.frame.close()}
@@ -270,7 +270,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
  function label(){if(!settings.enabled||mode==='raw')return '原始';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return '画面效果';return '画面加载中…'}
  function signalStatus(now=performance.now()){
   const active=mode==='avc'||mode==='approx',totalBlocks=Math.ceil(w/MB)*Math.ceil(h/MB);
-  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
+  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,presentSerial,codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
  }
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
  return {configure,setLocalProfile,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
