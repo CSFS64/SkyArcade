@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,visualJunctionOwner} from '../public/vehicle-art.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,visualJunctionOwner,prepareVehicleMaterial,VEHICLE_PART_LIMIT,VEHICLE_BATCH_LIMIT} from '../public/vehicle-art.mjs';
 test('optional vehicle catalogue uses distinct local GLBs and credited sources',()=>{assert.equal(VEHICLE_ART.length,10);assert.equal(new Set(VEHICLE_ART.map(a=>a.id)).size,10);assert.equal(VEHICLE_ART.filter(a=>a.url).length,7);assert.ok(VEHICLE_ART.some(a=>a.id==='container-truck'&&a.kind==='truck'));assert.ok(VEHICLE_ART.some(a=>a.id==='refrigerated-truck'&&a.kind==='truck'));assert.ok(!VEHICLE_ART.some(a=>['low-poly-truck','man-tgx'].includes(a.id)));for(const a of VEHICLE_ART){assert.match(vehicleURL(a),/^\/assets\/models\/vehicles\/[a-z0-9-]+\.glb$/);assert.ok(a.author&&a.license&&a.page);if(a.url)assert.match(a.url,/^https:\/\/cdn\.mint\.gg\/owned-artifacts\/[a-f0-9]{64}$/);else assert.match(a.uid,/^[a-f0-9]{32}$/);}assert.equal(VEHICLE_LIMIT,36);assert.equal(VEHICLE_SOURCE_TRIANGLES,24000);});
 
 test('shared civilian scenery moves on the server and the browser only presents snapshots',async()=>{
@@ -32,4 +32,16 @@ test('blocked exits do not capture visual junction ownership',()=>{
  assert.equal(visualJunctionOwner(a,[],requests),b);
  assert.equal(visualJunctionOwner(null,[],requests.slice(0,1)),null);
  assert.equal(visualJunctionOwner(null,[a],requests),a);
+});
+
+test('vehicle UV compatibility preserves primary maps and omits unsupported optional AO',()=>{
+ const tex=channel=>({isTexture:true,channel});
+ const material={map:tex(0),roughnessMap:tex(1),emissiveMap:tex(2),normalMap:tex(3),aoMap:tex(4),transparent:true};
+ const original=material.aoMap,ignored=prepareVehicleMaterial(material);
+ assert.deepEqual(ignored,[{name:'aoMap',channel:4,texture:original}]);
+ assert.equal(material.aoMap,null);assert.equal(material.normalMap.channel,3);assert.equal(material.emissiveMap.channel,2);
+ assert.equal(material.map.channel,0);assert.equal(material.roughnessMap.channel,1);assert.equal(material.forceSinglePass,true);
+ const valid={aoMap:tex(3)};assert.deepEqual(prepareVehicleMaterial(valid),[]);assert.equal(valid.aoMap.channel,3);
+ assert.throws(()=>prepareVehicleMaterial({map:tex(4)}),/Unsupported vehicle texture UV/);
+ assert.equal(VEHICLE_PART_LIMIT,64);assert.equal(VEHICLE_BATCH_LIMIT,12);
 });

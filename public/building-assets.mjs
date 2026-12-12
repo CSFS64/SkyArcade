@@ -21,11 +21,11 @@ export function buildingScale(asset,size){
 
 // Combine only compatible opaque static art with the exact same material.
 // Caller owns source geometries and can release unused ones after both LODs.
-export function batchBuildingParts(parts,mergeGeometries){
+export function batchBuildingParts(parts,mergeGeometries,{allowTransparent=false}={}){
  const buckets=new Map(),out=[];
  for(const p of parts){
   const g=p.geometry,attrs=g.attributes,full=g.index?.count??attrs.position?.count;
-  if(p.material.transparent||!attrs.position||!attrs.normal||g.drawRange.start!==0||(g.drawRange.count!==Infinity&&g.drawRange.count!==full)||Object.values(g.morphAttributes).some(a=>a.length)||p.matrix.determinant()<=0||Object.values(attrs).some(a=>a.isInterleavedBufferAttribute||a.isInstancedBufferAttribute)||attrs.skinIndex||attrs.skinWeight){out.push(p);continue;}
+  if((p.material.transparent&&!allowTransparent)||!attrs.position||!attrs.normal||g.drawRange.start!==0||(g.drawRange.count!==Infinity&&g.drawRange.count!==full)||Object.values(g.morphAttributes).some(a=>a.length)||p.matrix.determinant()<=0||Object.values(attrs).some(a=>a.isInterleavedBufferAttribute||a.isInstancedBufferAttribute)||attrs.skinIndex||attrs.skinWeight){out.push(p);continue;}
   const key=JSON.stringify([!!g.index,...Object.keys(attrs).sort().map(k=>[k,attrs[k].itemSize,attrs[k].normalized,attrs[k].array.constructor.name,attrs[k].gpuType])]);
   let byFormat=buckets.get(p.material);if(!byFormat){byFormat=new Map();buckets.set(p.material,byFormat);}
   const list=byFormat.get(key)||[];list.push(p);byFormat.set(key,list);

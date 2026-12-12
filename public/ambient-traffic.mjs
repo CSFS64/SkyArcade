@@ -2,7 +2,7 @@ import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {batchBuildingParts} from './building-assets.mjs';
-import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES} from './vehicle-art.mjs';
+import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,VEHICLE_PART_LIMIT,VEHICLE_BATCH_LIMIT,prepareVehicleMaterial} from './vehicle-art.mjs';
 import {nearGroundHeight} from './countryside-layout.mjs';
 // Render-only presentation of server-owned decorative scenery.
 export function makeAmbientTraffic(scene,world){
@@ -40,6 +40,7 @@ export function makeAmbientTraffic(scene,world){
     const bounds=new THREE.Box3().setFromObject(root),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3()),long=Math.max(size.x,size.z);
     if(![size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>.001)||long<.001)throw Error('Invalid vehicle bounds');
     const scale=Math.min(a.length/long,2.65/Math.min(size.x,size.z),3.4/size.y),parts=[];let tris=0;
+    const sanitized=new Set(),ignoredMaps=new Set();
     const origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
     root.traverse(o=>{
      if(!o.isMesh)return;
@@ -47,9 +48,21 @@ export function makeAmbientTraffic(scene,world){
      tris+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;
      parts.push({geometry:o.geometry,material:o.material,matrix:origin.clone().multiply(o.matrixWorld)});
     });
-    if(!parts.length||parts.length>32||tris>VEHICLE_SOURCE_TRIANGLES)throw Error('Vehicle art exceeds visual budget: '+tris+' triangles');
-    const batched=batchBuildingParts(parts,mergeGeometries);
-    if(batched.length>8){for(const p of batched)if(!parts.some(q=>q.geometry===p.geometry))p.geometry.dispose();throw Error('Too many material batches');}
+    if(!parts.length||parts.length>VEHICLE_PART_LIMIT||tris>VEHICLE_SOURCE_TRIANGLES)throw Error('Vehicle art exceeds visual budget: '+tris+' triangles, '+parts.length+' parts');
+    for(const p of parts)if(!sanitized.has(p.material)){
+     sanitized.add(p.material);
+     for(const ignored of prepareVehicleMaterial(p.material)){
+      ignoredMaps.add(ignored.texture);
+      console.info('Vehicle material compatibility:',a.id,p.material.name,'optional AO UV'+ignored.channel+' omitted');
+     }
+    }
+    // These are instanced decorative meshes, not individually sorted glass.
+    // Exact-material transparent batches can therefore share the static mesh.
+    const batched=batchBuildingParts(parts,mergeGeometries,{allowTransparent:true});
+    if(batched.length>VEHICLE_BATCH_LIMIT){for(const p of batched)if(!parts.some(q=>q.geometry===p.geometry))p.geometry.dispose();throw Error('Too many material batches: '+batched.length);}
+    // An omitted texture can still be shared by another material.
+    const usedTextures=new Set(parts.flatMap(p=>Object.values(p.material).filter(v=>v?.isTexture)));
+    for(const tex of ignoredMaps)if(!usedTextures.has(tex))tex.dispose();
     const retained=new Set(batched.map(p=>p.geometry));
     for(const p of parts)if(!retained.has(p.geometry))p.geometry.dispose();
     const fade=new THREE.InstancedBufferAttribute(new Float32Array(VEHICLE_LIMIT),1).setUsage(THREE.DynamicDrawUsage);

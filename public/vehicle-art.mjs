@@ -27,3 +27,22 @@ export function visualJunctionOwner(previous,clearing,waiting){
  eligible.sort((a,b)=>b.wait-a.wait||a.distance-b.distance||a.car.id-b.car.id);
  return eligible[0]?.car??null;
 }
+
+// Three r180's built-in vertex shader exposes UV sets 0 through 3.
+// Keep the base colour, metallic/roughness, normal and emissive maps intact.
+// AO is optional for decorative art; discard only an unsupported AO channel.
+export function prepareVehicleMaterial(material){
+ const ignored=[];
+ for(const [name,texture] of Object.entries(material)){
+  if(!texture?.isTexture)continue;
+  const channel=texture.channel??0;
+  if(Number.isInteger(channel)&&channel>=0&&channel<=3)continue;
+  if(name==='aoMap'){material.aoMap=null;ignored.push({name,channel,texture});}
+  else throw Error('Unsupported vehicle texture UV: '+name+' channel '+channel);
+ }
+ if(material.transparent)material.forceSinglePass=true;
+ if(ignored.length)material.needsUpdate=true;
+ return ignored;
+}
+export const VEHICLE_PART_LIMIT=64;
+export const VEHICLE_BATCH_LIMIT=12;

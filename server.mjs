@@ -111,6 +111,7 @@ const ambientTimer=setInterval(()=>{
 },AMBIENT_TICK_MS);ambientTimer.unref();
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
+ if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
  if(path.startsWith('/api/')&&path!=='/api/health'&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),mode:clockConfig.mode});}
