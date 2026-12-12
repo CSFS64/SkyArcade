@@ -122,7 +122,7 @@ export function makeRollIndicator(root){
  const markers={
   heart:add(center,'path',{d:heart,stroke:'#00ff10','stroke-width':2.8}),
   cross:add(center,'path',{d:'M958.5 516 V534 M958.5 546 V564 M934.5 540 H952.5 M964.5 540 H982.5',stroke:'#00ff10','stroke-width':3.4}),
-  triangle:add(center,'path',{d:'M958.5 523 L942.5 557 H974.5 Z',stroke:'#00ff10','stroke-width':5.2}),
+  triangle:add(center,'path',{d:'M958.5 528 L946.5 552 H970.5 Z',stroke:'#00ff10','stroke-width':4}),
   circle:add(center,'circle',{cx,cy,r:16,stroke:'#00ff10','stroke-width':2.8})
  };
  const captionGroup=add(svg,'g',{'data-hud-element':'text'});
