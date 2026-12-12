@@ -121,3 +121,13 @@ export function nearGroundHeight(world,x,z,lod=0){
  if(u+v<=1)return a+(c-a)*u+(b-a)*v;
  const d=elevation(world,(i+1)*step,(j+1)*step);return d+(b-d)*(1-u)+(c-d)*(1-v);
 }
+
+// Render-only footing: sample the actual rotated footprint on the active
+// triangle mesh, not the analytic terrain or just the center.
+export function footingHeights(world,x,z,width,depth,yaw,lod=0){
+ const c=Math.cos(yaw),s=Math.sin(yaw),samples=[];
+ for(const u of [-.5,0,.5])for(const v of [-.5,0,.5]){
+  samples.push(nearGroundHeight(world,x+c*u*width+s*v*depth,z-s*u*width+c*v*depth,lod));
+ }
+ return {low:Math.min(...samples),high:Math.max(...samples),center:samples[4]};
+}
