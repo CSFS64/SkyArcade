@@ -1,28 +1,28 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
-import {FAMILIES,originalVariant,surfaceUV,materialRepeat} from './village-visual.mjs';
+import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient} from './village-visual.mjs';
 // A compact library of original architectural artwork: wall, gable/hip roof,
 // glazed inset surrounds, sills and connected wings in shared material batches.
 export function makeOriginalVillageArt(surfaces){
  const result=new Map(),materials=new Map();
  function mat(key,color){
   const id=key+':'+color;if(materials.has(id))return materials.get(id);
-  const m=new THREE.MeshStandardMaterial({color,map:surfaces[key]||null,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:.93,metalness:key==='metalRoof'?.12:0,normalScale:new THREE.Vector2(.65,.65),envMapIntensity:.65});m.userData.repeat=materialRepeat(key);
+  const m=new THREE.MeshStandardMaterial({color,map:surfaces[key]||null,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:.93,vertexColors:true,metalness:key==='metalRoof'?.12:0,normalScale:new THREE.Vector2(.65,.65),envMapIntensity:.65});m.userData.repeat=materialRepeat(key);
   materials.set(id,m);return m;
  }
- const glass=new THREE.MeshStandardMaterial({color:0x414c50,roughness:.23,metalness:0,envMapIntensity:.8});
- const door=new THREE.MeshStandardMaterial({color:0x665c4e,roughness:.9});
- const dark=new THREE.MeshStandardMaterial({color:0x514b43,roughness:1});
+ const glass=new THREE.MeshStandardMaterial({color:0x414c50,roughness:.23,vertexColors:true,metalness:0,envMapIntensity:.8});
+ const door=new THREE.MeshStandardMaterial({color:0x665c4e,roughness:.9,vertexColors:true});
+ const dark=new THREE.MeshStandardMaterial({color:0x514b43,roughness:1,vertexColors:true});
  const keyFor=(f,i,c)=>'original-'+f+'-'+i+'-'+Number(c);
  function build(spec){
   const f=FAMILIES[spec.family],w=spec.compound?24:11,d=spec.compound?19:8,h=spec.compound?6:5.3;
-  const groups=new Map();
+  const groups=new Map(),farGroups=new Map();
   const wall=mat(f.wall,new THREE.Color(f.color).multiplyScalar(spec.facadeTone).getHex()),roof=mat(f.roof,new THREE.Color(f.roofColor).multiplyScalar(spec.roofTone).getHex()),trim=mat('',f.trim),base=mat('foundation',0xa9a398),eave=mat('wood',0x8a7b6c);
-  function add(g,m){const a=groups.get(m)||[];a.push(g.index?g.toNonIndexed():g);if(g.index)g.dispose();groups.set(m,a);}
-  function box(m,x,y,z,ww,hh,dd,rot=0){
-   const g=new THREE.BoxGeometry(ww,hh,dd),uv=g.attributes.uv;
-   for(let face=0;face<6;face++){const dims=face<2?[dd,hh]:face<4?[ww,dd]:[ww,hh];for(let j=face*4;j<face*4+4;j++)uv.setXY(j,uv.getX(j)*dims[0]/(m.userData.repeat?.[0]||2),uv.getY(j)*dims[1]/(m.userData.repeat?.[1]||2));}
-   g.rotateY(rot);g.translate(x,y,z);add(g,m);
+  function add(g,m,detail=false,shadeHeight=0){const a=groups.get(m)||[],geometry=g.index?g.toNonIndexed():g;if(g.index)g.dispose();const pos=geometry.attributes.position,colors=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){const c=shadeHeight?facadeAmbient(pos.getY(i)-.2,shadeHeight):1;colors.set([c,c,c],i*3);}geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));a.push(geometry);groups.set(m,a);if(!detail){const b=farGroups.get(m)||[];b.push(geometry);farGroups.set(m,b);}}
+  function box(m,x,y,z,ww,hh,dd,rot=0,detail=false,shadeHeight=0){
+   const g=new THREE.BoxGeometry(ww,hh,dd,1,shadeHeight?Math.max(2,Math.ceil(hh/.35)):1,1),uv=g.attributes.uv;
+   const norms=g.attributes.normal;for(let j=0;j<uv.count;j++){const dims=Math.abs(norms.getX(j))>.5?[dd,hh]:Math.abs(norms.getY(j))>.5?[ww,dd]:[ww,hh];uv.setXY(j,uv.getX(j)*dims[0]/(m.userData.repeat?.[0]||2),uv.getY(j)*dims[1]/(m.userData.repeat?.[1]||2));}
+   g.rotateY(rot);g.translate(x,y,z);add(g,m,detail,shadeHeight);
   }
   function polygon(m,pts,axisHint=null){
    const a=[],u=[],o=new THREE.Vector3(...pts[0]),edge=new THREE.Vector3(...pts[1]).sub(o),normal=new THREE.Vector3(...pts[2]).sub(o).cross(edge).negate().normalize();
@@ -43,7 +43,7 @@ export function makeOriginalVillageArt(surfaces){
   }
   function house(x,z,ww,dd,hh,rr,hip,windows,main){
    const y=.20,top=y+hh,peak=top+rr,e=spec.overhang;
-   box(base,x,.10,z,ww,.20,dd);box(wall,x,y+hh/2,z,ww,hh,dd);
+   box(base,x,.10,z,ww,.20,dd);box(wall,x,y+hh/2,z,ww,hh,dd,0,false,hh);
    const l=x-ww/2-e,r=x+ww/2+e,a=z-dd/2-e,b=z+dd/2+e,sh=hip?Math.min(dd*.35,ww*.25):0;
    const L=[l,top,a],R=[r,top,a],B=[r,top,b],A=[l,top,b],P=[l+sh,peak,z],Q=[r-sh,peak,z];
    polygon(roof,[L,P,Q,R],[1,0,0]);polygon(roof,[A,B,Q,P],[1,0,0]);
@@ -56,8 +56,8 @@ export function makeOriginalVillageArt(surfaces){
     for(let i=0;i<windows;i++){
      const xx=x-ww/2+ww*(i+1)/(windows+1),yy=y+hh*.57,wh=Math.min(1.08,hh*.40),wwin=Math.min(1.05,ww/(windows+1)*.58);
      if(main&&side===1&&Math.abs(xx-x)<.65)continue;
-     box(dark,xx,yy,zz,wwin+.14,wh+.14,.07);box(trim,xx,yy,zz+side*.04,wwin+.07,wh+.07,.055);box(glass,xx,yy,zz+side*.075,wwin-.08,wh-.08,.035);
-     box(trim,xx,yy,zz+side*.10,.055,wh,.05);box(trim,xx,yy,zz+side*.10,wwin,.045,.05);box(trim,xx,yy-wh/2-.07,zz+side*.095,wwin+.21,.09,.15);
+     box(dark,xx,yy,zz,wwin+.14,wh+.14,.07,0,true);box(trim,xx,yy,zz+side*.04,wwin+.07,wh+.07,.055);box(glass,xx,yy,zz+side*.075,wwin-.08,wh-.08,.035);
+     box(trim,xx,yy,zz+side*.10,.055,wh,.05,0,true);box(trim,xx,yy,zz+side*.10,wwin,.045,.05,0,true);box(trim,xx,yy-wh/2-.07,zz+side*.095,wwin+.21,.09,.15,0,true);
      if(main&&spec.shutters){for(const s of [-1,1])box(eave,xx+s*(wwin*.76),yy,zz+side*.045,wwin*.45,wh+.05,.07);}
     }
    }
@@ -71,12 +71,13 @@ export function makeOriginalVillageArt(surfaces){
    const wingW=w-mainW-.15,wingD=d*spec.wingRatio;
    house(w/2-wingW/2-.2,d/2-wingD/2-.25,wingW,wingD,mh*.68,rh*.58,false,1,false);
   }else house(0,0,w-.6,d-.5,mh,rh,spec.hip,spec.windows,true);
-  const parts=[];
-  for(const [material,list] of groups){const geometry=mergeGeometries(list,false);for(const g of list)g.dispose();if(!geometry)throw Error('Original art merge failed');parts.push({geometry,material,matrix:new THREE.Matrix4()});}
+  function mergeParts(source){const out=[];for(const [material,list] of source){const geometry=mergeGeometries(list,false);if(!geometry)throw Error('Original art merge failed');out.push({geometry,material,matrix:new THREE.Matrix4()});}return out;}
+  const parts=mergeParts(groups),lodParts=mergeParts(farGroups);
+  for(const list of groups.values())for(const g of list)g.dispose();
   const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
   const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
-  for(const p of parts)p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
-  return {id:keyFor(spec.family,spec.index,spec.compound),parts,lodParts:parts.filter(p=>p.material!==dark),size,scale:1,yaw:0};
+  for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
+  return {id:keyFor(spec.family,spec.index,spec.compound),parts,lodParts,size,scale:1,yaw:0};
  }
  for(let f=0;f<FAMILIES.length;f++)for(let i=0;i<6;i++)for(const c of [false,true]){const a=build(originalVariant(f,i,c));result.set(a.id,a);}
  return {assets:result,get(spec){return result.get(keyFor(spec.family,spec.index,spec.compound));}};
