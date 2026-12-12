@@ -1,3 +1,4 @@
+import {BUILDING_ASSETS} from './building-assets.mjs';
 // Art direction for a fictional temperate landscape. No geographic data.
 import { elevation, vegetation } from './world-pack.mjs';
 export const clamp01=v=>Math.max(0,Math.min(1,v));
@@ -19,28 +20,62 @@ export function shelterAt(p,x,z,field=fieldAt(p,x,z),h=elevation(p,x,z)){
  const bank=(1-smooth(clamp01((h-5)/15)))*.64*smooth(clamp01((h-3)/4));
  return Math.max(line,bank);
 }
-// Small ornamental hamlets. All features stay inside their tile; they are not
-// collision objects or navigational data. Expansion never changes the layout.
+// Fictional decorative villages: four distinct street/lot patterns, no gameplay data.
 export function villageForTile(p,tx,tz){
  if(p.generator!=='fictional-rolling-v1'||p.tiles?.[`${tx},${tz}`]?.albedo||p.tiles?.[`${tx},${tz}`]?.vegetation)return null;
- const s=p.tileSize,k=p.seed+190;if(s<1000||hash(tx,tz,k)>.58)return null;
- for(let a=0;a<5;a++){
-  const x=(tx+.30+.4*hash(tx+a*31,tz,k+1))*s,z=(tz+.30+.4*hash(tx,tz+a*31,k+2))*s;
-  const angle=(hash(tx,tz,k+3)-.5)*Math.PI,co=Math.cos(angle),si=Math.sin(angle),scale=hash(tx,tz,k+15),half=Math.min(scale<.33?80:scale<.70?135:195,s*.16),spread=45;
-  const point=(u,v)=>({x:x+co*u-si*v,z:z+si*u+co*v});
-  const samples=[point(-half,-spread),point(-half,spread),point(half,-spread),point(half,spread),{x,z}].map(q=>elevation(p,q.x,q.z));
-  if(Math.min(...samples)<15||Math.max(...samples)-Math.min(...samples)>20||vegetation(p,x,z)>.42)continue;
-  const homes=[];for(let j=-1;j<=1;j+=2){for(let u=-half+18,i=0;u<half-10;u+=25,i++){
-   if(hash(tx*31+i,tz*17+j,k+6)<.19)continue;
-   const along=u+(hash(i,tx+j,k+7)-.5)*8,off=j*(19+hash(i,tz+j,k+8)*9),q=point(along,off);
-   const apartment=scale>=.70&&hash(i,tx+j,k+16)<.12;
-   homes.push({...q,u:along,v:off,w:apartment?18:7+hash(i,tx+j,k+9)*4,d:apartment?10:5+hash(i,tz+j,k+10)*3,h:apartment?8.5:3.1+hash(i,tx-j,k+11)*1.4,roof:hash(i,tz-j,k+12),kind:apartment?'apartment':'house',shed:false});
-   if(hash(i+91,tx+j,k+13)>.65){const r=point(along+5,off+j*12);homes.push({...r,u:along+5,v:off+j*12,w:5,d:4,h:2.6,roof:hash(i,tz+j,k+14),shed:true});}
-  }}
-  return {x,z,angle,co,si,half,spread,homes,point};
+ const s=p.tileSize,k=p.seed+190,r=hash(tx,tz,k+15);
+ if(s<1000||hash(tx,tz,k)>.58)return null;
+ const type=r<.18?'farmstead':r<.56?'ribbon':r<.87?'village':'town';
+ const half=Math.min(type==='farmstead'?65:type==='ribbon'?220:type==='village'?170:230,s*.24);
+ const lanes=type==='town'?[-95,0,95]:type==='village'?[0,82]:[0];
+ const spread=Math.max(...lanes.map(Math.abs))+46;
+ const bend=type==='farmstead'?6:12+hash(tx,tz,k+17)*14;
+ const curve=u=>bend*Math.sin(u/half*Math.PI*.8);
+ const cross=lanes.length>1?[-half*.73,half*.73]:[];
+ const laneWidth=type==='farmstead'?3:6;
+ for(let a=0;a<8;a++){
+  const x=(tx+.34+.32*hash(tx+a*31,tz,k+1))*s,z=(tz+.34+.32*hash(tx,tz+a*31,k+2))*s;
+  const angle=(hash(tx+a,tz,k+3)-.5)*Math.PI,co=Math.cos(angle),si=Math.sin(angle);
+  const point=(u,v)=>({x:x+co*u-si*(v+curve(u)),z:z+si*u+co*(v+curve(u))});
+  const samples=[point(-half,-spread),point(-half,spread),point(half,-spread),point(half,spread),{x,z}];
+  if(samples.some(q=>q.x<=tx*s+8||q.x>=(tx+1)*s-8||q.z<=tz*s+8||q.z>=(tz+1)*s-8))continue;
+  const heights=samples.map(q=>elevation(p,q.x,q.z));
+  if(Math.min(...heights)<15||Math.max(...heights)-Math.min(...heights)>36||vegetation(p,x,z)>.52)continue;
+  const homes=[],lots=[];
+  for(let li=0;li<lanes.length;li++)for(const side of [-1,1]){
+   const row=lanes[li],apartmentRow=type==='town'&&li===1;
+   let cursor=-half+12,i=0;
+   while(cursor<half-15){
+    const h=hash(tx*37+i+li*101,tz*19+side,k+6);
+    const asset=apartmentRow?BUILDING_ASSETS[3+(h>.56?1:0)]:BUILDING_ASSETS[h<.48?0:h<.77?1:2];
+    const width=asset.width+ (apartmentRow?13:8)+hash(i+li*71,tz+side,k+7)*5;
+    const u=cursor+width/2;cursor+=width;i++;
+    if(cursor>half-8||cross.some(c=>Math.abs(c-u)<width/2+7)||hash(i+li*47,tx+side,k+8)<(type==='farmstead'?.42:.10))continue;
+    const v=row+side*(laneWidth/2+5+asset.depth/2+hash(i,tz+side,k+9)*3),q=point(u,v),height=elevation(p,q.x,q.z);
+    const corners=[point(u-asset.width/2,v-asset.depth/2),point(u+asset.width/2,v-asset.depth/2),point(u-asset.width/2,v+asset.depth/2),point(u+asset.width/2,v+asset.depth/2)].map(c=>elevation(p,c.x,c.z));
+    if(height<14||Math.max(...corners)-Math.min(...corners)>3.5)continue;
+    const yaw=-angle-Math.atan((curve(u+1)-curve(u-1))/2)+(side<0?Math.PI:0);
+    homes.push({...q,u,v,w:asset.width,d:asset.depth,h:asset.height,kind:asset.kind,assetId:asset.id,angle:yaw,roof:h,shed:false});
+    lots.push({u,v,row,side,width,depth:asset.depth+15,kind:asset.kind});
+   }
+  }
+  if(homes.length<(type==='farmstead'?2:5))continue;
+  return {x,z,angle,co,si,half,spread,bend,curve,lanes,cross,laneWidth,type,homes,lots,point};
  }return null;
 }
-export function villageMask(v,x,z){if(!v)return {lane:0,yard:0};const dx=x-v.x,dz=z-v.z,u=dx*v.co+dz*v.si,w=-dx*v.si+dz*v.co;const ends=1-smooth(clamp01((Math.abs(u)-v.half+13)/13));return {lane:ends*(1-smooth(clamp01((Math.abs(w)-3)/2))),yard:ends*(1-smooth(clamp01((Math.abs(w)-32)/13)))};}
+export function villageMask(v,x,z){
+ if(!v)return {lane:0,yard:0};
+ const dx=x-v.x,dz=z-v.z,u=dx*v.co+dz*v.si,w=-dx*v.si+dz*v.co-v.curve(u);
+ const ends=1-smooth(clamp01((Math.abs(u)-v.half+13)/13));
+ const offset=Math.min(...v.lanes.map(row=>Math.abs(w-row)));
+ let lane=ends*(1-smooth(clamp01((offset-v.laneWidth/2)/2))),yard=ends*(1-smooth(clamp01((offset-29)/14)));
+ if(v.cross.length){
+  const span=1-smooth(clamp01((Math.abs(w-(v.lanes[0]+v.lanes.at(-1))/2)-(v.lanes.at(-1)-v.lanes[0])/2)/7));
+  const d=Math.min(...v.cross.map(c=>Math.abs(u-c)));
+  lane=Math.max(lane,span*(1-smooth(clamp01((d-2.5)/2))));
+ }
+ return {lane,yard};
+}
 
 // Decorative materials only: no road network, collision or navigation data.
 // Distances are continuous in world space, including across chunk boundaries.
