@@ -65,6 +65,8 @@ routes['/building-assets.mjs']=['public/building-assets.mjs','text/javascript; c
 routes['/yard-art.mjs']=['public/yard-art.mjs','text/javascript; charset=utf-8'];
 routes['/village-visual.mjs']=['public/village-visual.mjs','text/javascript; charset=utf-8'];
 routes['/village-original-art.mjs']=['public/village-original-art.mjs','text/javascript; charset=utf-8'];
+routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
+routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
 routes['/building-credits.html']=['public/building-credits.html','text/html; charset=utf-8'];
 const menuMediaRoutes={'/menu-media/background.mp4':['public/assets/menu/MenuPage_Background.mp4','video/mp4'],'/menu-media/music.mp3':['public/assets/menu/Closer [LvUsP58IkWU].mp3','audio/mpeg'],'/menu-media/takeoff.mp4':['public/assets/menu/Takeoff.mp4','video/mp4']};
 function toPose(v){const a=v.pitch/2,b=-v.heading/2,c=-v.bank/2, s1=Math.sin(a),s2=Math.sin(b),s3=Math.sin(c),c1=Math.cos(a),c2=Math.cos(b),c3=Math.cos(c);return {...v,qx:s1*c2*c3+c1*s2*s3,qy:c1*s2*c3-s1*c2*s3,qz:c1*c2*s3-s1*s2*c3,qw:c1*c2*c3+s1*s2*s3};}
