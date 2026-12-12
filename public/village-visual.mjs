@@ -39,3 +39,28 @@ export function facadeAmbient(height,wallHeight){
  const h=Math.max(.01,wallHeight),t=Math.max(0,Math.min(1,height/Math.min(.65,h*.24)));
  return .79+.21*t*t*(3-2*t);
 }
+
+// Rendering-only utilities. No change to the position of any scenery object.
+export function edgeBlend(offset,length,width,feather=.6){
+ const t=Math.max(0,Math.min(1,(width*.5-Math.abs(offset))/Math.max(.01,feather)));
+ const e=Math.max(0,Math.min(1,length/Math.max(.01,feather)));
+ return t*t*(3-2*t)*e*e*(3-2*e);
+}
+// A visible skirt joins a model's existing wall base to the rendered ground.
+// Geometry is not shared with simulation, collision, or placement logic.
+export function visualSkirt(rect,top,sample,transform){
+ const vertices=[],uv=[],indices=[];
+ const corners=[[-1,-1],[-1,1],[1,1],[1,-1]];
+ let base=0,distance=0;
+ for(let e=0;e<4;e++){
+  const a=corners[e],b=corners[(e+1)%4],length=e%2===0?rect.d:rect.w,n=Math.max(1,Math.ceil(length/1.5));
+  for(let i=0;i<=n;i++){
+   const t=i/n,lx=rect.x+(a[0]+(b[0]-a[0])*t)*rect.w*.5,lz=rect.z+(a[1]+(b[1]-a[1])*t)*rect.d*.5;
+   const q=transform(lx,lz),ground=sample(q.x,q.z),bottom=Math.min(top-.005,ground-.055),u=(distance+length*t)/2;
+   vertices.push(q.x,top,q.z,q.x,bottom,q.z);uv.push(u,top/2,u,bottom/2);
+  }
+  for(let i=0;i<n;i++){const a=base+i*2,b=a+2;indices.push(a,a+1,b,b,a+1,b+1);}
+  base+=2*(n+1);distance+=length;
+ }
+ return {vertices,uv,indices};
+}
