@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import {resolve,dirname,join,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {YARD_ART} from '../public/yard-art.mjs';
 const base=fileURLToPath(new URL('../public/assets/',import.meta.url));
 const agent={'User-Agent':'SkyArcadeCivilian/0.5 (local scenery installer)'};
 async function get(url){const r=await fetch(url,{headers:agent,signal:AbortSignal.timeout(180000)});if(!r.ok)throw Error(`${r.status} ${url}`);return r;}
@@ -13,8 +14,9 @@ async function terrain(){const id='aerial_grass_rock',info=await files(id);for(c
 async function grounded(){
  const items={asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',forest:'forest_floor',rock:'rocky_terrain'};let failures=0;
  for(const [name,id] of Object.entries(items)){try{const info=await files(id),f=choose(info,['Diffuse','diff','BaseColor'],['jpg','jpeg'],['2k','1k','4k','8k']);if(!f)throw Error('No supported diffuse channel');await download(f,join(base,'surfaces',name+'.jpg'));}catch(e){console.error(id+': '+e.message);failures++;}}
- for(const [name,id] of Object.entries({asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',wood:'weathered_planks'})){try{const info=await files(id);for(const [keys,suffix] of [[['nor_gl'],'-normal'],[['Rough','roughness'],'-rough'],...(name==='wood'?[[['Diffuse','diff','BaseColor'],'']]:[])]){const f=choose(info,keys,['jpg','jpeg'],['1k','2k']);if(f)await download(f,join(base,'surfaces',name+suffix+'.jpg'));else console.warn('Optional PBR channel unavailable:',name+suffix);}}catch(e){console.warn('Optional PBR material '+id+': '+e.message);}}
+ for(const [name,id] of Object.entries({asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',wood:'weathered_planks',foundation:'old_stone_wall'})){try{const info=await files(id);for(const [keys,suffix] of [[['nor_gl'],'-normal'],[['Rough','roughness'],'-rough'],...(['wood','foundation'].includes(name)?[[['Diffuse','diff','BaseColor'],'']]:[])]){const f=choose(info,keys,['jpg','jpeg'],['1k','2k']);if(f)await download(f,join(base,'surfaces',name+suffix+'.jpg'));else console.warn('Optional PBR channel unavailable:',name+suffix);}}catch(e){console.warn('Optional PBR material '+id+': '+e.message);}}
  try{await model('grass_medium_01');}catch(e){console.error('grass_medium_01: '+e.message);failures++;}
+ let yardCount=0;for(const a of YARD_ART){try{await model(a.id);yardCount++;}catch(e){console.warn('Optional yard model '+a.id+': '+e.message);}}console.log('Yard models downloaded: '+yardCount+'/'+YARD_ART.length);
  if(failures){console.error(`${failures} optional asset(s) failed; retry this command. Existing assets are preserved.`);process.exitCode=1;}else console.log('Grounded CC0 surfaces and grass installed.');
 }
 if(process.argv.includes('--grounded'))await grounded();else{await mkdir(base,{recursive:true});try{await terrain();await model('pine_tree_01');await model('tree_small_02');await download({url:'https://raw.githubusercontent.com/mrdoob/three.js/r180/examples/textures/waternormals.jpg'},join(base,'waternormals.jpg'));console.log('Mature scenery assets installed.');}catch(e){console.error(e.message);process.exitCode=1;}
