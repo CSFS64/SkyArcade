@@ -1,11 +1,12 @@
 import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
+import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
 import {visualFamily,selectVisual,edgeBlend,visualSkirt} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
-import {BUILDING_ASSETS,buildingURL,buildingScale} from './building-assets.mjs';
+import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType, footingHeights, scenicRoadPaths } from './countryside-layout.mjs';
 // Decorative scenery only. No collision, navigation or gameplay state.
@@ -47,9 +48,11 @@ export async function loadBuildingArt(renderer){
    if(!parts.length||parts.length>96||triangles>100000)throw Error('Source mesh budget exceeded: '+triangles+' triangles, '+parts.length+' parts');
    const scale=buildingScale(a,size),origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
    for(const part of parts)part.matrix.premultiply(origin);
-   const lodParts=parts.map(meshLOD),yaw=size.z>size.x?Math.PI/2:0;
-   out.push({...a,parts,lodParts,size,scale,yaw});
-   console.info('Building art loaded:',a.id,'source',size.toArray(),'scale',scale,'triangles',triangles);
+   const reduced=parts.map(meshLOD),batched=batchBuildingParts(parts,mergeGeometries),lodParts=batchBuildingParts(reduced,mergeGeometries),yaw=size.z>size.x?Math.PI/2:0;
+   const retained=new Set([...batched,...lodParts].map(p=>p.geometry));
+   for(const g of new Set([...parts,...reduced].map(p=>p.geometry)))if(!retained.has(g))g.dispose();
+   out.push({...a,parts:batched,lodParts,size,scale,yaw});
+   console.info('Building art loaded:',a.id,'source',size.toArray(),'scale',scale,'triangles',triangles,'batches',parts.length+' → '+batched.length,'LOD',lodParts.length);
   }catch(e){failures.push(a.id+': '+e.message);console.error('Building art rejected:',a.id,e);}
  }
  // Test branch must not silently reproduce the old buildings.
@@ -185,12 +188,17 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    }else if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});
   }
   if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
+  const combined=new THREE.Matrix4(),tint=new THREE.Color();
   for(const [asset,homes] of models){
+   // A house's static transform is identical for every material batch.
+   const authored=asset.id.startsWith('original-'),transforms=homes.map(a=>{
+    dummy.position.set(a.x,a.groundY,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
+    return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint};
+   });
    for(const part of t.lod===0?asset.parts:asset.lodParts){
     const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
-    for(let i=0;i<homes.length;i++){
-     const a=homes[i];dummy.position.set(a.x,a.groundY,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
-     mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));mesh.setColorAt(i,new THREE.Color().setScalar(asset.id.startsWith('original-')?.94+.06*a.tint:.91+.09*a.tint));
+    for(let i=0;i<transforms.length;i++){
+     const a=transforms[i];mesh.setMatrixAt(i,combined.multiplyMatrices(a.matrix,part.matrix));mesh.setColorAt(i,tint.setScalar(a.tint));
     }
     mesh.computeBoundingSphere();mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;group.add(mesh);
    }

@@ -18,3 +18,29 @@ export function buildingScale(asset,size){
  if(![size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>.001))throw Error('Invalid building dimensions');
  return Math.min(asset.height/size.y,asset.width/Math.max(size.x,size.z),asset.depth/Math.min(size.x,size.z));
 }
+
+// Combine only compatible opaque static art with the exact same material.
+// Caller owns source geometries and can release unused ones after both LODs.
+export function batchBuildingParts(parts,mergeGeometries){
+ const buckets=new Map(),out=[];
+ for(const p of parts){
+  const g=p.geometry,attrs=g.attributes,full=g.index?.count??attrs.position?.count;
+  if(p.material.transparent||!attrs.position||!attrs.normal||g.drawRange.start!==0||(g.drawRange.count!==Infinity&&g.drawRange.count!==full)||Object.values(g.morphAttributes).some(a=>a.length)||p.matrix.determinant()<=0||Object.values(attrs).some(a=>a.isInterleavedBufferAttribute||a.isInstancedBufferAttribute)||attrs.skinIndex||attrs.skinWeight){out.push(p);continue;}
+  const key=JSON.stringify([!!g.index,...Object.keys(attrs).sort().map(k=>[k,attrs[k].itemSize,attrs[k].normalized,attrs[k].array.constructor.name,attrs[k].gpuType])]);
+  let byFormat=buckets.get(p.material);if(!byFormat){byFormat=new Map();buckets.set(p.material,byFormat);}
+  const list=byFormat.get(key)||[];list.push(p);byFormat.set(key,list);
+ }
+ for(const [material,formats] of buckets)for(const list of formats.values()){
+  if(list.length<2){out.push(...list);continue;}
+  const copies=[];let merged=null;
+  try{
+   for(const p of list){const g=p.geometry.clone();copies.push(g);g.clearGroups();g.applyMatrix4(p.matrix);}
+   merged=mergeGeometries(copies,false);
+   if(!merged)throw Error('Incompatible building geometry');
+   merged.computeBoundingBox();merged.computeBoundingSphere();
+   out.push({geometry:merged,material,matrix:list[0].matrix.clone().identity()});
+  }catch{merged?.dispose();out.push(...list);}
+  finally{for(const g of copies)g.dispose();}
+ }
+ return out;
+}
