@@ -1,12 +1,13 @@
 import * as THREE from '/vendor/three.module.js';
 import {mapReference} from './village-visual.mjs';
+import {makeAmbientTraffic} from './ambient-traffic.mjs';
 import { makeCountryside, makeGroundCover } from './countryside-props.mjs';
 import { tileMesh, visibleTiles, tileURL } from './world-pack.mjs';
 // Streaming is independent of the simulation loop. Geometry is limited to the
 // current 9x9 tile window; custom textures are released when the tile leaves it.
 export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,surfaces={},grass=null,buildingArt=[],yardArt=[]){
  const loader=new THREE.TextureLoader(),loaded=new Map(),pending=new Map();let wanted=new Map(),queue=[],lastCenter='',disposed=false,failures=0;
- const countryside=makeCountryside(scene,world,surfaces,buildingArt,yardArt,weather),cover=makeGroundCover(scene,world,grass);
+ const countryside=makeCountryside(scene,world,surfaces,buildingArt,yardArt,weather),cover=makeGroundCover(scene,world,grass),traffic=makeAmbientTraffic(scene,world);
  // A single background worker keeps texture generation off the render thread.
  let worker=null,serial=0;const jobs=new Map();
  function stopArt(reason){worker?.terminate();worker=null;for(const j of jobs.values()){clearTimeout(j.timer);j.reject(Error(reason));}jobs.clear();}
@@ -74,9 +75,9 @@ float normalRoad=texture2D(surfaceMask,surfaceUV).g;
  // Interpolated cloud shade calculated in the vertex stage.
  reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v5-material-palette';return m;};
  const key=t=>`${t.x},${t.z}`;
- function drop(k){const e=loaded.get(k);if(!e)return;forest.drop(k);countryside.drop(k);scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();e.tex?.dispose();e.maskTex?.dispose();loaded.delete(k);}
+ function drop(k){const e=loaded.get(k);if(!e)return;forest.drop(k);countryside.drop(k);traffic.drop(k);scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();e.tex?.dispose();e.maskTex?.dispose();loaded.delete(k);}
  function build(t){const data=tileMesh(world,t.x,t.z,t.lod),g=new THREE.BufferGeometry();for(const [name,values,size] of [['position',data.positions,3],['normal',data.normals,3],['color',data.colors,3],['uv',data.uv,2]])g.setAttribute(name,new THREE.Float32BufferAttribute(values,size));g.setIndex(data.indices);g.computeBoundingSphere();const m=material(),mesh=new THREE.Mesh(g,m);mesh.receiveShadow=true;mesh.castShadow=t.lod<=1;mesh.position.set(t.x*world.tileSize,0,t.z*world.tileSize);return {mesh,t};}
- async function add(t){const k=key(t),old=loaded.get(k),e=build(t);if(old){if(old.tex){const held=old.tex;old.tex=null;applyArt(e,held);e.custom=old.custom;if(old.maskTex){const heldMask=old.maskTex;old.maskTex=null;applyMask(e,heldMask);}}drop(k);}scene.add(e.mesh);loaded.set(k,e);countryside.add(k,t);
+ async function add(t){const k=key(t),old=loaded.get(k),e=build(t);if(old){if(old.tex){const held=old.tex;old.tex=null;applyArt(e,held);e.custom=old.custom;if(old.maskTex){const heldMask=old.maskTex;old.maskTex=null;applyMask(e,heldMask);}}drop(k);}scene.add(e.mesh);loaded.set(k,e);countryside.add(k,t);traffic.add(k,t);
   const url=tileURL(world,t.x,t.z,'albedo');
   if(url&&!e.custom){try{const tex=await loader.loadAsync(url);if(disposed||loaded.get(k)!==e){tex.dispose();return;}applyArt(e,tex);applyMask(e,null);e.custom=true;}catch(err){failures++;console.warn('Tile albedo unavailable',k,err);}}
   if(!e.custom&&!disposed&&loaded.get(k)===e){try{const result=await art(t);if(disposed||loaded.get(k)!==e)return;const tex=new THREE.DataTexture(result.bytes,result.width,result.height,THREE.RGBAFormat);tex.magFilter=THREE.LinearFilter;tex.minFilter=THREE.LinearMipmapLinearFilter;tex.generateMipmaps=true;tex.flipY=false;tex.needsUpdate=true;applyArt(e,tex);if(result.mask){const maskTex=new THREE.DataTexture(result.mask,result.maskSize,result.maskSize,THREE.RGBAFormat);maskTex.magFilter=THREE.LinearFilter;maskTex.minFilter=THREE.LinearMipmapLinearFilter;maskTex.generateMipmaps=true;maskTex.needsUpdate=true;applyMask(e,maskTex);}}catch(err){failures++;console.warn('Synthetic tile art unavailable',k,err);}}
@@ -87,6 +88,6 @@ float normalRoad=texture2D(surfaceMask,surfaceUV).g;
  function reconcile(x,z){const center=`${Math.floor(x/world.tileSize)},${Math.floor(z/world.tileSize)}`;if(center===lastCenter)return;lastCenter=center;const list=visibleTiles(world,x,z);wanted=new Map(list.map(t=>[key(t),t]));for(const k of loaded.keys())if(!wanted.has(k))drop(k);queue=list.filter(t=>loaded.get(key(t))?.t.lod!==t.lod);}
  function pump(limit=1){for(let i=0;i<limit&&pending.size<2&&queue.length;i++){const t=queue.shift(),k=key(t);if(wanted.get(k)?.lod!==t.lod||pending.has(k)||loaded.get(k)?.t.lod===t.lod)continue;const job=add(t).catch(err=>{failures++;console.error('Tile failed',k,err);}).finally(()=>{pending.delete(k);const next=wanted.get(k);if(next&&next.lod!==t.lod&&loaded.get(k)?.t.lod!==next.lod)queue.push(next);});pending.set(k,job);}}
  return {async initialize(x,z){reconcile(x,z); // Load spawn's 3x3 neighborhood before enabling controls.
-  const near=queue.filter(t=>t.lod===0);queue=queue.filter(t=>t.lod!==0);for(const t of near)await add(t);},
-  update(camera,seconds){reconcile(camera.position.x,camera.position.z);pump();forest.update(camera,seconds);cover.update(camera);},stats(){return {tiles:loaded.size,pending:pending.size+queue.length,failures,trees:forest.total,near:forest.nearby,hamlets:countryside.count,groundCover:cover.count};},dispose(){disposed=true;stopArt('Landscape disposed');queue=[];wanted.clear();for(const k of [...loaded.keys()])drop(k);forest.dispose();countryside.dispose();cover.dispose();blankMask.dispose();for(const t of Object.values(surfaces))t.dispose();}};
+  const near=queue.filter(t=>t.lod===0);queue=queue.filter(t=>t.lod!==0);for(const t of near)await add(t);void traffic.start();},
+  update(camera,seconds){reconcile(camera.position.x,camera.position.z);pump();forest.update(camera,seconds);cover.update(camera);traffic.update(camera,seconds);},stats(){return {tiles:loaded.size,pending:pending.size+queue.length,failures,trees:forest.total,near:forest.nearby,hamlets:countryside.count,groundCover:cover.count,ambientVehicles:traffic.count};},dispose(){disposed=true;stopArt('Landscape disposed');queue=[];wanted.clear();for(const k of [...loaded.keys()])drop(k);forest.dispose();countryside.dispose();cover.dispose();traffic.dispose();blankMask.dispose();for(const t of Object.values(surfaces))t.dispose();}};
 }
