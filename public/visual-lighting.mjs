@@ -17,7 +17,7 @@ export function makeVisualLighting(scene,camera,renderer){
  updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=.12;l.shadow.radius=1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
  // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
- const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
+ const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
  const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze},...thermal};
  let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null;
  // Materials may tag themselves with userData.thermalClass (see THERMAL_CLASS); untagged ones are classified by colour.
@@ -28,7 +28,7 @@ export function makeVisualLighting(scene,camera,renderer){
   shader.fragmentShader=THERMAL_PARS_CLASSES+'uniform float thermalClass;\n'+shader.fragmentShader.replace('#include <opaque_fragment>','#include <opaque_fragment>\n'+thermalSurfaceGLSL(terrain));
  }
  function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
- const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,...thermal};
+ const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
  if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v1';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
@@ -36,16 +36,18 @@ export function makeVisualLighting(scene,camera,renderer){
 
  function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient;hemi.color.set(0xaac6ed);hemi.groundColor.set(0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
  if(thermalActive){
-  // No lighting in LWIR: fog and background become the air temperature, sun scattering is off.
+  // LWIR: surfaces emit their temperature; the lit result is only used to find sun and shadow.
+  // Fog and background become the air temperature (the fog chunk drops sun scattering itself).
   if(seconds-lastClimate>=.5||!climate){lastClimate=seconds;climate=thermalClimate(epochMs);
    thermal.thermalAir.value=climate.airC/100;thermal.thermalBase.value.set(climate.base);thermal.thermalSolar.value.set(climate.solar);thermal.thermalHeat.value=climate.heat;
    thermal.thermalSkyHorizon.value=climate.skyHorizonC/100;thermal.thermalSkyZenith.value=climate.skyZenithC/100;thermal.thermalSkyCloud.value=climate.skyCloudC/100;thermal.thermalSunHot.value=3*climate.sunVisible;}
-  const e=thermal.thermalAir.value;scene.fog.color.setRGB(e,e,e);scene.background.setRGB(e,e,e);shared.direct.value=0;
+  thermal.thermalDirect.value=s.direct;thermal.thermalSunI.value=s.sunIntensity*(sunColor.r+sunColor.g+sunColor.b)/3;
+  const e=thermal.thermalAir.value;scene.fog.color.setRGB(e,e,e);scene.background.setRGB(e,e,e);
  }
  // Keep the shadow cameras above the horizon during twilight, and keep shadow
  // lights allocated at night so the shader light count does not change.
  for(const l of csm.lights){l.color.copy(sunColor);l.intensity=s.sunIntensity;}
- if(!thermalActive&&(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20))){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
+ if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20)){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
  function setThermal(on){if(on===thermalActive)return;thermalActive=on;thermal.thermalOn.value=on?1:0;climate=null;if(!on)lastShadow=-Infinity;}
  return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};

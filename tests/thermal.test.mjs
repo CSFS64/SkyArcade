@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {thermalClimate,THERMAL_CLASS,agcStep,encodeStat,decodeStat} from '../public/thermal.mjs';
+import {thermalClimate,THERMAL_CLASS,agcStep,encodeStat,decodeStat,equalizeCurve} from '../public/thermal.mjs';
 const day0=Math.floor(Date.UTC(2026,6,1)/86400000)*86400000-120*60000; // world clock is UTC+2
 const at=h=>thermalClimate(day0+h*3600000);
 test('clear-night LWIR ordering: water and roads warm, grass and roofs cold',()=>{
@@ -27,4 +27,14 @@ test('AGC stat encoding round-trips and gain widens fast, narrows slowly',()=>{
  // In 0.1 s the window opens most of the way to a new extreme but gives back only a little range.
  assert.ok(wide.hi-.12>.4*(.2-.12));
  assert.ok(.6-narrow.hi<.15*(.6-.2));
+});
+test('equalised AGC curve is monotonic and gives the empty sky-ground gap almost no grey levels',()=>{
+ // 40% cold sky around -40 C, 60% ground spread over 10..30 C, in degC/100.
+ const s=[...Array.from({length:400},(_,i)=>-.42+.04*i/399),...Array.from({length:600},(_,i)=>.10+.20*i/599)];
+ const c=equalizeCurve(s,-.45,.32),at=x=>c[Math.min(255,Math.round((x+.45)/.77*255))];
+ for(let i=1;i<256;i++)assert.ok(c[i]>=c[i-1]);
+ assert.ok(at(.30)-at(.10)>.5,'ground gets at least its pixel share of the display range');
+ assert.ok(at(.08)-at(-.36)<.25,'gap between sky and ground is compressed');
+ const w=s.map((_,i)=>i<400?.25:1),cw=equalizeCurve(s,-.45,.32,{weights:w}),aw=x=>cw[Math.min(255,Math.round((x+.45)/.77*255))];
+ assert.ok(aw(.30)-aw(.10)>.65,'down-weighted sky leaves most of the range for the ground');
 });

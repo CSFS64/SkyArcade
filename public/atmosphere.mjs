@@ -19,7 +19,7 @@ export function installAtmosphere(THREE){
  // Three r180 exposes ShaderChunk. All changes are guarded by USE_FOG;
  // preserve the original depth varying and the non-exponential fog path.
  c.fog_pars_vertex+='\n#ifdef USE_FOG\nvarying vec3 vSceneryAirView;\n#endif\n';
- c.fog_pars_fragment+='\n#ifdef USE_FOG\nvarying vec3 vSceneryAirView;\nuniform vec3 airSunDirection;\nuniform vec3 airSunColor;\nuniform float airSunDirect;\n#endif\n';
+ c.fog_pars_fragment+='\n#ifdef USE_FOG\nvarying vec3 vSceneryAirView;\nuniform vec3 airSunDirection;\nuniform vec3 airSunColor;\nuniform float airSunDirect;\nuniform float airThermal;\n#endif\n';
  c.fog_vertex+='\n#ifdef USE_FOG\nvSceneryAirView=mvPosition.xyz;\n#endif\n';
  const before=c.fog_fragment;
  const expression=/float\s+fogFactor\s*=\s*1\.0\s*-\s*exp\([^;]+;/;
@@ -31,7 +31,8 @@ export function installAtmosphere(THREE){
  float airLow=(exp(-max(0.0,airHeight+airDeltaY/6.0)/600.0)
               +exp(-max(0.0,airHeight+airDeltaY*.5)/600.0)
               +exp(-max(0.0,airHeight+airDeltaY*(5.0/6.0))/600.0))/3.0;
- float optical=fogDensity*airDistance*(.52+1.05*airLow);
+  // LWIR sees through light haze far better than visible light; the far-edge blend below is unchanged.
+ float optical=fogDensity*airDistance*(.52+1.05*airLow)*(1.0-.55*airThermal);
  float fogFactor=1.0-exp(-optical*optical*.72);
  // Fully blend the far scenery before the streaming window ends.
  float airEdge=smoothstep(.64,.99,fogDensity*airDistance);
@@ -44,7 +45,7 @@ export function installAtmosphere(THREE){
  vec3 airT=exp(-optical*optical*.72*vec3(.78,1.0,1.28))*(1.0-airEdge);
  vec3 airRay=normalize(transpose(mat3(viewMatrix))*vSceneryAirView+vec3(0.0,0.00001,0.0));
  float airMu=max(0.0,dot(airRay,airSunDirection));
- float airForward=pow(airMu,12.0)*airSunDirect*.20*fogFactor*(1.0-airEdge);
+ float airForward=pow(airMu,12.0)*airSunDirect*.20*fogFactor*(1.0-airEdge)*(1.0-airThermal);
  gl_FragColor.rgb=gl_FragColor.rgb*airT+fogColor*(1.0-airT)+airSunColor*airForward;
  #else
  gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,fogFactor);

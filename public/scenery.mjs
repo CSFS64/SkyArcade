@@ -127,7 +127,7 @@ function bakeTree(renderer,model,bounds,withNormals=false){
 function treeImpostor(atlas,weather=null){
  const uniforms=Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog),{sideMap:{value:atlas.side},obliqueMap:{value:atlas.oblique},topMap:{value:atlas.top},normalSide:{value:atlas.normalSide||atlas.side},normalOblique:{value:atlas.normalOblique||atlas.oblique},normalTop:{value:atlas.normalTop||atlas.top},normalReady:{value:atlas.normalSide?1:0}});
  if(weather){uniforms.cloudTime=weather.time;uniforms.solarDirection=weather.light.direction;uniforms.skyDay=weather.light.day;uniforms.solarDirect=weather.light.direct;uniforms.solarColor=weather.light.sunColor;}
- if(weather?.light?.thermalOn)for(const k of ['thermalOn','thermalAir','thermalBase','thermalSolar','thermalHeat','thermalSun'])uniforms[k]=weather.light[k];
+ if(weather?.light?.thermalOn)for(const k of ['thermalOn','thermalAir','thermalBase','thermalSolar','thermalHeat','thermalSun','thermalDirect','thermalSunI'])uniforms[k]=weather.light[k];
  return new THREE.ShaderMaterial({uniforms,fog:true,side:THREE.DoubleSide,toneMapped:true,vertexShader:`
  ${weather?`uniform float cloudTime; uniform vec3 solarDirection; uniform float skyDay; uniform float solarDirect; ${weather.glsl}`:''}
  varying vec2 treeUv; varying float elevation; varying float treeTint; varying vec3 treeRight; varying vec3 treeUp; varying vec3 treeToward;
@@ -249,7 +249,7 @@ export function decorate(scene,renderer,ground,world,light){
   // Water.js renders a second view. Refresh the reflection at most 12 times/sec.
   // LWIR water: nearly constant temperature plus reflected cold sky.
   if(light.thermalOn&&water.material.fragmentShader.includes('gl_FragColor = vec4( outgoingLight, alpha );')){
-   for(const k of ['thermalOn','thermalAir','thermalBase','thermalSolar','thermalHeat','thermalSun','thermalSkyHorizon','thermalSkyZenith'])water.material.uniforms[k]=light[k];
+   for(const k of ['thermalOn','thermalAir','thermalBase','thermalSolar','thermalHeat','thermalSun','thermalDirect','thermalSunI','thermalSkyHorizon','thermalSkyZenith'])water.material.uniforms[k]=light[k];
    water.material.fragmentShader=THERMAL_PARS_CLASSES+THERMAL_PARS_SKY+water.material.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, alpha );',THERMAL_WATER_GLSL+'\n gl_FragColor = vec4( outgoingLight, alpha );');water.material.needsUpdate=true;
   }
   const reflect=water.onBeforeRender;let reflected=-Infinity;
