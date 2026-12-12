@@ -83,6 +83,13 @@ export function formatSignalTelemetry(s){
  ].join('\n');
 }
 // Independent codec resolution; preserve aspect ratio and never enlarge the source.
+// The standard game client uses this fixed sampling and presentation profile.
+export const VIDEO_BASELINE=Object.freeze({width:1280,height:720,fps:30});
+export function fitVideoViewport(width,height){
+ const w=Math.max(1,width),h=Math.max(1,height),scale=Math.min(w/VIDEO_BASELINE.width,h/VIDEO_BASELINE.height);
+ const dw=VIDEO_BASELINE.width*scale,dh=VIDEO_BASELINE.height*scale;
+ return {width:dw,height:dh,left:(w-dw)/2,top:(h-dh)/2};
+}
 export function videoDimensions(width,height,maxWidth=0,maxHeight=0){
  const w=Math.max(2,Math.floor(width/2)*2),h=Math.max(2,Math.floor(height/2)*2);
  const scale=Math.min(1,maxWidth>0?maxWidth/w:1,maxHeight>0?maxHeight/h:1);
@@ -136,9 +143,10 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   while(queue.length>limit){queue.shift().frame.close();discarded++}
  }
  function resize(){
-  const {width:nw,height:nh}=videoDimensions(source.width,source.height);
+  const fixed=localProfile?.fixedBaseline===true;
+  const {width:nw,height:nh}=fixed?VIDEO_BASELINE:videoDimensions(source.width,source.height);
   const host=videoDimensions(nw,nh,settings.maxWidth,settings.maxHeight);
-  const {width:cw,height:ch}=localProfile&&settings.autoResolution?videoDimensions(host.width,host.height,localProfile.width,localProfile.height):host;
+  const {width:cw,height:ch}=fixed?VIDEO_BASELINE:localProfile&&settings.autoResolution?videoDimensions(host.width,host.height,localProfile.width,localProfile.height):host;
   if(nw===w&&nh===h&&cw===codecW&&ch===codecH)return false;
   if(nw!==w||nh!==h){w=nw;h=nh;display.width=w;display.height=h;prev.width=w;prev.height=h;}
   codecW=cw;codecH=ch;reset();return true;
