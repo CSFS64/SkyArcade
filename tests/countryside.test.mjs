@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-import {fieldAt,shelterAt,villageForTile,villageMask,nearGroundHeight,footingHeights} from '../public/countryside-layout.mjs';
+import {fieldAt,shelterAt,villageForTile,villageMask,nearGroundHeight,footingHeights,scenicRoadEdge,scenicRoadMask} from '../public/countryside-layout.mjs';
 import {elevation} from '../public/world-pack.mjs';
 const pack=()=>JSON.parse(readFileSync(new URL('../worlds/temperate-plains/manifest.json',import.meta.url),'utf8'));
 const plain=v=>v?{...v,point:undefined,curve:undefined,rowAt:undefined}:null;
@@ -35,4 +35,20 @@ test('decorative parcels and garden trees remain deterministic and bounded',()=>
   for(const lot of v.lots){const q=v.point(lot.u,lot.front+lot.side*(lot.depth-3));const m=villageMask(v,q.x,q.z);if(m.garden>0)gardens++;assert.ok(m.yard>=0&&m.yard<=1);}
  }
  assert.ok(trees>0);assert.ok(gardens>0);
+});
+
+test('scenic road edges use shared world coordinates and survive map expansion',()=>{
+ const p=pack(),q=structuredClone(p);q.bounds.maxX+=4;q.version++;
+ for(const axis of ['x','z'])for(let z=-4;z<=4;z++)for(let x=-4;x<=4;x++){
+  const a=scenicRoadEdge(p,axis,x,z);assert.deepEqual(a,scenicRoadEdge(q,axis,x,z));if(!a)continue;
+  const h=elevation(p,a.x,a.z);if(h<6)continue;
+  const nx=axis==='x'?1:0,nz=axis==='z'?1:0;
+  for(const d of [-.5,0,.5])assert.ok(scenicRoadMask(p,a.x+d*nx,a.z+d*nz,h).road>.99);
+  assert.deepEqual(scenicRoadMask(p,a.x,a.z,h),scenicRoadMask(q,a.x,a.z,h));
+ }
+});
+test('scenic roads respect custom tile overrides and fade at water',()=>{
+ const p=pack(),a=scenicRoadEdge(p,'x',0,0);assert.ok(a);
+ assert.equal(scenicRoadMask(p,a.x,a.z,0).road,0);
+ p.tiles['-1,0']={albedo:'tiles/custom.jpg'};assert.equal(scenicRoadEdge(p,'x',0,0),null);
 });

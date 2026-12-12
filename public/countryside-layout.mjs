@@ -128,8 +128,84 @@ export function villageMask(v,x,z){
  return {lane,yard,garden:garden*(1-lane),court:court*(1-lane)};
 }
 
-// Decorative materials only: no road network, collision or navigation data.
-// Distances are continuous in world space, including across chunk boundaries.
+// Render-only fictional road ribbons. Shared edge coordinates are independent of
+// loading order and map bounds. No vehicle navigation, collision or real map data.
+const roadCache=new WeakMap();
+const authored=(p,x,z)=>!!(p.tiles?.[`${x},${z}`]?.albedo||p.tiles?.[`${x},${z}`]?.vegetation);
+export function scenicRoadEdge(p,axis,tx,tz){
+ if(p.generator!=='fictional-rolling-v1'||p.tileSize<1000)return null;
+ // axis x: boundary between west/east tiles; axis z: north/south.
+ const ax=axis==='x',s=p.tileSize;
+ if(authored(p,tx,tz)||authored(p,tx-(ax?1:0),tz-(ax?0:1)))return null;
+ if(!ax&&hash(tx,tz,p.seed+820)>.54)return null;
+ const t=.23+.54*hash(tx,tz,p.seed+(ax?821:822)),offset=t*s;
+ return {x:tx*s+(ax?0:offset),z:tz*s+(ax?offset:0),width:ax?8:6.5,type:ax?0:2/3};
+}
+function scenicRoadTile(p,tx,tz){
+ let cache=roadCache.get(p);if(!cache){cache=new Map();roadCache.set(p,cache);}
+ const key=tx+','+tz;
+ if(cache.has(key)){const cached=cache.get(key);cache.delete(key);cache.set(key,cached);return cached;}
+ const s=p.tileSize,cell=128,bins=new Map(),ox=tx*s,oz=tz*s;
+ const result={bins,ox,oz,cell};
+ cache.set(key,result);if(cache.size>128)cache.delete(cache.keys().next().value);
+ if(p.generator!=='fictional-rolling-v1'||authored(p,tx,tz)||s<1000)return result;
+ const v=villageForTile(p,tx,tz),row=v?.rows.find(r=>r.offset===0);
+ const hub={x:ox+s*(.43+.14*hash(tx,tz,p.seed+827)),z:oz+s*(.43+.14*hash(tx,tz,p.seed+828))};
+ function add(a,b,width,type){
+  const dx=b.x-a.x,dz=b.z-a.z,den=dx*dx+dz*dz;if(den<.001)return;
+  const seg={a,dx,dz,den,width,type},pad=width*.5+7;
+  for(let j=Math.floor((Math.min(a.z,b.z)-pad-oz)/cell);j<=Math.floor((Math.max(a.z,b.z)+pad-oz)/cell);j++)
+   for(let i=Math.floor((Math.min(a.x,b.x)-pad-ox)/cell);i<=Math.floor((Math.max(a.x,b.x)+pad-ox)/cell);i++){
+    const k=i+','+j,list=bins.get(k)||[];list.push(seg);bins.set(k,list);
+   }
+ }
+ const edges=[
+  [scenicRoadEdge(p,'x',tx,tz),1,0,-1],
+  [scenicRoadEdge(p,'x',tx+1,tz),-1,0,1],
+  [scenicRoadEdge(p,'z',tx,tz),0,1,0],
+  [scenicRoadEdge(p,'z',tx,tz+1),0,-1,0]
+ ];
+ for(const [edge,nx,nz,side] of edges){
+  if(!edge)continue;
+  const inner={x:edge.x+nx*48,z:edge.z+nz*48};
+  add(edge,inner,edge.width,edge.type);
+  let end=hub,ex=0,ez=0;
+  if(v&&row){
+   const sign=side||((edge.x-v.x)*v.co+(edge.z-v.z)*v.si>=0?1:-1),u=sign>0?row.end:row.start;
+   // Slight overlap with the existing village street at its end.
+   end=v.point(u-sign*5,v.rowAt(row,u-sign*5));
+   const ahead=v.point(u+sign*8,v.rowAt(row,u+sign*8)),len=Math.hypot(ahead.x-end.x,ahead.z-end.z)||1;
+   ex=(ahead.x-end.x)/len;ez=(ahead.z-end.z)/len;
+  }
+  const len=Math.hypot(inner.x-end.x,inner.z-end.z),reach=Math.min(260,len*.32);
+  if(!v){ex=(inner.x-end.x)/(len||1);ez=(inner.z-end.z)/(len||1);}
+  const a={x:inner.x+nx*reach,z:inner.z+nz*reach},b={x:end.x+ex*reach,z:end.z+ez*reach};
+  const n=Math.max(12,Math.ceil(len/20));let last=inner;
+  for(let i=1;i<=n;i++){
+   const t=i/n,q=1-t;
+   const pt={x:q*q*q*inner.x+3*q*q*t*a.x+3*q*t*t*b.x+t*t*t*end.x,z:q*q*q*inner.z+3*q*q*t*a.z+3*q*t*t*b.z+t*t*t*end.z};
+   add(last,pt,edge.width,edge.type);last=pt;
+  }
+ }
+ return result;
+}
+export function scenicRoadMask(p,x,z,h){
+ if(p.generator!=='fictional-rolling-v1'||h<1||p.tileSize<1000)return {road:0,verge:0,type:0};
+ const s=p.tileSize,tx=Math.floor(x/s),tz=Math.floor(z/s),r=scenicRoadTile(p,tx,tz);
+ const segments=r.bins.get(Math.floor((x-r.ox)/r.cell)+','+Math.floor((z-r.oz)/r.cell));
+ let road=0,verge=0,type=0;
+ if(!segments)return {road,verge,type};
+ for(const seg of segments){
+  const t=clamp01(((x-seg.a.x)*seg.dx+(z-seg.a.z)*seg.dz)/seg.den);
+  const d=Math.hypot(x-seg.a.x-t*seg.dx,z-seg.a.z-t*seg.dz),half=seg.width*.5;
+  const core=1-smooth(clamp01((d-half)/3.5));
+  if(core>road||(core===road&&core>0&&seg.type<type)){road=core;type=seg.type;}
+  verge=Math.max(verge,1-smooth(clamp01((d-half-2)/5)));
+ }
+ const dry=smooth(clamp01((h-1)/5));return {road:road*dry,verge:verge*dry,type};
+}
+
+// Decorative materials only. No collision or navigation data.
 export function villageRoadType(p,village){return hash(Math.floor(village.x/p.tileSize),Math.floor(village.z/p.tileSize),p.seed+236)>.7?1/3:0;}
 export function surfaceAt(p,x,z,field,h,forest,village){
  const s=p.seed, {fx,fz,gap}=field;
@@ -139,10 +215,9 @@ export function surfaceAt(p,x,z,field,h,forest,village){
  const dry=smooth(clamp01((h-5)/8))*(1-smooth(clamp01((forest-.18)/.45)));
  const track=selection*dry*(1-smooth(clamp01((gap-.008)/.021)));
  const verge=Math.max(selection*dry*(1-smooth(clamp01((gap-.024)/.035))),lane.yard*.23);
- const road=Math.max(track,lane.lane);
- // Road classes: village asphalt/concrete, decorative field gravel/dirt.
- const roadType=lane.lane>0&&lane.lane>=track?villageRoadType(p,village):(hash(fx,fz,s+237)>.48?1:2/3);
- return {kind,road,roadType,verge:Math.max(road,verge),yard:lane.yard,garden:lane.garden||0,court:lane.court||0};
+ const scenic=scenicRoadMask(p,x,z,h),road=Math.max(track,lane.lane,scenic.road);
+ const roadType=lane.lane>0&&lane.lane>=Math.max(track,scenic.road)?villageRoadType(p,village):scenic.road>0&&scenic.road>=track?scenic.type:(hash(fx,fz,s+237)>.48?1:2/3);
+ return {kind,road,roadType,verge:Math.max(road,verge,scenic.verge),yard:lane.yard,garden:lane.garden||0,court:lane.court||0};
 }
 
 export function nearGroundHeight(world,x,z,lod=0){
