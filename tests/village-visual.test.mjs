@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FAMILIES,FACADE_TEXTURES,originalVariant,selectVisual,visualFamily,surfaceUV,materialRepeat,facadeAmbient,edgeBlend,visualSkirt} from '../public/village-visual.mjs';
+import {FAMILIES,FACADE_TEXTURES,originalVariant,selectVisual,visualFamily,surfaceUV,materialRepeat,facadeAmbient,edgeBlend,visualSkirt,ART_MAP_MEDIANS,srgbToLinear,mappedTint,mapReference} from '../public/village-visual.mjs';
 test('original visual families and compound silhouettes are distinct and stable',()=>{
  const variants=new Set();for(let f=0;f<FAMILIES.length;f++)for(let i=0;i<6;i++)for(const c of [false,true]){
   const a=originalVariant(f,i,c);assert.deepEqual(a,originalVariant(f,i,c));assert.equal(a.compound,c);assert.ok(a.wallH>0&&a.roofH>0);variants.add(JSON.stringify(a));
@@ -51,3 +51,11 @@ test('facade base shading is restrained and reaches neutral albedo above base',(
 
 test('existing surface overlay fades at its edges without changing its geometry',()=>{assert.equal(edgeBlend(0,10,4),1);assert.equal(edgeBlend(2,10,4),0);assert.equal(edgeBlend(0,0,4),0);assert.ok(edgeBlend(1.7,10,4)>.4&&edgeBlend(1.7,10,4)<.6);});
 test('visual footing strip follows sampled ground and leaves each structure footprint separate',()=>{const r={x:3,z:7,w:8,d:4},m=visualSkirt(r,5,(x,z)=>x*.15+z*.1,(x,z)=>({x,z}));assert.ok(m.vertices.length>24);assert.equal(m.uv.length,m.vertices.length/3*2);assert.ok(m.indices.every(i=>i>=0&&i<m.vertices.length/3));for(let i=0;i<m.vertices.length;i+=6){assert.equal(m.vertices[i+1],5);assert.ok(m.vertices[i+4]<5);assert.equal(m.vertices[i],m.vertices[i+3]);assert.equal(m.vertices[i+2],m.vertices[i+5]);}});
+
+test('supplied color maps use linear reference luminance and restrained material tint',()=>{
+ assert.equal(srgbToLinear(0),0);assert.equal(srgbToLinear(1),1);assert.ok(Math.abs(srgbToLinear(.5)-.21404114)<1e-6);
+ for(const k of Object.keys(ART_MAP_MEDIANS)){assert.ok(mapReference(k)>0&&mapReference(k)<1);}
+ assert.ok(mapReference('asphalt')<mapReference('concrete'));assert.ok(mapReference('wood')<mapReference('plaster'));
+ assert.deepEqual(mappedTint(0xffffff,true),[1,1,1]);assert.deepEqual(mappedTint(0x000000,false),[0,0,0]);
+ assert.ok(mappedTint(0x998877,true).every(v=>v>=.72&&v<=1));
+});
