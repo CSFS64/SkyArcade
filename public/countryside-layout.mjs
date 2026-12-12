@@ -99,6 +99,7 @@ export function villageMask(v,x,z){
 
 // Decorative materials only: no road network, collision or navigation data.
 // Distances are continuous in world space, including across chunk boundaries.
+export function villageRoadType(p,village){return hash(Math.floor(village.x/p.tileSize),Math.floor(village.z/p.tileSize),p.seed+236)>.7?1/3:0;}
 export function surfaceAt(p,x,z,field,h,forest,village){
  const s=p.seed, {fx,fz,gap}=field;
  const kind=Math.min(5,Math.floor(hash(fx,fz,s+231)*6));
@@ -109,7 +110,7 @@ export function surfaceAt(p,x,z,field,h,forest,village){
  const verge=Math.max(selection*dry*(1-smooth(clamp01((gap-.024)/.035))),lane.yard*.23);
  const road=Math.max(track,lane.lane);
  // Road classes: village asphalt/concrete, decorative field gravel/dirt.
- const roadType=lane.lane>track?(hash(Math.floor(village.x/p.tileSize),Math.floor(village.z/p.tileSize),s+236)>.7?1/3:0):(hash(fx,fz,s+237)>.48?1:2/3);
+ const roadType=lane.lane>0&&lane.lane>=track?villageRoadType(p,village):(hash(fx,fz,s+237)>.48?1:2/3);
  return {kind,road,roadType,verge:Math.max(road,verge),yard:lane.yard};
 }
 
