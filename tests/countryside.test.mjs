@@ -24,3 +24,15 @@ test('individual decorative layouts vary within each category and keep asset siz
 });
 
 test('render-only footing covers all sampled corners on each visible terrain LOD',()=>{const p=pack();for(const lod of [0,1,2])for(const yaw of [0,.6,1.7]){const f=footingHeights(p,1234,2741,18,12,yaw,lod);assert.ok(f.low<=f.center&&f.center<=f.high);assert.equal(f.center,nearGroundHeight(p,1234,2741,lod));for(const u of [-.5,.5])for(const v of [-.5,.5]){const y=nearGroundHeight(p,1234+Math.cos(yaw)*u*18+Math.sin(yaw)*v*12,2741-Math.sin(yaw)*u*18+Math.cos(yaw)*v*12,lod);assert.ok(y>=f.low&&y<=f.high);}}});
+
+test('decorative parcels and garden trees remain deterministic and bounded',()=>{
+ const p=pack();let gardens=0,trees=0;
+ for(let z=-8;z<=8;z++)for(let x=-8;x<=8;x++){
+  const v=villageForTile(p,x,z);if(!v)continue;
+  assert.equal(v.lotGroups.flat(2).length,v.lots.length);
+  for(const lot of v.lots){assert.ok(lot.depth>=lot.setback+lot.houseDepth);assert.ok(lot.depth<=46);assert.ok(lot.width>0);}
+  for(const t of v.gardenTrees){trees++;assert.ok(t.height>=4.5&&t.height<=9);assert.ok(t.x>x*p.tileSize&&t.x<(x+1)*p.tileSize);assert.ok(t.z>z*p.tileSize&&t.z<(z+1)*p.tileSize);}
+  for(const lot of v.lots){const q=v.point(lot.u,lot.front+lot.side*(lot.depth-3));const m=villageMask(v,q.x,q.z);if(m.garden>0)gardens++;assert.ok(m.yard>=0&&m.yard<=1);}
+ }
+ assert.ok(trees>0);assert.ok(gardens>0);
+});

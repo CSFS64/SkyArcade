@@ -15,7 +15,7 @@ const tau=Math.PI*2;
 // No color or depth is written in the normal camera pass.
 const canopyShadowGeometry=new THREE.CylinderGeometry(.16,.34,.66,6,1);
 const canopyShadowMaterial=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
-function forestShadow(list,scene,species){if(!list.length)return null;const mesh=new THREE.InstancedMesh(canopyShadowGeometry,canopyShadowMaterial,list.length),d=new THREE.Object3D();for(let i=0;i<list.length;i++){const p=list[i],h=10+p.r*9;d.position.set(p.x,p.y+h*.63,p.z);d.rotation.set(0,p.s*tau,0);d.scale.set(h*(species===1?.72:1.15),h,h*(species===1?.72:1.15));d.updateMatrix();mesh.setMatrixAt(i,d.matrix);}mesh.computeBoundingSphere();mesh.castShadow=true;scene.add(mesh);return mesh;}
+function forestShadow(list,scene,species){if(!list.length)return null;const mesh=new THREE.InstancedMesh(canopyShadowGeometry,canopyShadowMaterial,list.length),d=new THREE.Object3D();for(let i=0;i<list.length;i++){const p=list[i],h=p.height??(10+p.r*9);d.position.set(p.x,p.y+h*.63,p.z);d.rotation.set(0,p.s*tau,0);d.scale.set(h*(species===1?.72:1.15),h,h*(species===1?.72:1.15));d.updateMatrix();mesh.setMatrixAt(i,d.matrix);}mesh.computeBoundingSphere();mesh.castShadow=true;scene.add(mesh);return mesh;}
 
 function grain(x,y){let n=Math.imul(x+17,374761393)^Math.imul(y+31,668265263);return ((Math.imul(n^(n>>>13),1274126177)>>>0)/4294967295);}
 const cloudFunctions=`
@@ -178,7 +178,7 @@ async function makeForest(macro,ground,scene,renderer,weather){
   let list=points[k].get(key);if(!list){list=[];points[k].set(key,list);}list.push({x,y,z,r:grain(i+123,j+31),s:grain(j+83,i+4)});
  }
  const loader=new GLTFLoader(),sets=[],dummy=new THREE.Object3D();let total=0;
- function matrix(p){dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.s*tau,0);dummy.scale.setScalar(10+p.r*9);dummy.updateMatrix();return dummy.matrix;}
+ function matrix(p){dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.s*tau,0);dummy.scale.setScalar(p.height??(10+p.r*9));dummy.updateMatrix();return dummy.matrix;}
  const hidden=new THREE.Matrix4().makeScale(0,0,0);
  for(const [k,id] of ['tree_small_02','pine_tree_01'].entries()){
   const {scene:model}=await loader.loadAsync('/assets/models/'+id+'/tree.gltf');model.updateMatrixWorld(true);
@@ -271,11 +271,12 @@ export async function makeStreamForest(world,scene,renderer,weather){
   const detailed=cap?pieces.map(p=>{const m=new THREE.InstancedMesh(p.g,p.material,cap);m.count=0;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.frustumCulled=false;m.receiveShadow=true;m.castShadow=true;scene.add(m);return m;}):[];
   sets.push({bill,mat,atlas,cap,detailed,pieces,selected:[]});
  }
- function matrix(p){dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.s*tau,0);dummy.scale.setScalar(10+p.r*9);dummy.updateMatrix();return dummy.matrix;}
+ function matrix(p){dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.s*tau,0);dummy.scale.setScalar(p.height??(10+p.r*9));dummy.updateMatrix();return dummy.matrix;}
  function show(e,visible){if(!chunks.has(e.key)||chunks.get(e.key)[e.species]!==e.entry)return;const m=e.entry.mesh;m.setMatrixAt(e.i,visible?matrix(e.p):hidden);m.instanceMatrix.needsUpdate=true;}
  function drop(key){const entries=chunks.get(key);if(!entries)return;for(const e of entries){if(e.mesh){scene.remove(e.mesh);e.mesh.dispose();}if(e.shadow){scene.remove(e.shadow);e.shadow.dispose();}total-=e.list.length;}chunks.delete(key);last=-Infinity;}
  return {get total(){return total;},get nearby(){return nearby;},drop,add(key,t,mask){drop(key);const lists=[[],[]],s=world.tileSize,n=Math.ceil(s/10);const density=[.95,.95,.85][t.lod],village=villageForTile(world,t.x,t.z),custom=!!world.tiles?.[key]?.albedo||!!mask;
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){const gx=t.x*n+i,gz=t.z*n+j;if(t.lod===1&&((gx+gz)&1)||t.lod===2&&((gx&1)||(gz&1)))continue;if(grain(gx+1277,gz-471)>density)continue;const u=(i+.12+.76*grain(gx,gz))/n,v=(j+.12+.76*grain(gz+453,gx))/n,x=(t.x+u)*s,z=(t.z+v)*s,y=elevation(world,x,z);if(y<7)continue;const cover=mask?mask(u,v):vegetation(world,x,z);const field=custom?null:fieldAt(world,x,z);const belt=custom?0:shelterAt(world,x,z,field,y);const yard=villageMask(village,x,z).yard;const road=custom?0:surfaceAt(world,x,z,field,y,cover,village).road;const coverage=Math.max(Math.pow(cover,.64),belt*.98)*(1-yard)*(1-Math.min(1,road*2));if(grain(gx+1277,gz-471)>coverage*density)continue;const grove=grain(Math.floor(gx/21)+763,Math.floor(gz/21)+17),mix=grain(gx+763,gz+17),k=mix>(grove>.69?.28:.85)?1:0;lists[k].push({x,y:nearGroundHeight(world,x,z,t.lod)-.18,z,r:grain(gx+123,gz+31),s:grain(gz+83,gx+4)});}
+  for(const tree of village?.gardenTrees||[])lists[0].push({...tree,y:nearGroundHeight(world,tree.x,tree.z,t.lod)-.10});
   const entries=lists.map((list,k)=>{if(!list.length)return {list,mesh:null};const a=sets[k],mesh=new THREE.InstancedMesh(a.bill,a.mat,list.length);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);for(let i=0;i<list.length;i++)mesh.setMatrixAt(i,matrix(list[i]));mesh.computeBoundingSphere();scene.add(mesh);total+=list.length;return {list,mesh,shadow:t.lod<=1?forestShadow(list.filter((_,i)=>i%Math.max(1,Math.ceil(list.length/(t.lod===0?1800:800)))===0),scene,k):null};});chunks.set(key,entries);last=-Infinity;
  },update(camera,seconds){if(seconds-last<.45||(last!==-Infinity&&camera.position.distanceTo(at)<12))return;last=seconds;at.copy(camera.position);nearby=0;
   for(let k=0;k<sets.length;k++){const a=sets[k];for(const e of a.selected)show(e,true);a.selected=[];if(!a.cap)continue;for(const [key,entries] of chunks){const entry=entries[k];if(!entry.mesh)continue;const sphere=entry.mesh.boundingSphere;if(sphere&&Math.hypot(sphere.center.x-at.x,sphere.center.z-at.z)>sphere.radius+300)continue;for(let i=0;i<entry.list.length;i++){const p=entry.list[i],d=(p.x-at.x)**2+(p.y-at.y)**2+(p.z-at.z)**2;if(d<260**2)a.selected.push({key,entry,species:k,i,p,d});}}

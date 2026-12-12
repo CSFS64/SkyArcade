@@ -29,18 +29,18 @@ export function villageForTile(p,tx,tz){
  const half=Math.min(55+260*r+45*R(1),s*.23);
  const laneWidth=3+3.8*r+R(2);
  const n=type==='farmstead'?1:type==='ribbon'?(R(3)<.22?2:1):type==='village'?(R(3)<.25?3:2):3+(R(3)>.65?1:0);
- const rows=[{offset:0,start:-half,end:half,width:laneWidth,wave:0,phase:0,depth:26+13*R(4)}];
+ const rows=[{offset:0,start:-half,end:half,width:laneWidth,wave:0,phase:0,skew:0,depth:26+13*R(4)}];
  for(let i=1;i<n;i++){
   const sign=i===1?(R(5)<.5?-1:1):i===2?-Math.sign(rows[1].offset):Math.sign(rows[1].offset);
   const outer=i===3?Math.abs(rows[1].offset):0;
   const offset=sign*(outer+68+32*R(6,i));
-  rows.push({offset,start:-half*(.55+.37*R(7,i)),end:half*(.55+.37*R(8,i)),width:3.3+2.3*R(9,i),wave:5+8*R(10,i),phase:Math.PI*2*R(11,i),depth:24+14*R(12,i)});
+  rows.push({offset,start:-half*(.55+.37*R(7,i)),end:half*(.55+.37*R(8,i)),width:3.3+2.3*R(9,i),wave:5+8*R(10,i),phase:Math.PI*2*R(11,i),skew:(R(19,i)-.5)*22,depth:24+14*R(12,i)});
  }
  rows.sort((a,b)=>a.offset-b.offset);
  const lanes=rows.map(q=>q.offset),spread=Math.max(...lanes.map(Math.abs))+65;
  const bend=5+23*R(13),phase=Math.PI*2*R(14),bend2=3+11*R(15);
  const curve=u=>bend*Math.sin(u/half*Math.PI*.8+phase)+bend2*Math.sin(u/half*Math.PI*1.6+phase*.5);
- const rowAt=(row,u)=>row.offset+row.wave*Math.sin(u/half*Math.PI+row.phase);
+ const rowAt=(row,u)=>row.offset+row.wave*Math.sin(u/half*Math.PI+row.phase)+row.skew*u/half;
  const commonStart=Math.max(...rows.map(row=>row.start)),commonEnd=Math.min(...rows.map(row=>row.end));
  const cross=n===1?[]:[commonStart+(commonEnd-commonStart)*(.12+.20*R(16))];
  if(n>1&&R(17)>.26)cross.push(commonStart+(commonEnd-commonStart)*(.67+.22*R(18)));
@@ -52,7 +52,7 @@ export function villageForTile(p,tx,tz){
   if(samples.some(q=>q.x<=tx*s+12||q.x>=(tx+1)*s-12||q.z<=tz*s+12||q.z>=(tz+1)*s-12))continue;
   const heights=samples.map(q=>elevation(p,q.x,q.z));
   if(Math.min(...heights)<15||Math.max(...heights)-Math.min(...heights)>42||vegetation(p,x,z)>.53)continue;
-  const homes=[],lots=[];
+  const homes=[],lots=[],lotGroups=rows.map(()=>[[],[]]);
   for(let li=0;li<rows.length;li++)for(const side of [-1,1]){
    const row=rows[li],apartmentRow=type==='town'&&row.offset===0;
    let cursor=row.start+9+12*R(20,li*3+side),i=0;
@@ -60,41 +60,72 @@ export function villageForTile(p,tx,tz){
    while(cursor<row.end-12){
     const j=i+li*101+side*211,h=R(30,j),apartment=apartmentRow&&R(31,j)<.62+.30*R(32);
     const asset=apartment?BUILDING_ASSETS[3+(h>.56?1:0)]:BUILDING_ASSETS[h<mixBrick?0:h<mixBrick+mixWood?1:2];
-    const width=asset.width+(apartment?12:6)+10*R(33,j);
+    const width=asset.width+(apartment?12:6)+14*R(33,j);
     const u=cursor+width/2;cursor+=width;i++;
     if(cursor>row.end-6||cross.some(c=>Math.abs(c-u)<width/2+7)||R(34,j)>density)continue;
-    const street=rowAt(row,u),setback=3+7*R(35,j),v=street+side*(row.width/2+setback+asset.depth/2);
+    const street=rowAt(row,u),setback=2.5+9.5*R(35,j),v=street+side*(row.width/2+setback+asset.depth/2);
     const q=point(u,v),height=elevation(p,q.x,q.z);
     const corners=[point(u-asset.width/2,v-asset.depth/2),point(u+asset.width/2,v-asset.depth/2),point(u-asset.width/2,v+asset.depth/2),point(u+asset.width/2,v+asset.depth/2)].map(c=>elevation(p,c.x,c.z));
     if(height<14||Math.max(...corners)-Math.min(...corners)>3.5)continue;
     const yaw=-angle-Math.atan((curve(u+1)-curve(u-1)+rowAt(row,u+1)-rowAt(row,u-1))/2)+(side<0?Math.PI:0)+(.5-R(36,j))*.15;
     if(homes.some(h=>Math.abs(h.u-u)<(h.w+asset.width)/2+1&&Math.abs(h.v-v)<(h.d+asset.depth)/2+1))continue;
     homes.push({...q,u,v,w:asset.width,d:asset.depth,h:asset.height,kind:asset.kind,assetId:asset.id,angle:yaw,roof:h,shed:false,tint:.86+.14*R(37,j)});
-    lots.push({u,v,row:street,side,width,depth:asset.depth+8+12*R(38,j),kind:asset.kind,setback,front:street+side*row.width/2,style:R(39,j)});
+    const front=street+side*row.width/2,neighbor=rows[li+side],available=neighbor?Math.abs(rowAt(neighbor,u)-street)*.5-row.width*.5-2:46;
+    const depth=Math.min(46,Math.max(setback+asset.depth+2,Math.min(available,setback+asset.depth+10+17*R(38,j))));
+    const lot={u,v,row:street,side,width,depth,kind:asset.kind,setback,front,style:R(39,j),houseDepth:asset.depth,houseWidth:asset.width,rowIndex:li};
+    lots.push(lot);lotGroups[li][side===1?1:0].push(lot);
    }
   }
   if(homes.length<(type==='farmstead'?2:5)||type==='town'&&!homes.some(h=>h.kind==='apartment'))continue;
-  return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,laneWidth,type,homes,lots,point};
+  const gardenTrees=[];
+  for(const lot of lots){
+   if(lot.kind==='apartment'||lot.style<.18)continue;
+   const start=lot.setback+lot.houseDepth+3,room=lot.depth-start;
+   if(room<5)continue;
+   for(let k=0;k<(lot.style>.62&&lot.width>22?2:1);k++){
+    const u=lot.u+(k===0?-.23:.23)*lot.width,dist=start+room*(.42+.14*k);
+    const v=rowAt(rows[lot.rowIndex],u)+lot.side*(rows[lot.rowIndex].width/2+dist);
+    if(cross.some(c=>Math.abs(c-u)<5)||homes.some(h=>Math.abs(h.u-u)<h.w/2+3.5&&Math.abs(h.v-v)<h.d/2+3.5))continue;
+    const q=point(u,v),height=4.5+4.5*R(40,Math.round(lot.u*9)+k);
+    if(q.x<tx*s+12||q.x>(tx+1)*s-12||q.z<tz*s+12||q.z>(tz+1)*s-12||elevation(p,q.x,q.z)<14||gardenTrees.some(t=>Math.hypot(t.x-q.x,t.z-q.z)<5))continue;
+    gardenTrees.push({...q,height,r:R(41,Math.round(lot.u*9)+k),s:R(42,Math.round(lot.u*9)+k)});
+   }
+  }
+  return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,laneWidth,type,homes,lots,lotGroups,gardenTrees,point};
  }return null;
 }
 export function villageMask(v,x,z){
  if(!v)return {lane:0,yard:0};
  const dx=x-v.x,dz=z-v.z,u=dx*v.co+dz*v.si,w=-dx*v.si+dz*v.co-v.curve(u);
  if(Math.abs(u)>v.half+10||Math.abs(w)>v.spread)return {lane:0,yard:0};
- let lane=0,yard=0;
- for(const row of v.rows){
+ let lane=0,yard=0,garden=0,court=0;
+ for(let ri=0;ri<v.rows.length;ri++){
+  const row=v.rows[ri];
   const ends=1-smooth(clamp01(Math.max(row.start+8-u,u-row.end+8)/8));
   const offset=Math.abs(w-v.rowAt(row,u));
   lane=Math.max(lane,ends*(1-smooth(clamp01((offset-row.width/2)/2.5))));
-  const irregular=row.depth+3*Math.sin(u*.047+row.phase)+2*Math.cos(u*.13);
-  yard=Math.max(yard,ends*(1-smooth(clamp01((offset-irregular)/13))));
+  const street=v.rowAt(row,u),side=w>=street?1:-1,dist=offset-row.width/2,group=v.lotGroups[ri][side===1?1:0];
+  let lo=0,hi=group.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(group[mid].u<u)lo=mid+1;else hi=mid;}
+  for(let j=Math.max(0,lo-1);j<Math.min(group.length,lo+1);j++){
+   const lot=group[j],edge=Math.abs(u-lot.u)-lot.width*.5;
+   const inside=(1-smooth(clamp01((edge+1)/3)))*(1-smooth(clamp01((dist-lot.depth+1)/4)))*smooth(clamp01((dist+1)/2));
+   yard=Math.max(yard,inside);
+   if(lot.kind!=='apartment'&&lot.style>.23){
+    const rear=smooth(clamp01((dist-lot.setback-lot.houseDepth-1)/3));
+    const strips=.72+.28*Math.cos((u-lot.u)*Math.PI*.62);
+    garden=Math.max(garden,inside*rear*strips);
+   }
+   court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.setback-1)/4)))*(.30+.55*lot.style));
+  }
+  yard=Math.max(yard,ends*.35*(1-smooth(clamp01((offset-row.width/2-3)/5))));
  }
  for(const c of v.cross){
   const lo=v.rowAt(v.rows[0],c),hi=v.rowAt(v.rows.at(-1),c);
   const span=1-smooth(clamp01(Math.max(lo-w,w-hi)/6));
   lane=Math.max(lane,span*(1-smooth(clamp01((Math.abs(u-c)-2.5)/2))));
  }
- return {lane,yard};
+ return {lane,yard,garden:garden*(1-lane),court:court*(1-lane)};
 }
 
 // Decorative materials only: no road network, collision or navigation data.
@@ -111,7 +142,7 @@ export function surfaceAt(p,x,z,field,h,forest,village){
  const road=Math.max(track,lane.lane);
  // Road classes: village asphalt/concrete, decorative field gravel/dirt.
  const roadType=lane.lane>0&&lane.lane>=track?villageRoadType(p,village):(hash(fx,fz,s+237)>.48?1:2/3);
- return {kind,road,roadType,verge:Math.max(road,verge),yard:lane.yard};
+ return {kind,road,roadType,verge:Math.max(road,verge),yard:lane.yard,garden:lane.garden||0,court:lane.court||0};
 }
 
 export function nearGroundHeight(world,x,z,lod=0){

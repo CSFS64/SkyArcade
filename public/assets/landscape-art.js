@@ -25,12 +25,14 @@ function macro(p,x,z,village){
  const land=c.map((v,k)=>{
    let q=mix(v+broad+rows-boundary*4,soil[k]+broad,dryPatch);
    q=mix(q,woods[k],f);const garden=[95+patch*21,112+patch*22,79+patch*16];q=mix(q,garden[k]+broad*.68+rows*.15,m.yard*.82);
+   q=mix(q,[104,104,73][k]+broad*.5,m.garden*.84);
+   q=mix(q,[137,124,103][k]+broad*.45,m.court*.72);
    q=mix(q,shoulder[k]+broad*.4,m.verge*.78);
    q=mix(q,asphalt[k]+broad*.22,m.road*.94);
    return mix([102,111,83][k],q,smooth(clamp((h+2)/8)));
  });
  // RGBA material weights: dry soil, road core, rough verge, forest litter.
- const soilWeight=clamp(((m.kind===2?.9:m.kind===1?.48:.12)+dryPatch)*(1-.64*m.yard));
+ const soilWeight=clamp(((m.kind===2?.9:m.kind===1?.48:.12)+dryPatch)*(1-.64*m.yard)+m.garden*.35+m.court*.30);
  return [...land,mix(soilWeight*(1-f),m.roadType,m.road),m.road,m.verge,f];
 }
 // One world-space lattice per tile. Shared edges have exactly the same samples;

@@ -161,13 +161,21 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   }
   if(t.lod===0)for(const lot of v.lots){
    if(lot.kind==='apartment'||lot.style<.22)continue;
-   const back=lot.v+lot.side*(lot.depth/2+3),left=lot.u-lot.width/2+.8,right=lot.u+lot.width/2-.8;
-   let prev=null;
-   for(let u=left;u<=right+.01;u+=2.4){const q=v.point(u,back),y=nearGroundHeight(world,q.x,q.z);
-    trim.push({...q,y:y+.55,w:.13,h:1.1,d:.13,color:0x76654e,angle:0});
-    if(prev)for(const h of [.38,.82])trim.push({x:(q.x+prev.x)/2,z:(q.z+prev.z)/2,y:(y+prev.y)/2+h,w:Math.hypot(q.x-prev.x,q.z-prev.z),h:.10,d:.12,color:0x8d7859,angle:-Math.atan2(q.z-prev.z,q.x-prev.x)});
-    prev={...q,y};
+   const left=lot.u-lot.width/2+.8,right=lot.u+lot.width/2-.8;
+   const row=v.rows[lot.rowIndex],offset=(u,d)=>v.rowAt(row,u)+lot.side*(row.width/2+d);
+   function fence(u1,d1,u2,d2){
+    const n=Math.max(1,Math.ceil(Math.hypot(u2-u1,d2-d1)/2.8));let prev=null;
+    for(let i=0;i<=n;i++){
+     const u=u1+(u2-u1)*i/n,d=d1+(d2-d1)*i/n,q=v.point(u,offset(u,d)),y=nearGroundHeight(world,q.x,q.z);
+     trim.push({...q,y:y+.55,w:.13,h:1.1,d:.13,color:0x76654e,angle:0});
+     if(prev)for(const h of [.38,.82])trim.push({x:(q.x+prev.x)/2,z:(q.z+prev.z)/2,y:(y+prev.y)/2+h,w:Math.hypot(q.x-prev.x,q.z-prev.z),h:.10,d:.12,color:0x8d7859,angle:-Math.atan2(q.z-prev.z,q.x-prev.x)});
+     prev={...q,y};
+    }
    }
+   const depth=lot.depth-1;
+   fence(left,depth,right,depth);
+   if(lot.style>.48){fence(left,Math.max(1,lot.setback*.6),left,depth);fence(right,Math.max(1,lot.setback*.6),right,depth);}
+   if(lot.style>.68&&right-left>9){fence(left,1.2,lot.u-2.3,1.2);fence(lot.u+2.3,1.2,right,1.2);}
   }
   // Decorative front-garden plants, seating, containers and planters. 
   // Keep these small details near the camera; no additional gameplay data.
