@@ -5,7 +5,7 @@ export function normalizeMenuAudio(value={}){
 const installed=new WeakMap();
 export function installMenuMedia(doc=document,store=null){
  if(installed.has(doc))return installed.get(doc);
- const video=doc.getElementById('menuBackground'),audio=doc.getElementById('menuMusic'),slider=doc.getElementById('menuVolume'),mute=doc.getElementById('menuMute'),output=doc.getElementById('menuVolumeValue');
+ const video=doc.getElementById('menuBackground'),audio=doc.getElementById('menuMusic'),slider=doc.getElementById('menuVolume'),mute=doc.getElementById('menuMute'),output=doc.getElementById('menuVolumeValue'),hint=doc.getElementById('menuAudioHint');
  const key='sky.menu.audio.v1';let prefs=normalizeMenuAudio(),visible=true,blocked=false,videoFailed=false,audioFailed=false,pending=null,gain=1,fadeTimer=null,finishFade=null;
  try{store=store??localStorage;prefs=normalizeMenuAudio(JSON.parse(store.getItem(key)||'{}'));}catch{}
  const reduced=()=>globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches===true;
@@ -13,12 +13,13 @@ export function installMenuMedia(doc=document,store=null){
   slider.value=String(Math.round(prefs.volume*100));output.textContent=slider.value+'%';
   mute.textContent=prefs.muted||prefs.volume===0?'已静音':audio.paused||blocked?'播放音乐':'静音';
   mute.setAttribute('aria-pressed',String(prefs.muted||prefs.volume===0));
+  if(hint)hint.hidden=!(blocked&&wantsAudio());
  }
  function active(){return visible&&!doc.hidden&&!doc.body.classList.contains('hud-editing');}
  function wantsAudio(){return active()&&!audioFailed&&!prefs.muted&&prefs.volume>0;}
  function playVideo(){if(!video.paused)return;try{video.play()?.catch(()=>{});}catch{}}
- function playAudio(gesture=false){
-  if(!wantsAudio()||(!gesture&&(blocked||pending||!audio.paused)))return;
+ function playAudio(gesture=false,retry=false){
+  if(!wantsAudio()||(!gesture&&((blocked&&!retry)||pending||!audio.paused)))return;
   // A fresh user gesture may retry a rejected autoplay immediately.
   if(gesture)blocked=false;
   try{
@@ -26,19 +27,22 @@ export function installMenuMedia(doc=document,store=null){
    Promise.resolve(attempt).then(()=>{if(pending!==attempt)return;pending=null;blocked=false;if(!wantsAudio())audio.pause();updateControls();},()=>{
     if(pending!==attempt)return;pending=null;blocked=wantsAudio();updateControls();
    });
-  }catch{pending=null;blocked=wantsAudio();}
+  }catch{pending=null;blocked=wantsAudio();updateControls();}
  }
- function sync(gesture=false){
+ function sync(gesture=false,retry=false){
   audio.volume=prefs.volume*gain;audio.muted=prefs.muted;
   if(active()&&!videoFailed&&!reduced())playVideo();else video.pause();
-  if(wantsAudio())playAudio(gesture);else{pending=null;audio.pause();}
+  if(wantsAudio())playAudio(gesture,retry);else{pending=null;audio.pause();}
   updateControls();
  }
  function save(){try{store?.setItem(key,JSON.stringify(prefs));}catch{}}
  function unlock(e){if(!visible||e.target===mute||e.target===slider||!audio.paused&&!blocked)return;if(wantsAudio())sync(true);}
  // Click/keyboard activation is a browser-approved opportunity to start sound.
  doc.addEventListener('pointerup',unlock,true);doc.addEventListener('click',unlock,true);doc.addEventListener('keydown',unlock,true);
- doc.addEventListener('visibilitychange',()=>sync());
+ doc.addEventListener('visibilitychange',()=>sync(false,!doc.hidden));
+ // Retry after the browser restores focus or the page. Never pretend a script event is a user gesture.
+ doc.defaultView?.addEventListener('focus',()=>sync(false,true));
+ doc.defaultView?.addEventListener('pageshow',()=>sync(false,true));
  slider.addEventListener('input',()=>{prefs.volume=Number(slider.value)/100;if(prefs.volume>0)prefs.muted=false;save();sync(true);});
  mute.addEventListener('click',()=>{
   if(prefs.volume===0){prefs.volume=1;prefs.muted=false;}
@@ -67,8 +71,8 @@ export function installMenuMedia(doc=document,store=null){
 if(typeof document!=='undefined'&&document.getElementById('menuBackground'))installMenuMedia();
 
 /* Cinematic playback is clocked by the media itself, not the loading timer. */
-export const TAKEOFF_MIN_SECONDS=7.5;
-export const TAKEOFF_PREPARE_SECONDS=6.75;
+export const TAKEOFF_MIN_SECONDS=7;
+export const TAKEOFF_PREPARE_SECONDS=6.25;
 export function takeoffTailGain(time,start,end){
  if(!Number.isFinite(end)||end<=start)return 0;
  return Math.max(0,Math.min(1,(end-time)/(end-start)));
@@ -114,4 +118,74 @@ export function createTakeoffMedia(video,{now=()=>performance.now(),wait=ms=>new
   tailTimer=setInterval(tick,25);tick();
  }
  return {start,waitUntil,fadeTail,stop};
+}
+
+/* Original, short two-source screen transition. No pixel readback or changes
+   to either source; compose horizontally fragmented images on a temporary canvas. */
+export const TAKEOFF_TRANSITION_MS=520;
+export function transitionBands(progress){
+ const t=Math.max(0,Math.min(1,progress));
+ return Array.from({length:16},(_,i)=>{
+  const order=((i*7+3)%16)/15;
+  const cut=.10+order*.48;
+  const blend=Math.max(0,Math.min(1,(t-cut)/.19));
+  const pulse=Math.sin(Math.PI*blend);
+  const direction=i%2?1:-1;
+  return {y:i/16,height:1/16,blend,shift:direction*pulse*(.009+(i%4)*.008),pulse};
+ });
+}
+function drawFitted(ctx,source,w,h,cover){
+ const sw=source.videoWidth||source.width,sh=source.videoHeight||source.height;
+ if(!sw||!sh)throw Error('transition source unavailable');
+ const scale=(cover?Math.max:Math.min)(w/sw,h/sh),dw=sw*scale,dh=sh*scale;
+ ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
+ ctx.drawImage(source,(w-dw)/2,(h-dh)/2,dw,dh);
+}
+export function createTakeoffTransition(canvas,film,live,{doc=document,raf=requestAnimationFrame,caf=cancelAnimationFrame,now=()=>performance.now()}={}){
+ let frame=null,finish=null;
+ function stop(){
+  if(frame!==null)caf(frame);frame=null;canvas.hidden=true;
+  const done=finish;finish=null;done?.();
+ }
+ async function play(){
+  stop();
+  const ctx=canvas.getContext('2d',{alpha:false});
+  const a=doc.createElement('canvas'),b=doc.createElement('canvas');
+  const ca=a.getContext('2d',{alpha:false}),cb=b.getContext('2d',{alpha:false});
+  if(!ctx||!ca||!cb)return;
+  const vw=Math.max(1,canvas.clientWidth||globalThis.innerWidth||1280),vh=Math.max(1,canvas.clientHeight||globalThis.innerHeight||720);
+  const scale=Math.min(1,1280/vw,720/vh),w=Math.max(2,Math.round(vw*scale)),h=Math.max(2,Math.round(vh*scale));
+  canvas.width=a.width=b.width=w;canvas.height=a.height=b.height=h;
+  try{drawFitted(ca,film,w,h,true);drawFitted(cb,live,w,h,false);ctx.drawImage(a,0,0);}catch{return;}
+  canvas.hidden=false;
+  const start=now();
+  await new Promise(resolve=>{
+   finish=resolve;
+   const tick=()=>{
+    const t=Math.min(1,(now()-start)/TAKEOFF_TRANSITION_MS);
+    try{
+     drawFitted(ca,film,w,h,true);drawFitted(cb,live,w,h,false);
+     ctx.globalAlpha=1;ctx.drawImage(b,0,0);
+     for(const band of transitionBands(t)){
+      const y=Math.floor(band.y*h),bottom=Math.floor((band.y+band.height)*h),height=bottom-y;if(height<1)continue;
+      const shift=Math.round(band.shift*w);
+      ctx.save();ctx.beginPath();ctx.rect(0,y,w,height);ctx.clip();
+      ctx.globalAlpha=1-band.blend;ctx.drawImage(a,0,y,w,height,shift,y,w,height);
+      if(band.pulse>.15){
+       // Narrow displaced fragments carry the actual incoming picture, not decorative lines.
+       const x=Math.floor(((y*13+Math.floor(t*18)*37)%Math.max(1,w*.65))),bw=Math.max(2,Math.round(w*(.15+(y%7)*.025)));
+       ctx.globalAlpha=.35*band.pulse;ctx.filter='hue-rotate(22deg) saturate(1.5)';
+       ctx.drawImage(b,x,y,Math.min(bw,w-x),height,x-shift,y,Math.min(bw,w-x),height);
+       ctx.filter='none';ctx.globalAlpha=.12*band.pulse;ctx.fillStyle=shift<0?'#67e5ed':'#ff525c';ctx.fillRect(x,y,Math.min(bw,w-x),Math.min(2,height));
+      }
+      ctx.restore();
+     }
+     ctx.globalAlpha=1;
+    }catch{stop();return;}
+    if(t>=1){stop();return;}frame=raf(tick);
+   };
+   frame=raf(tick);
+  });
+ }
+ return {play,stop};
 }
