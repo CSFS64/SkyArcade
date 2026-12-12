@@ -1,13 +1,13 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
-import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient} from './village-visual.mjs';
+import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint} from './village-visual.mjs';
 // A compact library of original architectural artwork: wall, gable/hip roof,
 // glazed inset surrounds, sills and connected wings in shared material batches.
 export function makeOriginalVillageArt(surfaces){
  const result=new Map(),materials=new Map();
  function mat(key,color){
   const id=key+':'+color;if(materials.has(id))return materials.get(id);
-  const m=new THREE.MeshStandardMaterial({color,map:surfaces[key]||null,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:.93,vertexColors:true,metalness:key==='metalRoof'?.12:0,normalScale:new THREE.Vector2(.65,.65),envMapIntensity:.65});m.userData.repeat=materialRepeat(key);
+  const m=new THREE.MeshStandardMaterial({color:new THREE.Color().setRGB(...mappedTint(color,!!surfaces[key])),map:surfaces[key]||null,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:.88,vertexColors:true,metalness:key==='metalRoof'?.08:0,normalScale:new THREE.Vector2(.45,.45),envMapIntensity:.65});m.userData.repeat=materialRepeat(key);
   materials.set(id,m);return m;
  }
  const glass=new THREE.MeshStandardMaterial({color:0x414c50,roughness:.23,vertexColors:true,metalness:0,envMapIntensity:.8});
