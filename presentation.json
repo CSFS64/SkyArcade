@@ -12,9 +12,9 @@
     "glitch": 0,
     "trail": 0,
     "linkMode": "dynamic",
-    "maxWidth": 1920,
-    "maxHeight": 1080,
-    "autoResolution": true
+    "maxWidth": 1280,
+    "maxHeight": 720,
+    "autoResolution": false
   },
   "grade": {
     "enabled": true,
