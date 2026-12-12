@@ -246,3 +246,6 @@ html,body{background:#000}
 #thermalSpot i::after{left:0;top:8px;width:18px;height:2px}
 #thermalSpotValue{position:absolute;left:calc(100% + 4px);bottom:calc(100% - 4px);white-space:nowrap}
 #thermalHint{left:50%;top:18%;transform:translateX(-50%);padding:5px 12px;background:#0009;border-radius:4px;letter-spacing:.06em}
+
+/* Local keyboard / mouse remapping */
+#controllerSettings h3{font-size:15px;margin:20px 0 6px}#controllerSettings .key-binding-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#controllerSettings .binding-key{margin:0;min-width:0;padding:7px 9px;font-size:13px;background:#0e202a;color:#edf4f8;border:1px solid #536d78;overflow-wrap:anywhere;text-align:center}#controllerSettings .binding-key:focus-visible{outline:2px solid #9ed3e7;outline-offset:2px}#bindingCapture{padding:12px;border:1px solid #536d78;border-radius:6px;background:#0e202a}#bindingCapture p{margin:0 0 10px;font-size:13px}#bindingError{color:#ffaaaa}#bindingError:empty{display:none}#captureMouse{margin:0 0 10px}

@@ -8,7 +8,7 @@ import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
-import {DEFAULTS,normalizeSettings,readAxis,readButton,buttonDown,choosePad,mouseAxes,mixGameInputs,automaticInputMode} from './controller.mjs';
+import {DEFAULTS,normalizeSettings,readAxis,readButton,buttonDown,choosePad,mouseAxes,mixGameInputs,automaticInputMode,INPUT_ACTIONS,HOLD_ACTIONS,eventBinding,actionForBinding,bindingLabel,releaseBinding,bindingAxis} from './controller.mjs';
 import {makeVideoPreview,normalizePresentation,makeImageBalance,formatFlightDistance,linkQualityDisplay,formatSignalTelemetry,VIDEO_BASELINE,fitVideoViewport} from './video-preview.mjs';
 import {endScreenTiming,endCountdown} from './game-end.mjs';
 import {thermalClimate,THERMAL_CLASS} from './thermal.mjs';
@@ -77,17 +77,47 @@ addEventListener('resize',clearMouse);
 const allPads=()=>Array.from(navigator.getGamepads?.()||[]).filter(p=>p?.connected);
 const selectedPad=()=>choosePad(allPads(),prefs)||choosePad(allPads(),{device:''});
 let lastDevicePresence=null;
-function syncInputMode(){const mode=automaticInputMode(allPads());if(mode===lastDevicePresence)return false;lastDevicePresence=mode;prefs=normalizeSettings({...prefs,mode});clearMouse();keys.clear();return true;}
-function showInputOptions(){for(const mode of ['mouse','keyboard','gamepad'])$(mode+'Options').hidden=prefs.mode!==mode;}
+function syncInputMode(){const mode=automaticInputMode(allPads());lastDevicePresence=mode;if(!prefs.autoMode||prefs.mode===mode)return false;prefs=normalizeSettings({...prefs,mode});clearMouse();keys.clear();cancelBindingCapture();return true;}
+function activeKeyMap(){return prefs.keyMaps[prefs.mode];}
+function updateKeyHelp(){
+ const k=activeKeyMap(),pair=(a,b)=>bindingLabel(k[a])+' / '+bindingLabel(k[b]);
+ $('help').textContent=(prefs.mode==='mouse'?'鼠标方向 · ':'')+pair('pitchUp','pitchDown')+' 俯仰 · '+pair('rollLeft','rollRight')+' 横滚 · '+pair('yawLeft','yawRight')+' 偏航 · '+pair('throttleIncrease','throttleDecrease')+' 油门 · '+bindingLabel(k.thermalSwitch)+' 红外 · '+pair('paletteNext','paletteAlternate')+' 调色板 · '+bindingLabel(k.restart)+' 重飞 · '+bindingLabel(k.pause)+' 暂停';
+}
+function showInputOptions(){for(const mode of ['mouse','keyboard','gamepad'])$(mode+'Options').hidden=prefs.mode!==mode;updateKeyHelp();}
+let bindingCapture=null;
+function cancelBindingCapture(){bindingCapture=null;$('bindingCapture').hidden=true;}
+function renderBindings(){
+ const grid=$('keyBindings'),map=activeKeyMap();grid.replaceChildren();
+ for(const [action,label] of Object.entries(INPUT_ACTIONS)){
+  const name=document.createElement('span');name.textContent=label;
+  const b=document.createElement('button');b.type='button';b.className='binding-key';b.textContent=bindingLabel(map[action]);b.setAttribute('aria-label',label+'：'+b.textContent);
+  b.onclick=()=>{bindingCapture={mode:prefs.mode,action};$('bindingCapture').hidden=false;$('bindingCaptureText').textContent='正在设置：'+label+'。按下键盘按键或组合键'+(prefs.mode==='mouse'?'，也可在下方捕获鼠标键':'')+'。';$('captureMouse').hidden=prefs.mode!=='mouse';$('bindingError').textContent='';$('bindingCapture').scrollIntoView({block:'nearest'});};
+  grid.append(name,b);
+ }
+ $('keyBindingTitle').textContent=prefs.mode==='gamepad'?'遥控器模式 · 辅助键盘':prefs.mode==='mouse'?'鼠标模式 · 键盘 / 鼠标按键':'键盘模式 · 键位映射';updateKeyHelp();
+}
+function completeBinding(value){
+ if(!bindingCapture)return;
+ const {mode,action}=bindingCapture,map=prefs.keyMaps[mode],other=actionForBinding(map,value);
+ if(other&&other!==action){$('bindingError').textContent='已绑定至 '+INPUT_ACTIONS[other]+'，请先修改或禁用该功能。';return;}
+ prefs=normalizeSettings({...prefs,keyMaps:{...prefs.keyMaps,[mode]:{...map,[action]:value}}});
+ cancelBindingCapture();renderBindings();applySettings();
+}
+$('cancelBinding').onclick=cancelBindingCapture;
+$('clearBinding').onclick=()=>completeBinding(null);
+$('captureMouse').addEventListener('pointerdown',e=>{if(!bindingCapture||bindingCapture.mode!=='mouse'||e.pointerType!=='mouse')return;e.preventDefault();e.stopPropagation();const value=eventBinding(e,'mouse',true);if(value)completeBinding(value);});
+$('captureMouse').addEventListener('contextmenu',e=>e.preventDefault());
+dialog.addEventListener('keydown',e=>{if(!bindingCapture)return;e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;const value=eventBinding(e,bindingCapture.mode);if(value)completeBinding(value);},true);
+dialog.addEventListener('cancel',e=>{if(bindingCapture){e.preventDefault();cancelBindingCapture();}});
 function option(value,label){const o=document.createElement('option');o.value=String(value);o.textContent=label;return o;}
 function fillOptions(select,count,prefix,current){select.replaceChildren(option(-1,'禁用'));for(let i=0;i<count;i++)select.append(option(i,`${prefix} ${i}`));select.value=String(current);}
 function fillSettings(){
- $('inputMode').value=prefs.mode;showInputOptions();$('mouseSensitivity').value=String(prefs.mouseSensitivity);$('mouseSensitivityValue').textContent=prefs.mouseSensitivity.toFixed(2)+'×';$('mouseInvertPitch').checked=prefs.mouseInvertPitch;
+ cancelBindingCapture();$('inputMode').value=prefs.mode;$('autoInputMode').checked=prefs.autoMode;showInputOptions();renderBindings();$('mouseSensitivity').value=String(prefs.mouseSensitivity);$('mouseSensitivityValue').textContent=prefs.mouseSensitivity.toFixed(2)+'×';$('mouseInvertPitch').checked=prefs.mouseInvertPitch;
  const dev=$('controllerDevice'),ids=[...new Set(allPads().map(p=>p.id))];dev.replaceChildren(option('','自动选择'));if(prefs.device&&!ids.includes(prefs.device))ids.push(prefs.device);for(const id of ids)dev.append(option(id,id));dev.value=prefs.device;
  const p=selectedPad();for(const k of ['roll','pitch','yaw']){fillOptions($(k+'Axis'),Math.max(8,p?.axes.length||0,prefs[k].axis+1),'轴',prefs[k].axis);$(k+'Invert').checked=prefs[k].invert;$(k+'Sensitivity').value=String(prefs[k].sensitivity);}
  for(const k of ['throttleUp','throttleDown','thermalToggle','thermalPalette'])fillOptions($(k),Math.max(16,p?.buttons.length||0,prefs[k]+1),'按键',prefs[k]);$('thermalHold').checked=prefs.thermalHold;$('controllerDeadzone').value=String(prefs.deadzone);$('deadzoneValue').textContent=prefs.deadzone.toFixed(2);
 }
-function applySettings(){const raw={mode:$('inputMode').value,mouseSensitivity:Number($('mouseSensitivity').value),mouseInvertPitch:$('mouseInvertPitch').checked,device:$('controllerDevice').value,deadzone:Number($('controllerDeadzone').value)};for(const k of ['roll','pitch','yaw'])raw[k]={axis:Number($(k+'Axis').value),invert:$(k+'Invert').checked,sensitivity:Number($(k+'Sensitivity').value)};for(const k of ['throttleUp','throttleDown','thermalToggle','thermalPalette'])raw[k]=Number($(k).value);raw.thermalHold=$('thermalHold').checked;prefs=normalizeSettings(raw);clearMouse();keys.clear();try{localStorage.setItem(prefKey,JSON.stringify(prefs));writeText('settingsStatus','已保存');}catch{writeText('settingsStatus','仅本次有效');}showPad();}
+function applySettings(){const raw={mode:$('inputMode').value,autoMode:$('autoInputMode').checked,keyMaps:prefs.keyMaps,mouseSensitivity:Number($('mouseSensitivity').value),mouseInvertPitch:$('mouseInvertPitch').checked,device:$('controllerDevice').value,deadzone:Number($('controllerDeadzone').value)};for(const k of ['roll','pitch','yaw'])raw[k]={axis:Number($(k+'Axis').value),invert:$(k+'Invert').checked,sensitivity:Number($(k+'Sensitivity').value)};for(const k of ['throttleUp','throttleDown','thermalToggle','thermalPalette'])raw[k]=Number($(k).value);raw.thermalHold=$('thermalHold').checked;prefs=normalizeSettings(raw);clearMouse();keys.clear();try{localStorage.setItem(prefKey,JSON.stringify(prefs));writeText('settingsStatus','已保存');}catch{writeText('settingsStatus','仅本次有效');}showPad();}
 function showPad(){
  const changed=syncInputMode();
  if(changed&&dialog.open)fillSettings();else if(changed)showInputOptions();
@@ -106,19 +136,20 @@ function showPad(){
 }
 $('openSettings').onclick=()=>{if(joined&&!paused)setPause(true);keys.clear();fillSettings();showPad();dialog.showModal();};
 $('openSettingsMenu').onclick=$('openSettings').onclick;
-$('settingsForm').addEventListener('change',e=>{applySettings();if(e.target.id==='inputMode'||e.target.id==='controllerDevice')fillSettings();});
+$('settingsForm').addEventListener('change',e=>{if(e.target.id==='inputMode')$('autoInputMode').checked=false;applySettings();if(['inputMode','autoInputMode','controllerDevice'].includes(e.target.id))fillSettings();});
 $('controllerDeadzone').addEventListener('input',()=>{$('deadzoneValue').textContent=Number($('controllerDeadzone').value).toFixed(2);});
 $('mouseSensitivity').addEventListener('input',()=>{$('mouseSensitivityValue').textContent=Number($('mouseSensitivity').value).toFixed(2)+'×';});
 $('resetSettings').onclick=()=>{prefs=normalizeSettings({...DEFAULTS,mode:automaticInputMode(allPads())});fillSettings();applySettings();};
 $('closeSettings').onclick=()=>{applySettings();dialog.close();};
-dialog.addEventListener('close',()=>keys.clear());
+dialog.addEventListener('close',()=>{cancelBindingCapture();keys.clear();});
 for(const event of ['gamepadconnected','gamepaddisconnected'])addEventListener(event,()=>{showPad();if(dialog.open)fillSettings();});showPad();setInterval(showPad,160);
 function controls(dt){
  const p=prefs.mode==='gamepad'?selectedPad():null;
- const keyboard={roll:axis('KeyD','KeyA'),pitch:axis('KeyW','KeyS'),yaw:axis('KeyE','KeyQ')};
+ const map=activeKeyMap(),axis=(a,b)=>bindingAxis(keys,map,a,b);
+ const keyboard={roll:axis('rollRight','rollLeft'),pitch:axis('pitchUp','pitchDown'),yaw:axis('yawRight','yawLeft')};
  const pad=Object.fromEntries(['roll','pitch','yaw'].map(k=>[k,readAxis(p,prefs[k],prefs.deadzone)]));
  const command=mixGameInputs(prefs.mode,keyboard,pad,currentMouse());
- const increment=axis('ArrowUp','ArrowDown')+readButton(p,prefs.throttleUp)-readButton(p,prefs.throttleDown);
+ const increment=axis('throttleIncrease','throttleDecrease')+readButton(p,prefs.throttleUp)-readButton(p,prefs.throttleDown);
  throttle=clamp(throttle+increment*dt*.32,0,1);return {...command,throttle};
 }
 async function network(){if(!joined||busy||(launching&&!launchStarted))return;busy=true;try{if(resetting){resetting=false;try{await begin(true);setPause(false);}catch(e){clearEndScreen();needsRestart=false;throw e;}}else if(needsRestart){const r=await api('/api/state');compass.setWeather(r.weather);syncPeers(r.peers);}else{const c=paused||document.hidden?{aileron:0,elevator:0,rudder:0,throttle}:controls(.05);const r=await api('/api/civilian/step',{controls:c,ambientSeq:scenery.ambientSeq});scenery.acceptAmbient(r.ambient);const selected=throttle;restore(r.state);throttle=selected;compass.setWeather(r.weather);syncPeers(r.peers);}writeText('net',needsRestart?'飞行结束':'已连接');}catch(e){if(!needsRestart||endAt===null){if(e.reason==='ground_contact'){showEndScreen(e.lastState);}else{writeText('net','飞行已停止');needsRestart=true;setPause(true);writeText('message','飞行已停止，请重飞');console.error(e);writeText('join','起飞');$('join').disabled=!canEnterWorld(preflightResult);}}}finally{busy=false;}}
@@ -285,12 +316,38 @@ async function launchFlight(){
  }
 }
 $('join').onclick=launchFlight;
-addEventListener('keydown',e=>{if(launching||menuSwitching)return;if(hudTextDialog.open)return;if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel()}return}if(!joined||dialog.open||hudTextDialog.open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){if(endAt!==null){if(endNoticeAt!==null)openEndMenu();}else if(!needsRestart)resetting=true;return;}if(e.code==='Escape'){if(endNoticeAt!==null)openEndMenu();else if(!needsRestart)setPause(!paused);return;}if(e.code==='KeyT'){if(!e.repeat&&!paused&&endAt===null&&!needsRestart){if(e.shiftKey&&thermalView){sceneOutput.cycleThermalPalette();lastThermalOsd=-Infinity;}else setThermalView(!thermalView);}return;}if(!paused)keys.add(e.code);});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListener('visibilitychange',()=>{keys.clear();clearMouse();if(document.hidden){videoPreview.suspend();if(joined&&!paused&&endAt===null)setPause(true);if(joined)network();}else{if(livePresentation())videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
+function handleAction(action,repeat=false){
+ if(!action||repeat)return;
+ if(action==='pause'){if(endNoticeAt!==null)openEndMenu();else if(!needsRestart)setPause(!paused);return;}
+ if(action==='restart'){if(endAt!==null){if(endNoticeAt!==null)openEndMenu();}else if(!needsRestart)resetting=true;return;}
+ if(paused||endAt!==null||needsRestart)return;
+ if(action==='thermalSwitch'){setThermalView(!thermalView);return;}
+ if((action==='paletteNext'||action==='paletteAlternate')&&thermalView){sceneOutput.cycleThermalPalette();lastThermalOsd=-Infinity;}
+}
+function canUseBindings(){return joined&&!launching&&!menuSwitching&&!dialog.open&&!hudTextDialog.open&&!hudLayout.active&&!document.hidden;}
+function pressBinding(binding,repeat=false){
+ const action=actionForBinding(activeKeyMap(),binding);if(!action)return false;
+ if(HOLD_ACTIONS.includes(action)){if(!paused&&!needsRestart&&!repeat)keys.add(binding);}else handleAction(action,repeat);
+ return true;
+}
+addEventListener('keydown',e=>{
+ if(launching||menuSwitching||hudTextDialog.open)return;
+ if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel();}return;}
+ if(!canUseBindings()||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName))return;
+ if(pressBinding(eventBinding(e,prefs.mode),e.repeat))e.preventDefault();
+});
+addEventListener('keyup',e=>releaseBinding(keys,e.code));
+canvas.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||prefs.mode!=='mouse'||!canUseBindings()||paused)return;if(pressBinding(eventBinding(e,'mouse',true)))e.preventDefault();});
+addEventListener('pointerup',e=>{if(e.pointerType==='mouse')releaseBinding(keys,'Mouse'+e.button);});
+addEventListener('mouseup',e=>releaseBinding(keys,'Mouse'+e.button));
+addEventListener('pointercancel',()=>{for(const k of keys)if(k.split('+').at(-1).startsWith('Mouse'))keys.delete(k);});
+canvas.addEventListener('contextmenu',e=>{if(prefs.mode==='mouse'&&canUseBindings()&&!paused&&Object.values(activeKeyMap()).some(k=>k?.endsWith('Mouse2')))e.preventDefault();});
+addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListener('visibilitychange',()=>{keys.clear();clearMouse();if(document.hidden){videoPreview.suspend();if(joined&&!paused&&endAt===null)setPause(true);if(joined)network();}else{if(livePresentation())videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
 addEventListener('pagehide',()=>{takeoffMedia.stop();videoPreview.dispose();if(joined&&token)fetch('/api/leave',{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});});
-function axis(pos,neg){return Number(keys.has(pos))-Number(keys.has(neg));}function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
+function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
 function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
 let last=performance.now(),lastDraw=0,frames=0,lastFps=last,fps=0,lastTelemetry=-Infinity,measuringFps=false;
-// LWIR view: T toggles visible/thermal, Shift+T cycles the palette while thermal is on.
+// LWIR actions use configurable bindings (default T, Shift+R / Shift+T).
 // launchHold: the next begin asks the server to hold the aircraft until the first control step.
 let launchHold=false,thermalView=false,lastThermalOsd=-Infinity,thermalHintTimer=null,padThermalToggle=false,padThermalPalette=false;
 const THERMAL_BARS={whitehot:'linear-gradient(to top,#000,#fff)',blackhot:'linear-gradient(to top,#fff,#000)',ironbow:'linear-gradient(to top,#000,#1a005c 20%,#9e0d66 40%,#f2571a 60%,#ffcc26 80%,#fff)',rainbow:'linear-gradient(to top,#000073,#008cf2 20%,#1ad959 40%,#f2eb1a 60%,#f2590d 80%,#d90000)'};
