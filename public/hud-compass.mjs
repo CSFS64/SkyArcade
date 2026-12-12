@@ -147,9 +147,9 @@ export function makeRollIndicator(root){
   moving.setAttribute('transform','rotate('+angle+' '+cx+' '+cy+')');
   const pitch=pitchFromPose(pose);if(pitch!==null)lastPitch=pitch;
   const pitchDeg=deg(lastPitch);
-  // Stylized attitude display: rotate with the horizon and move on its normal.
+  // The rendered horizon counter-rotates against camera bank; move along its normal.
   // The indicator may leave the viewport; the SVG remains unclipped.
-  pitchGroup.setAttribute('transform','rotate('+angle+' '+cx+' '+cy+') translate(0 '+(pitchDeg*12)+')');
+  pitchGroup.setAttribute('transform','rotate('+(-angle)+' '+cx+' '+cy+') translate(0 '+(pitchDeg*12)+')');
   root.setAttribute('aria-label','横滚 '+angle.toFixed(1)+'°，俯仰 '+pitchDeg.toFixed(1)+'°');
  }};
 }
