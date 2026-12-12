@@ -1,0 +1,9 @@
+# Optional building art
+Run npm run assets:grounded for CC0 Poly Haven surfaces. Run npm run assets:buildings for the five CC BY Sketchfab models, or npm run test:scenery for both installers and the normal test suite. Normal npm test is offline.
+Sketchfab's official download endpoint requires user authorization. Set SKETCHFAB_ACCESS_TOKEN in the local process environment to a valid OAuth access token; do not paste credentials into chat or commit them. The installer uses the official model endpoint, checks download permission and attribution license, and accepts the direct GLB export only. No token is sent to the media host. If no authorized token or GLB export is available, download the GLB from the author page and place it in public/assets/models/buildings under the exact following filename:
+- brick-house.glb
+- wood-house.glb
+- farm-house.glb
+- apartment-small.glb
+- apartment-block.glb
+See public/building-credits.html (also served at /building-credits.html) for model links and credits. Verify the source license when downloading. Invalid or missing models fall back to the old scenery. Near tiles use the model; distant tiles retain inexpensive procedural shapes. Model files are ignored by Git. This branch does not add a cross-map road network.
