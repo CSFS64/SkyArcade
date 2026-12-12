@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fictionalWeather,createWeather} from '../weather.mjs';
-import {compassHeading,formatBearing,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS,normalizeHudLayout,fitHudLayout,normalizeHudElements,normalizeHudCenterStyle,hudPitchPath} from '../public/hud-compass.mjs';
+import {compassHeading,formatBearing,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS,normalizeHudLayout,fitHudLayout,normalizeHudElements,normalizeHudCenterStyle,hudPitchPath,makeRollIndicator} from '../public/hud-compass.mjs';
 test('fictional weather is shared, bounded and continuous',()=>{
  let now=0;const weather=createWeather(42,()=>now);assert.deepEqual(weather(),weather());
  now=50;assert.deepEqual(weather(),fictionalWeather(42,0));
@@ -65,4 +65,31 @@ test('OSD center styles are backward compatible and only cross changes pitch geo
  assert.equal(hudPitchPath('triangle'),hudPitchPath('heart'));
  assert.equal(hudPitchPath('circle'),hudPitchPath('heart'));
  assert.equal(hudPitchPath('cross'),'M459.5 540 H860 M1057 540 H1457.5');
+});
+
+test('OSD text visibility defaults on and is independent from the center style',()=>{
+ assert.equal(normalizeHudElements(null).text,true);
+ assert.equal(normalizeHudElements({centerStyle:'triangle',text:false}).text,false);
+ assert.equal(normalizeHudElements({text:'false'}).text,true);
+});
+test('OSD text can be hidden and restored without changing custom captions',()=>{
+ class Element {
+  constructor(name){this.name=name;this.attrs={};this.children=[];this.style={};this.textContent=''}
+  setAttribute(k,v){this.attrs[k]=String(v)}
+  append(e){this.children.push(e)}
+ }
+ const original=globalThis.document;
+ try{
+  globalThis.document={createElementNS:(_ns,name)=>new Element(name)};
+  const root=new Element('div'),hud=makeRollIndicator(root);
+  const group=root.children[0].children.find(e=>e.attrs['data-hud-element']==='text');
+  assert.ok(group);assert.equal(group.children.length,4);
+  hud.setText({top:'ONE',bottom:'TWO'});
+  hud.setElements({text:false,centerStyle:'triangle'});
+  assert.equal(group.style.display,'none');
+  assert.deepEqual(group.children.map(e=>e.textContent),['ONE','TWO','ONE','TWO']);
+  hud.setElements({text:true,centerStyle:'triangle'});
+  assert.equal(group.style.display,'');
+  assert.deepEqual(group.children.map(e=>e.textContent),['ONE','TWO','ONE','TWO']);
+ }finally{if(original===undefined)delete globalThis.document;else globalThis.document=original}
 });

@@ -86,7 +86,7 @@ export function bankFromPose(q){
  return -Math.atan2(m21,m22);
 }
 // Optional game-display components. Preferences only affect drawing.
-export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true});
+export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true,text:true});
 export const hudCenterStyles=Object.freeze(['heart','cross','triangle','circle']);
 export function normalizeHudCenterStyle(value){return hudCenterStyles.includes(value)?value:'heart'}
 export function normalizeHudElements(value){
@@ -122,13 +122,14 @@ export function makeRollIndicator(root){
  const markers={
   heart:add(center,'path',{d:heart,stroke:'#00ff10','stroke-width':2.8}),
   cross:add(center,'path',{d:'M958.5 516 V534 M958.5 546 V564 M934.5 540 H952.5 M964.5 540 H982.5',stroke:'#00ff10','stroke-width':3.4}),
-  triangle:add(center,'path',{d:'M958.5 523 L942.5 550 H974.5 Z',stroke:'#00ff10','stroke-width':2.8}),
+  triangle:add(center,'path',{d:'M958.5 523 L942.5 557 H974.5 Z',stroke:'#00ff10','stroke-width':5.2}),
   circle:add(center,'circle',{cx,cy,r:16,stroke:'#00ff10','stroke-width':2.8})
  };
+ const captionGroup=add(svg,'g',{'data-hud-element':'text'});
  const captions=[];
  for(const x of [563,1354]){
   const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#00ff10'};
-  captions.push({top:add(svg,'text',{...common,y:535},hudTextDefaults.top),bottom:add(svg,'text',{...common,y:556},hudTextDefaults.bottom)});
+  captions.push({top:add(captionGroup,'text',{...common,y:535},hudTextDefaults.top),bottom:add(captionGroup,'text',{...common,y:556},hudTextDefaults.bottom)});
  }
  function setText(value){
   const s=normalizeHudText(value);
@@ -145,7 +146,7 @@ export function makeRollIndicator(root){
  let lastBank=0,lastPitch=0;
  function setElements(value){
   const s=normalizeHudElements(value);
-  for(const [key,g] of Object.entries({horizon:fixed,roll:moving,center,pitch:pitchGroup})){
+  for(const [key,g] of Object.entries({horizon:fixed,roll:moving,center,pitch:pitchGroup,text:captionGroup})){
    g.style.display=s[key]?'':'none';
   }
   for(const [key,marker] of Object.entries(markers))marker.style.display=key===s.centerStyle?'':'none';
@@ -207,7 +208,7 @@ export function installHudLayoutEditor(roll){
  const elementKey='sky.hud.elements.v1';
  let savedElements=normalizeHudElements();try{savedElements=normalizeHudElements(JSON.parse(localStorage.getItem(elementKey)||'null'))}catch{}
  let draftElements=normalizeHudElements(savedElements);
- const elementIds={horizon:'hudShowHorizon',roll:'hudShowRoll',center:'hudShowCenter',pitch:'hudShowPitch'};
+ const elementIds={horizon:'hudShowHorizon',roll:'hudShowRoll',center:'hudShowCenter',pitch:'hudShowPitch',text:'hudShowText'};
  function applyElements(){
   roll.setElements(draftElements);
   for(const [key,id] of Object.entries(elementIds))get(id).checked=draftElements[key];
