@@ -85,6 +85,18 @@ export function bankFromPose(q){
  if(Math.hypot(m21,m22)<1e-5)return null;
  return -Math.atan2(m21,m22);
 }
+// Optional game-display components. Preferences only affect drawing.
+export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true});
+export function normalizeHudElements(value){
+ return Object.fromEntries(Object.entries(hudElementDefaults).map(([k,v])=>[k,typeof value?.[k]==='boolean'?value[k]:v]));
+}
+// Generic pitch readout from the existing game camera attitude.
+export function pitchFromPose(q){
+ if(!q||![q.x,q.y,q.z,q.w].every(Number.isFinite))return null;
+ const n=Math.hypot(q.x,q.y,q.z,q.w);if(n<1e-8)return null;
+ const x=q.x/n,y=q.y/n,z=q.z/n,w=q.w/n;
+ return Math.asin(Math.max(-1,Math.min(1,2*(w*x-y*z))));
+}
 export const HUD_INTERVAL_MS=100;
 export const hudTextDefaults=Object.freeze({top:'SKY',bottom:'ARCADE'});
 export function normalizeHudText(value){
@@ -98,6 +110,8 @@ export function makeRollIndicator(root){
  const fixed=add(svg,'g',{fill:'none','stroke-linecap':'round'});
  const reference='M364 540 H762 M1155 540 H1553';
  add(fixed,'path',{d:reference,stroke:'#00ff10','stroke-width':2.8});
+ const pitchGroup=add(svg,'g',{fill:'none','stroke-linecap':'round','data-hud-element':'pitch'});
+ add(pitchGroup,'path',{d:'M459.5 540 H893 M1024 540 H1457.5',stroke:'#00ff10','stroke-width':5.6});
  const center=add(svg,'g',{fill:'none','stroke-linejoin':'round','stroke-linecap':'round'});
  const heart='M958.5 525 C950 518 940 523 940 533 C939 545 950 555 958.5 560 C967 555 978 545 977 533 C977 523 967 518 958.5 525 Z';
  add(center,'path',{d:heart,stroke:'#00ff10','stroke-width':2.8});
@@ -118,13 +132,25 @@ export function makeRollIndicator(root){
    add(moving,'path',{d,stroke:'#00ff10','stroke-width':3.8,'data-bank-segment':side});
   }
  }
- let lastBank=0;
- return {setText,update(pose,visible){
+ let lastBank=0,lastPitch=0;
+ function setElements(value){
+  const s=normalizeHudElements(value);
+  for(const [key,g] of Object.entries({horizon:fixed,roll:moving,center,pitch:pitchGroup})){
+   g.style.display=s[key]?'':'none';
+  }
+ }
+ setElements(hudElementDefaults);
+ return {setText,setElements,update(pose,visible){
   root.hidden=!visible;if(!visible)return;
   const bank=bankFromPose(pose);if(bank!==null)lastBank=bank;
   const angle=bankDegrees(lastBank);
   moving.setAttribute('transform','rotate('+angle+' '+cx+' '+cy+')');
-  root.setAttribute('aria-label','Bank '+angle.toFixed(1)+' degrees');
+  const pitch=pitchFromPose(pose);if(pitch!==null)lastPitch=pitch;
+  const pitchDeg=deg(lastPitch);
+  // Stylized attitude display: rotate with the horizon and move on its normal.
+  // The indicator may leave the viewport; the SVG remains unclipped.
+  pitchGroup.setAttribute('transform','rotate('+angle+' '+cx+' '+cy+') translate(0 '+(pitchDeg*12)+')');
+  root.setAttribute('aria-label','横滚 '+angle.toFixed(1)+'°，俯仰 '+pitchDeg.toFixed(1)+'°');
  }};
 }
 export function installHudTextSettings(roll){
@@ -161,11 +187,21 @@ export function fitHudLayout(item,w,h,vw,vh){
  const halfW=w*scale/2,halfH=h*scale/2;
  return {scale,x:limit(item.x*vw,halfW,vw-halfW)/vw,y:limit(item.y*vh,halfH,vh-halfH)/vh};
 }
-export function installHudLayoutEditor(){
+export function installHudLayoutEditor(roll){
  const key='sky.hud.layout.v1',get=id=>document.getElementById(id),layer=get('hudEditor');
  const names={hudCompass:'航向',hudRoll:'横滚',telemetryPanel:'遥测'};
  const roots=Object.fromEntries(layoutIds.map(id=>[id,get(id)]));
  let saved={};try{saved=normalizeHudLayout(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
+ const elementKey='sky.hud.elements.v1';
+ let savedElements=normalizeHudElements();try{savedElements=normalizeHudElements(JSON.parse(localStorage.getItem(elementKey)||'null'))}catch{}
+ let draftElements=normalizeHudElements(savedElements);
+ const elementIds={horizon:'hudShowHorizon',roll:'hudShowRoll',center:'hudShowCenter',pitch:'hudShowPitch'};
+ function applyElements(){
+  roll.setElements(draftElements);
+  for(const [key,id] of Object.entries(elementIds))get(id).checked=draftElements[key];
+ }
+ for(const [key,id] of Object.entries(elementIds))get(id).addEventListener('change',()=>{draftElements[key]=get(id).checked;applyElements()});
+ applyElements();
  let draft=normalizeHudLayout(saved),active=false,selected=null,drag=null;
  const frames={};
  const clampItem=(id,item)=>fitHudLayout(item,roots[id].offsetWidth,roots[id].offsetHeight,Math.max(1,innerWidth),Math.max(1,innerHeight));
@@ -236,13 +272,14 @@ export function installHudLayoutEditor(){
  function finish(commit){
   if(!active)return;
   if(drag){const pointer=drag.pointer;drag=null;if(layer.hasPointerCapture(pointer))layer.releasePointerCapture(pointer)}
-  if(commit){saved=normalizeHudLayout(draft);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}}
+  if(commit){saved=normalizeHudLayout(draft);savedElements=normalizeHudElements(draftElements);try{localStorage.setItem(key,JSON.stringify(saved));localStorage.setItem(elementKey,JSON.stringify(savedElements))}catch{}}
+  draftElements=normalizeHudElements(savedElements);applyElements();
   draft=normalizeHudLayout(saved);active=false;layer.hidden=true;document.body.classList.remove('hud-editing');
   apply();
  }
  function open(){
   if(active)return;
-  draft=normalizeHudLayout(saved);active=true;select(null);
+  draft=normalizeHudLayout(saved);draftElements=normalizeHudElements(savedElements);applyElements();active=true;select(null);
   document.body.classList.add('hud-editing');layer.hidden=false;
   roots.hudCompass.hidden=false;roots.hudRoll.hidden=false;
   apply();refresh();
@@ -251,7 +288,7 @@ export function installHudLayoutEditor(){
  get('hudLayoutSave').onclick=()=>finish(true);
  get('hudCenterX').onclick=()=>center('x');get('hudCenterY').onclick=()=>center('y');
  get('hudLayoutCancel').onclick=()=>finish(false);
- get('hudLayoutReset').onclick=()=>{draft={};select(null);apply();refresh()};
+ get('hudLayoutReset').onclick=()=>{draft={};draftElements=normalizeHudElements();applyElements();select(null);apply();refresh()};
  addEventListener('resize',()=>{apply();refresh()});
  if(typeof ResizeObserver==='function'){
   const observer=new ResizeObserver(()=>{apply();refresh()});
