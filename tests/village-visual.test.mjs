@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FAMILIES,FACADE_TEXTURES,originalVariant,selectVisual,visualFamily} from '../public/village-visual.mjs';
+import {FAMILIES,FACADE_TEXTURES,originalVariant,selectVisual,visualFamily,surfaceUV,materialRepeat} from '../public/village-visual.mjs';
 test('original visual families and compound silhouettes are distinct and stable',()=>{
  const variants=new Set();for(let f=0;f<FAMILIES.length;f++)for(let i=0;i<6;i++)for(const c of [false,true]){
   const a=originalVariant(f,i,c);assert.deepEqual(a,originalVariant(f,i,c));assert.equal(a.compound,c);assert.ok(a.wallH>0&&a.roofH>0);variants.add(JSON.stringify(a));
@@ -32,7 +32,14 @@ test('authored geometry builds with actual Three.js and has finite bounds and UV
     assert.ok(p.geometry.attributes.normal.array.every(Number.isFinite));
     assert.ok(p.geometry.attributes.uv.array.every(Number.isFinite));
     p.geometry.computeBoundingBox();assert.ok(p.geometry.boundingBox.min.y>=-1e-5);
+    const pos=p.geometry.attributes.position.array;for(let i=0;i<pos.length;i+=9){const ax=pos[i+3]-pos[i],ay=pos[i+4]-pos[i+1],az=pos[i+5]-pos[i+2],bx=pos[i+6]-pos[i],by=pos[i+7]-pos[i+1],bz=pos[i+8]-pos[i+2];assert.ok(Math.hypot(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx)>1e-9,'degenerate triangle');}
    }
   }
  }finally{for(const g of geometries)g.dispose();for(const m of materials)m.dispose();}
+});
+
+test('facade UV repeat is metric and independent of roof triangle orientation',()=>{
+ assert.deepEqual(surfaceUV([3,2,4],[1,2,1],[1,0,0],[0,0,1],2,3),[1,1]);
+ assert.deepEqual(materialRepeat('tileRoof'),[1.5,1.5]);
+ for(let f=0;f<4;f++)for(let i=0;i<6;i++){const s=originalVariant(f,i);assert.ok(s.facadeTone>=.88&&s.facadeTone<=1);assert.ok(s.eaveDepth>=.1&&s.eaveDepth<=.18);}
 });
