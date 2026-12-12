@@ -67,11 +67,11 @@ export function villageMask(v,x,z){
  if(!v)return {lane:0,yard:0};
  const dx=x-v.x,dz=z-v.z,u=dx*v.co+dz*v.si,w=-dx*v.si+dz*v.co-v.curve(u);
  const ends=1-smooth(clamp01((Math.abs(u)-v.half+13)/13));
- const offset=Math.min(...v.lanes.map(row=>Math.abs(w-row)));
+ let offset=Infinity;for(const row of v.lanes)offset=Math.min(offset,Math.abs(w-row));
  let lane=ends*(1-smooth(clamp01((offset-v.laneWidth/2)/2))),yard=ends*(1-smooth(clamp01((offset-29)/14)));
  if(v.cross.length){
   const span=1-smooth(clamp01((Math.abs(w-(v.lanes[0]+v.lanes.at(-1))/2)-(v.lanes.at(-1)-v.lanes[0])/2)/7));
-  const d=Math.min(...v.cross.map(c=>Math.abs(u-c)));
+  let d=Infinity;for(const c of v.cross)d=Math.min(d,Math.abs(u-c));
   lane=Math.max(lane,span*(1-smooth(clamp01((d-2.5)/2))));
  }
  return {lane,yard};
