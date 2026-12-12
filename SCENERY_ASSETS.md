@@ -6,4 +6,4 @@ Sketchfab's official download endpoint requires user authorization. Set SKETCHFA
 - farm-house.glb
 - apartment-small.glb
 - apartment-block.glb
-See public/building-credits.html (also served at /building-credits.html) for model links and credits. Verify the source license when downloading. Invalid or missing models fall back to the old scenery. Near tiles use the model; distant tiles retain inexpensive procedural shapes. Model files are ignored by Git. This branch does not add a cross-map road network.
+See public/building-credits.html (also served at /building-credits.html) for model links and credits. Verify the source license when downloading. The visual test requires all five valid models; it fails explicitly instead of substituting old houses. Near tiles use the original geometry and distant tiles use an inexpensive textured proxy baked from each original model. Per-asset target dimensions are provisional until the actual files have been visually calibrated. Model files are ignored by Git. This branch does not add a cross-map road network.
