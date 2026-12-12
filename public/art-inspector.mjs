@@ -23,6 +23,7 @@ async function main(){
  for(const a of BUILDING_ASSETS)add(a.id,a.title);
  for(const a of art.assets.values())add(a.id,a.id);
  let current=null,serial=0;
+ renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();status.textContent='WebGL 上下文丢失，请重新加载检查页面。';renderer.setAnimationLoop(null);});
  function frame(){if(!current)return;const b=new THREE.Box3().setFromObject(current),c=b.getCenter(new THREE.Vector3()),size=b.getSize(new THREE.Vector3()),r=Math.max(size.x,size.y,size.z);controls.target.copy(c);camera.position.copy(c).add(new THREE.Vector3(1,.65,1.3).multiplyScalar(r*1.4));camera.near=Math.max(.005,r/5000);camera.far=Math.max(100,r*50);camera.updateProjectionMatrix();controls.update();}
  async function show(){
   const id=select.value,job=++serial;status.textContent='加载 '+id+'…';if(current){scene.remove(current);current=null;}
@@ -43,7 +44,7 @@ async function main(){
  }
  select.onchange=show;lod.onchange=show;byId('reset').onclick=frame;
  function resize(){const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
- new ResizeObserver(resize).observe(stage);resize();renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
+ new ResizeObserver(resize).observe(stage);resize();renderer.setAnimationLoop(()=>{if(document.hidden)return;controls.update();renderer.render(scene,camera);});
  await show();
 }
 main().catch(e=>{status.textContent='预览初始化失败：'+e.message;console.error(e);});
