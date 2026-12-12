@@ -1,8 +1,8 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-import {fieldAt,shelterAt,villageForTile,villageMask} from '../public/countryside-layout.mjs';
+import {fieldAt,shelterAt,villageForTile,villageMask,nearGroundHeight} from '../public/countryside-layout.mjs';
 import {elevation} from '../public/world-pack.mjs';
 const pack=()=>JSON.parse(readFileSync(new URL('../worlds/temperate-plains/manifest.json',import.meta.url),'utf8'));
-const plain=v=>v?{...v,point:undefined,curve:undefined}:null;
+const plain=v=>v?{...v,point:undefined,curve:undefined,rowAt:undefined}:null;
 test('decorative layout is deterministic and stable after expanding fictional map',()=>{const p=pack(),q=structuredClone(p);q.bounds.maxX+=9;q.version++;let villages=0;for(let z=-3;z<=3;z++)for(let x=-3;x<=3;x++){const a=villageForTile(p,x,z),b=villageForTile(q,x,z);assert.deepEqual(plain(a),plain(b));if(a){villages++;assert.ok(a.homes.length>0);for(const h of a.homes){assert.ok(h.x>x*p.tileSize&&h.x<(x+1)*p.tileSize&&h.z>z*p.tileSize&&h.z<(z+1)*p.tileSize);assert.ok(Number.isFinite(elevation(p,h.x,h.z)));}for(let j=0;j<=8;j++){const u=j/8*p.tileSize;for(const [xx,zz] of [[x*p.tileSize+u,z*p.tileSize],[x*p.tileSize+u,(z+1)*p.tileSize],[x*p.tileSize,z*p.tileSize+u],[(x+1)*p.tileSize,z*p.tileSize+u]])assert.deepEqual(villageMask(a,xx,zz),{lane:0,yard:0});}}}assert.ok(villages>0);});
 test('shelter belts follow parcel boundaries and remain independent of expansion',()=>{const p=pack(),q=structuredClone(p);q.bounds.maxZ++;let count=0;for(let z=-5000;z<5000;z+=119)for(let x=-5000;x<5000;x+=107){const f=fieldAt(p,x,z),h=elevation(p,x,z),a=shelterAt(p,x,z,f,h);assert.ok(a>=0&&a<=1);assert.equal(a,shelterAt(q,x,z));if(a>.4&&h>25){count++;assert.ok(f.gap<.08);}}assert.ok(count>30);});
 test('user-authored tiles do not get automatic hamlets',()=>{const p=pack();let found=false;for(let x=-2;x<=2&&!found;x++)for(let z=-2;z<=2&&!found;z++){if(!villageForTile(p,x,z))continue;found=true;p.tiles[`${x},${z}`]={albedo:'tiles/custom.jpg'};assert.equal(villageForTile(p,x,z),null);}assert.ok(found);});
@@ -11,4 +11,14 @@ test('new browser and worker dependencies are served as JavaScript',async()=>{co
 
 test('ornamental settlements have multiple sizes without changing tile expansion behavior',()=>{const p=pack(),sizes=new Set();for(let z=-12;z<=12;z++)for(let x=-12;x<=12;x++){const v=villageForTile(p,x,z);if(v)sizes.add(v.half);}assert.ok(sizes.size>=3);});
 
-test('four decorative settlement templates choose only installed catalogue IDs and distinguish apartment streets',()=>{const p=pack(),types=new Set(),ids=new Set();let town=false;for(let z=-12;z<=12;z++)for(let x=-12;x<=12;x++){const v=villageForTile(p,x,z);if(!v)continue;types.add(v.type);for(const h of v.homes){ids.add(h.assetId);assert.ok(!h.shed);assert.ok(Number.isFinite(h.angle));}if(v.type==='town'){town=true;assert.equal(v.lanes.length,3);assert.ok(v.homes.some(h=>h.kind==='apartment'));}}assert.equal(types.size,4);assert.equal(ids.size,5);assert.ok(town);});
+test('four decorative settlement templates choose only installed catalogue IDs and distinguish apartment streets',()=>{const p=pack(),types=new Set(),ids=new Set();let town=false;for(let z=-12;z<=12;z++)for(let x=-12;x<=12;x++){const v=villageForTile(p,x,z);if(!v)continue;types.add(v.type);for(const h of v.homes){ids.add(h.assetId);assert.ok(!h.shed);assert.ok(Number.isFinite(h.angle));}if(v.type==='town'){town=true;assert.ok(v.lanes.length>=3&&v.lanes.length<=4);assert.ok(v.homes.some(h=>h.kind==='apartment'));}}assert.equal(types.size,4);assert.equal(ids.size,5);assert.ok(town);});
+
+test('individual decorative layouts vary within each category and keep asset sizes stable',()=>{
+ const p=pack(),patterns=new Map();let many=0;
+ for(let z=-12;z<=12;z++)for(let x=-12;x<=12;x++){const v=villageForTile(p,x,z);if(!v)continue;
+  const list=patterns.get(v.type)||new Set();list.add(JSON.stringify(v.rows));patterns.set(v.type,list);
+  for(const h of v.homes){assert.ok(h.tint>=.86&&h.tint<=1);assert.ok(Number.isFinite(nearGroundHeight(p,h.x,h.z,2)));}
+  many++;
+ }
+ assert.ok(many>50);for(const list of patterns.values())assert.ok(list.size>5);
+});
