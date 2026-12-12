@@ -3,7 +3,7 @@ import {height,shade} from './terrain.mjs';
 import {elevation} from './world-pack.mjs';
 import {createGameVideoQuality} from './game-video-quality.mjs';
 import {runVideoPreflight,canEnterWorld,tutorialPath,preflightGuidance} from './video-preflight.mjs';
-import {installMenuMedia} from './menu-media.mjs';
+import {installMenuMedia,createTakeoffMedia,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS} from './menu-media.mjs';
 import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
@@ -23,7 +23,7 @@ const failureKey='sky.preflight.720p.failures';let preflightFailures=0;
 try{preflightFailures=Math.max(0,Math.min(2,Number(sessionStorage.getItem(failureKey))||0));}catch{}
 function rememberPreflightFailureCount(count){preflightFailures=Math.max(0,Math.min(2,count));try{sessionStorage.setItem(failureKey,String(preflightFailures));}catch{}}
 function showPreflightGuidance(passed){const g=preflightGuidance(passed,preflightFailures);writeText('videoCheckHint',g.hint);$('videoCheckHint').hidden=false;$('videoCheckHelp').hidden=false;writeText('videoResizeHint',g.resizeHint);$('videoResizeHint').hidden=!g.resizeHint;}
-const menuMedia=installMenuMedia();
+const menuMedia=installMenuMedia(),takeoffMedia=createTakeoffMedia($('takeoffVideo'));
 let menuSwitching=false,launching=false,launchStarted=false;
 videoPreview.suspend();document.body.classList.add('menu-open');
 const grade={settings:()=>presentation.grade};
@@ -128,6 +128,7 @@ function copyEndFrame(source){
  try{endFrame.width=source.width;endFrame.height=source.height;endContext.drawImage(source,0,0);endFrame.hidden=false;endCapture=false;return true}catch{return false}
 }
 function showEndScreen(lastState){
+ takeoffMedia.stop();
  needsRestart=true;paused=true;keys.clear();clearMouse();hudLayout.cancel();
  for(const d of [dialog,hudTextDialog])if(d.open)d.close();
  $('overlay').hidden=true;menuMedia.setVisible(false);document.body.classList.remove('menu-open','live-menu');endNotice.hidden=true;$('endRestart').hidden=true;
@@ -167,7 +168,7 @@ const menuMotion=()=>!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)'
 const uiWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const motionWait=ms=>uiWait(menuMotion()?ms:0);
 async function switchToFlightMenu(){if(menuSwitching||launching)return;menuSwitching=true;const o=$('overlay');o.dataset.switching='true';o.classList.remove('menu-enter');o.classList.add('menu-leaving');try{await motionWait(240);if(!canEnterWorld(preflightResult)||preflightBusy)return;showMenuPage('flight');writeText('flightPageTitle','飞行准备');writeText('join','起飞');$('join').disabled=false;writeText('message','');}finally{o.classList.remove('menu-leaving');o.classList.add('menu-enter');delete o.dataset.switching;menuSwitching=false;}}
-function setPause(v){paused=v;keys.clear();clearMouse();$('overlay').hidden=!v;menuMedia.setVisible(v);if(v&&joined)showMenuPage('flight');if(v){$('overlay').classList.remove('menu-leaving');$('overlay').classList.add('menu-enter');}document.body.classList.toggle('menu-open',v);document.body.classList.toggle('live-menu',v&&joined&&!needsRestart&&endAt===null);if(livePresentation())videoPreview.resume();else videoPreview.suspend();if(v){writeText('join',needsRestart?'起飞':'继续');writeText('flightPageTitle',needsRestart?'飞行准备':'飞行暂停');writeText('menuStage',needsRestart?'飞行准备':'飞行暂停');writeText('message','');} }
+function setPause(v){if(v&&!launching)takeoffMedia.stop();paused=v;keys.clear();clearMouse();$('overlay').hidden=!v;menuMedia.setVisible(v);if(v&&joined)showMenuPage('flight');if(v){$('overlay').classList.remove('menu-leaving');$('overlay').classList.add('menu-enter');}document.body.classList.toggle('menu-open',v);document.body.classList.toggle('live-menu',v&&joined&&!needsRestart&&endAt===null);if(livePresentation())videoPreview.resume();else videoPreview.suspend();if(v){writeText('join',needsRestart?'起飞':'继续');writeText('flightPageTitle',needsRestart?'飞行准备':'飞行暂停');writeText('menuStage',needsRestart?'飞行准备':'飞行暂停');writeText('message','');} }
 async function setTutorialLink(){
  let brave=false;try{brave=!!(await navigator.brave?.isBrave?.());}catch{}
  $('videoCheckHelp').href=tutorialPath(navigator.userAgent,brave);
@@ -226,12 +227,22 @@ async function waitForVideoFrame(){
 async function launchFlight(){
  if(launching||menuSwitching||!canEnterWorld(preflightResult)||preflightBusy||$('overlay').dataset.page!=='flight')return;
  launching=true;launchStarted=false;const o=$('overlay'),loader=$('flightLoading'),button=$('join');
+ const wantsFilm=!joined||needsRestart;
  button.disabled=true;o.inert=true;o.classList.remove('menu-enter');o.classList.add('menu-leaving');
- let ok=false,reason='';
+ let ok=false,reason='',film=false,tail=false;
  try{
+  // Start on the actual click, so a browser can authorize sound. Resuming a paused
+  // flight deliberately uses the original short loading transition.
+  loader.classList.remove('launch-reveal','cinematic','cinematic-ready');
+  if(wantsFilm){loader.classList.add('cinematic');loader.hidden=false;launchProgress(12,'正在准备飞行…');}
+  const playback=wantsFilm?takeoffMedia.start():Promise.resolve(false);
+  const musicFade=menuMedia.fadeTo(0,menuMotion()?650:0);
   await motionWait(240);
-  loader.classList.remove('launch-reveal');loader.hidden=false;launchProgress(12,'正在准备飞行…');
-  await menuMedia.fadeTo(0,menuMotion()?650:0);
+  loader.hidden=false;launchProgress(12,'正在准备飞行…');
+  film=await playback;
+  if(!film)loader.classList.remove('cinematic');
+  await musicFade;
+  if(film&&!await takeoffMedia.waitUntil(TAKEOFF_PREPARE_SECONDS))throw Error('起飞视频播放中断，请重试');
   launchProgress(32,joined&&needsRestart?'正在重新初始化…':'正在建立连接…');
   if(!joined){if(!await join())throw Error('起飞失败，请重试');}
   else if(needsRestart){
@@ -239,14 +250,23 @@ async function launchFlight(){
    if(busy)throw Error('飞行服务繁忙，请重试');
    await begin(true);setPause(false);
   }else setPause(false);
-  launchStarted=true;
+  // Do not advance the client's network step loop until the view is revealed.
+  // The existing server still owns the flight after begin.
   launchProgress(72,'正在等待视频首帧…');
-  if(!await waitForVideoFrame())throw Error('视频画面初始化失败，请重新测试或起飞');
-  launchProgress(100,'准备完成');await motionWait(130);
-  loader.classList.add('launch-reveal');await motionWait(440);ok=true;
+  const [frameReady,filmReady]=await Promise.all([waitForVideoFrame(),film?takeoffMedia.waitUntil(TAKEOFF_MIN_SECONDS):Promise.resolve(true)]);
+  if(!frameReady)throw Error('视频画面初始化失败，请重新测试或起飞');
+  if(!filmReady)throw Error('起飞视频播放中断，请重试');
+  launchProgress(100,'准备完成');if(film)loader.classList.add('cinematic-ready');
+  if(!film)await motionWait(130);
+  // Only reveal a ready live frame after ten seconds of real media playback.
+  loader.classList.add('launch-reveal');
+  if(film){takeoffMedia.fadeTail();tail=true;}
+  launchStarted=true;
+  await motionWait(film?720:440);ok=true;
  }catch(e){reason=String(e.message||e);console.error(e);}
  finally{
-  loader.hidden=true;loader.classList.remove('launch-reveal');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
+  loader.hidden=true;loader.classList.remove('launch-reveal','cinematic','cinematic-ready');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
+  if(!ok||!tail)takeoffMedia.stop();
   if(!ok&&!(joined&&endAt!==null&&!endMenu)){
    if(joined&&!needsRestart&&endAt===null)setPause(true);
    else if(!joined){setPause(true);if(!canEnterWorld(preflightResult))showPreflightFailure();}
@@ -258,7 +278,7 @@ async function launchFlight(){
 }
 $('join').onclick=launchFlight;
 addEventListener('keydown',e=>{if(launching||menuSwitching)return;if(hudTextDialog.open)return;if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel()}return}if(!joined||dialog.open||hudTextDialog.open||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;if(['ArrowUp','ArrowDown','Space'].includes(e.code))e.preventDefault();if(e.code==='KeyR'){if(endAt!==null){if(endNoticeAt!==null)openEndMenu();}else if(!needsRestart)resetting=true;return;}if(e.code==='Escape'){if(endNoticeAt!==null)openEndMenu();else if(!needsRestart)setPause(!paused);return;}if(!paused)keys.add(e.code);});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListener('visibilitychange',()=>{keys.clear();clearMouse();if(document.hidden){videoPreview.suspend();if(joined&&!paused&&endAt===null)setPause(true);if(joined)network();}else{if(livePresentation())videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
-addEventListener('pagehide',()=>{videoPreview.dispose();if(joined&&token)fetch('/api/leave',{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});});
+addEventListener('pagehide',()=>{takeoffMedia.stop();videoPreview.dispose();if(joined&&token)fetch('/api/leave',{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});});
 function axis(pos,neg){return Number(keys.has(pos))-Number(keys.has(neg));}function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
 function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
 let last=performance.now(),lastDraw=0,frames=0,lastFps=last,fps=0,lastTelemetry=-Infinity;
