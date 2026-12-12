@@ -1,4 +1,5 @@
 import * as THREE from '/vendor/three.module.js';
+import {mapReference} from './village-visual.mjs';
 import { makeCountryside, makeGroundCover } from './countryside-props.mjs';
 import { tileMesh, visibleTiles, tileURL } from './world-pack.mjs';
 // Streaming is independent of the simulation loop. Geometry is limited to the
@@ -17,30 +18,37 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
  const material=()=>{const m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,normalMap:normal,normalScale:new THREE.Vector2(.88,.88),envMapIntensity:.07,side:THREE.DoubleSide});
  m.userData.surfaceMask={value:blankMask};m.userData.maskReady={value:0};
  m.onBeforeCompile=s=>{s.uniforms.surfaceMask=m.userData.surfaceMask;s.uniforms.maskReady=m.userData.maskReady;
- for(const key of ['asphalt','concrete','gravel','dirt','forest','rock'])s.uniforms['photo_'+key]={value:surfaces[key]||detail};s.uniforms.photoRoadReady={value:new THREE.Vector4(...['asphalt','concrete','gravel','dirt'].map(k=>surfaces[k]?1:0))};s.uniforms.photoGroundReady={value:new THREE.Vector2(surfaces.forest?1:0,surfaces.rock?1:0)};s.uniforms.groundDetail={value:detail};s.uniforms.cloudTime=weather.time;s.uniforms.solarDirection=weather.light.direction;s.uniforms.solarDirect=weather.light.direct;s.vertexShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform float cloudTime; uniform vec3 solarDirection; uniform float solarDirect;\n'+weather.glsl+s.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
+ for(const key of ['asphalt','concrete','gravel','dirt','forest','rock'])s.uniforms['photo_'+key]={value:surfaces[key]||detail};s.uniforms.photoRoadReady={value:new THREE.Vector4(...['asphalt','concrete','gravel','dirt'].map(k=>surfaces[k]?1:0))};s.uniforms.photoGroundReady={value:new THREE.Vector2(surfaces.forest?1:0,surfaces.rock?1:0)};s.uniforms.photoRefRoad={value:new THREE.Vector4(...['asphalt','concrete','gravel','dirt'].map(mapReference))};s.uniforms.photoRefForest={value:mapReference('forest')};s.uniforms.photoRefRock={value:mapReference('rock')};s.uniforms.groundDetail={value:detail};s.uniforms.cloudTime=weather.time;s.uniforms.solarDirection=weather.light.direction;s.uniforms.solarDirect=weather.light.direct;s.vertexShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform float cloudTime; uniform vec3 solarDirection; uniform float solarDirect;\n'+weather.glsl+s.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
  tileWorld=(modelMatrix*vec4(transformed,1.0)).xyz; surfaceUV=uv; terrainNormal=normalize(mat3(modelMatrix)*normal);
  vec2 cloudHit=tileWorld.xz+max(0.0,2200.0-tileWorld.y)*solarDirection.xz/max(.08,solarDirection.y);
- groundCloudShade=1.0-.16*solarDirect*cloudOpacity(skyCloudFbm(cloudCoord(cloudHit,cloudTime)));`);s.fragmentShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform sampler2D groundDetail; uniform sampler2D surfaceMask; uniform float maskReady; uniform vec4 photoRoadReady; uniform vec2 photoGroundReady; uniform sampler2D photo_asphalt; uniform sampler2D photo_concrete; uniform sampler2D photo_gravel; uniform sampler2D photo_dirt; uniform sampler2D photo_forest; uniform sampler2D photo_rock;\n'+s.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+ groundCloudShade=1.0-.16*solarDirect*cloudOpacity(skyCloudFbm(cloudCoord(cloudHit,cloudTime)));`);s.fragmentShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform sampler2D groundDetail; uniform sampler2D surfaceMask; uniform float maskReady; uniform vec4 photoRoadReady; uniform vec2 photoGroundReady; uniform vec4 photoRefRoad; uniform float photoRefForest; uniform float photoRefRock; uniform sampler2D photo_asphalt; uniform sampler2D photo_concrete; uniform sampler2D photo_gravel; uniform sampler2D photo_dirt; uniform sampler2D photo_forest; uniform sampler2D photo_rock;\n'+s.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
  vec2 d=tileWorld.xz/28.0;vec3 a=texture2D(groundDetail,d).rgb;vec3 b=texture2D(groundDetail,mat2(.8,-.6,.6,.8)*d*.61+vec2(.37,.11)).rgb;vec3 c=texture2D(groundDetail,mat2(.6,.8,-.8,.6)*d*2.13+vec2(.72,.21)).rgb;
  vec4 surfaceWeights=texture2D(surfaceMask,surfaceUV);
- vec3 v=clamp((a*.44+b*.34+c*.22)*3.1,vec3(.48),vec3(1.72));
+ vec3 v=clamp((a*.44+b*.34+c*.22)*3.1,vec3(.75),vec3(1.32));
  float w=1.0-smoothstep(450.0,2200.0,length(vViewPosition));
- float grit=clamp(dot(c,vec3(.299,.587,.114))*3.2,.55,1.48);
+ float grit=clamp(dot(c,vec3(.299,.587,.114))*3.2,.76,1.28);
  vec3 soilDetail=mix(v,vec3(grit)*vec3(1.04,.98,.91),surfaceWeights.r*.65);
  vec3 roadDetail=mix(vec3(.92),vec3(grit),.42);
  vec3 detailColor=mix(soilDetail,roadDetail,surfaceWeights.g);
  detailColor=mix(detailColor,vec3(.80,.85,.73)*v,surfaceWeights.a*.30);
- diffuseColor.rgb*=mix(vec3(1.0),detailColor,w*.87);
+ diffuseColor.rgb*=mix(vec3(1.0),detailColor,w*.63);
  // Fine roadside gravel and darker forest-floor patches, not fake directional shadows.
  diffuseColor.rgb*=1.0-.14*surfaceWeights.a*w*(1.0-grit*.65);
  // Photographic surface layers. All masks are continuous in world space.
  float nearPhoto=1.0-smoothstep(120.0,900.0,length(vViewPosition));
  vec2 uvPhoto=tileWorld.xz/4.0;
  float type=surfaceWeights.r*3.0;
- vec3 asphalt=mix(diffuseColor.rgb,texture2D(photo_asphalt,uvPhoto).rgb,photoRoadReady.x);
- vec3 concrete=mix(diffuseColor.rgb,texture2D(photo_concrete,uvPhoto*.75).rgb,photoRoadReady.y);
- vec3 gravel=mix(diffuseColor.rgb,texture2D(photo_gravel,uvPhoto*1.15).rgb,photoRoadReady.z);
- vec3 dirt=mix(diffuseColor.rgb,texture2D(photo_dirt,uvPhoto*.80).rgb,photoRoadReady.w);
+ // Keep the authored base palette across LODs; photographic maps contribute
+ // bounded relative luminance detail, rather than replacing it with their raw colors.
+ vec3 luma=vec3(.2126,.7152,.0722);
+ float ap=clamp(dot(texture2D(photo_asphalt,uvPhoto).rgb,luma)/max(.01,photoRefRoad.x),.55,1.65);
+ float cp=clamp(dot(texture2D(photo_concrete,uvPhoto*.75).rgb,luma)/max(.01,photoRefRoad.y),.55,1.65);
+ float gp=clamp(dot(texture2D(photo_gravel,uvPhoto*1.15).rgb,luma)/max(.01,photoRefRoad.z),.55,1.65);
+ float dp=clamp(dot(texture2D(photo_dirt,uvPhoto*.80).rgb,luma)/max(.01,photoRefRoad.w),.55,1.65);
+ vec3 asphalt=diffuseColor.rgb*mix(1.0,ap,.72*photoRoadReady.x);
+ vec3 concrete=diffuseColor.rgb*mix(1.0,cp,.65*photoRoadReady.y);
+ vec3 gravel=diffuseColor.rgb*mix(1.0,gp,.64*photoRoadReady.z);
+ vec3 dirt=diffuseColor.rgb*mix(1.0,dp,.62*photoRoadReady.w);
  vec3 roadPhoto=mix(asphalt,concrete,clamp(type,0.0,1.0));
  roadPhoto=mix(roadPhoto,gravel,clamp(type-1.0,0.0,1.0));
  roadPhoto=mix(roadPhoto,dirt,clamp(type-2.0,0.0,1.0));
@@ -48,11 +56,13 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
  float shoulder=max(0.0,surfaceWeights.b-roadCore);
  diffuseColor.rgb=mix(diffuseColor.rgb,mix(dirt,gravel,.35),nearPhoto*shoulder*.72);
  diffuseColor.rgb=mix(diffuseColor.rgb,roadPhoto,nearPhoto*roadCore*.92);
- diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(photo_forest,uvPhoto).rgb,nearPhoto*surfaceWeights.a*.67*photoGroundReady.x);
+ float forestDetail=clamp(dot(texture2D(photo_forest,uvPhoto).rgb,luma)/max(.01,photoRefForest),.60,1.55);
+ diffuseColor.rgb*=mix(1.0,forestDetail,nearPhoto*surfaceWeights.a*.64*photoGroundReady.x);
  float slope=1.0-clamp(normalize(terrainNormal).y,0.0,1.0);
  float rockPatch=.5+.25*sin(tileWorld.x*.038+sin(tileWorld.z*.021))+.25*sin(tileWorld.z*.054+tileWorld.x*.017);
  float rock=smoothstep(.012,.056,slope+rockPatch*.012)*smoothstep(.30,.74,rockPatch)*(1.0-roadCore)*(1.0-surfaceWeights.a)*maskReady;
- vec3 rockColor=mix(vec3(.15,.14,.12),texture2D(photo_rock,uvPhoto*.55).rgb,nearPhoto*photoGroundReady.y);
+ float rockDetail=clamp(dot(texture2D(photo_rock,uvPhoto*.55).rgb,luma)/max(.01,photoRefRock),.65,1.45);
+ vec3 rockColor=vec3(.15,.14,.12)*mix(1.0,rockDetail,nearPhoto*photoGroundReady.y);
  diffuseColor.rgb=mix(diffuseColor.rgb,rockColor,rock*.84);`) .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
  vec4 materialWeights=texture2D(surfaceMask,surfaceUV);
  roughnessFactor=mix(.93,.86,materialWeights.r);
@@ -62,7 +72,7 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
 float normalRoad=texture2D(surfaceMask,surfaceUV).g;
  normal=normalize(mix(baseNormalAA,normal,(1.0-smoothstep(280.0,1700.0,length(vViewPosition)))*(1.0-.76*normalRoad)));`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
  // Interpolated cloud shade calculated in the vertex stage.
- reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v4-aa';return m;};
+ reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v5-material-palette';return m;};
  const key=t=>`${t.x},${t.z}`;
  function drop(k){const e=loaded.get(k);if(!e)return;forest.drop(k);countryside.drop(k);scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();e.tex?.dispose();e.maskTex?.dispose();loaded.delete(k);}
  function build(t){const data=tileMesh(world,t.x,t.z,t.lod),g=new THREE.BufferGeometry();for(const [name,values,size] of [['position',data.positions,3],['normal',data.normals,3],['color',data.colors,3],['uv',data.uv,2]])g.setAttribute(name,new THREE.Float32BufferAttribute(values,size));g.setIndex(data.indices);g.computeBoundingSphere();const m=material(),mesh=new THREE.Mesh(g,m);mesh.receiveShadow=true;mesh.castShadow=t.lod<=1;mesh.position.set(t.x*world.tileSize,0,t.z*world.tileSize);return {mesh,t};}
