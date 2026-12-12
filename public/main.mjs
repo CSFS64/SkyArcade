@@ -12,7 +12,7 @@ import {DEFAULTS,normalizeSettings,readAxis,readButton,buttonDown,choosePad,mous
 import {makeVideoPreview,normalizePresentation,makeImageBalance,formatFlightDistance,linkQualityDisplay,formatSignalTelemetry,VIDEO_BASELINE,fitVideoViewport} from './video-preview.mjs';
 import {endScreenTiming,endCountdown} from './game-end.mjs';
 import {thermalClimate,THERMAL_CLASS} from './thermal.mjs';
-import {makeCompass,makeRollIndicator,installHudTextSettings,installHudLayoutEditor,HUD_INTERVAL_MS} from './hud-compass.mjs';
+import {makeCompass,makeRollIndicator,installHudTextSettings,installHudLayoutEditor,installDialogDismiss,HUD_INTERVAL_MS} from './hud-compass.mjs';
 const $=id=>document.getElementById(id), canvas=$('view'), keys=new Set();
 function writeText(id,value){const el=$(id);if(el.textContent!==value)el.textContent=value;}
 const compass=makeCompass($('hudCompass')),rollHud=makeRollIndicator($('hudRoll')),hudTextDialog=installHudTextSettings(rollHud),hudLayout=installHudLayoutEditor(rollHud);
@@ -80,7 +80,7 @@ function syncInputMode(){const mode=automaticInputMode(allPads());if(!prefs.auto
 function activeKeyMap(){return prefs.keyMaps[prefs.mode];}
 function updateKeyHelp(){
  const k=activeKeyMap(),pair=(a,b)=>bindingLabel(k[a])+' / '+bindingLabel(k[b]);
- $('help').textContent=(prefs.mode==='mouse'?'鼠标方向 · ':'')+pair('pitchUp','pitchDown')+' 俯仰 · '+pair('rollLeft','rollRight')+' 横滚 · '+pair('yawLeft','yawRight')+' 偏航 · '+pair('throttleIncrease','throttleDecrease')+' 油门 · '+bindingLabel(k.thermalSwitch)+' 红外 · '+pair('paletteNext','paletteAlternate')+' 调色板 · '+bindingLabel(k.restart)+' 重飞 · '+bindingLabel(k.pause)+' 暂停';
+ $('help').textContent=(prefs.mode==='mouse'?'鼠标方向 · ':'')+pair('pitchUp','pitchDown')+' 俯仰 · '+pair('rollLeft','rollRight')+' 横滚 · '+pair('yawLeft','yawRight')+' 偏航 · '+pair('throttleIncrease','throttleDecrease')+' 油门 · '+bindingLabel(k.thermalSwitch)+' 红外 · '+bindingLabel(k.paletteNext)+' 调色板 · '+bindingLabel(k.restart)+' 重飞 · '+bindingLabel(k.pause)+' 暂停';
 }
 function showInputOptions(){for(const mode of ['mouse','keyboard','gamepad'])$(mode+'Options').hidden=prefs.mode!==mode;updateKeyHelp();}
 let bindingCapture=null;
@@ -139,7 +139,8 @@ $('settingsForm').addEventListener('change',e=>{if(e.target.id==='inputMode')$('
 $('controllerDeadzone').addEventListener('input',()=>{$('deadzoneValue').textContent=Number($('controllerDeadzone').value).toFixed(2);});
 $('mouseSensitivity').addEventListener('input',()=>{$('mouseSensitivityValue').textContent=Number($('mouseSensitivity').value).toFixed(2)+'×';});
 $('resetSettings').onclick=()=>{prefs=normalizeSettings({...DEFAULTS,mode:automaticInputMode(allPads())});fillSettings();applySettings();};
-$('closeSettings').onclick=()=>{applySettings();dialog.close();};
+$('closeSettings').onclick=()=>{cancelBindingCapture();applySettings();dialog.close();};
+installDialogDismiss(dialog,()=> $('closeSettings').click());
 dialog.addEventListener('close',()=>{cancelBindingCapture();keys.clear();});
 for(const event of ['gamepadconnected','gamepaddisconnected'])addEventListener(event,()=>{showPad();if(dialog.open)fillSettings();});showPad();updateKeyHelp();setInterval(showPad,160);
 function controls(dt){
@@ -321,7 +322,7 @@ function handleAction(action,repeat=false){
  if(action==='restart'){if(endAt!==null){if(endNoticeAt!==null)openEndMenu();}else if(!needsRestart)resetting=true;return;}
  if(paused||endAt!==null||needsRestart)return;
  if(action==='thermalSwitch'){setThermalView(!thermalView);return;}
- if((action==='paletteNext'||action==='paletteAlternate')&&thermalView){sceneOutput.cycleThermalPalette();lastThermalOsd=-Infinity;}
+ if(action==='paletteNext'&&thermalView){sceneOutput.cycleThermalPalette();lastThermalOsd=-Infinity;}
 }
 function canUseBindings(){return joined&&!launching&&!menuSwitching&&!dialog.open&&!hudTextDialog.open&&!hudLayout.active&&!document.hidden;}
 function pressBinding(binding,repeat=false){
@@ -352,7 +353,7 @@ addEventListener('pagehide',()=>{takeoffMedia.stop();videoPreview.dispose();if(j
 function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
 function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
 let last=performance.now(),lastDraw=0,frames=0,lastFps=last,fps=0,lastTelemetry=-Infinity,measuringFps=false;
-// LWIR actions use configurable bindings (default T, Shift+R / Shift+T).
+// LWIR actions use configurable bindings (default T, Shift+T).
 // launchHold: the next begin asks the server to hold the aircraft until the first control step.
 let launchHold=false,thermalView=false,lastThermalOsd=-Infinity,thermalHintTimer=null,padThermalToggle=false,padThermalPalette=false;
 const THERMAL_BARS={whitehot:'linear-gradient(to top,#000,#fff)',blackhot:'linear-gradient(to top,#fff,#000)',ironbow:'linear-gradient(to top,#000,#1a005c 20%,#9e0d66 40%,#f2571a 60%,#ffcc26 80%,#fff)',rainbow:'linear-gradient(to top,#000073,#008cf2 20%,#1ad959 40%,#f2eb1a 60%,#f2590d 80%,#d90000)'};
@@ -372,7 +373,7 @@ function updateThermalOsd(now,show){
  if(!(scale||spot)||now-lastThermalOsd<250)return;lastThermalOsd=now;
  const info=sceneOutput.thermalInfo();if(!info)return;
  const t=v=>Number.isFinite(v)?v.toFixed(1)+'°C':'--';
- writeText('thermalPalette',info.label);writeText('thermalHi',t(info.hiC));writeText('thermalLo',t(info.loC));writeText('thermalSpotValue',t(info.spotC));
+ writeText('thermalPaletteLabel',info.label);writeText('thermalHi',t(info.hiC));writeText('thermalLo',t(info.loC));writeText('thermalSpotValue',t(info.spotC));
  const bar=THERMAL_BARS[info.palette];if($('thermalBar').dataset.palette!==info.palette){$('thermalBar').dataset.palette=info.palette;$('thermalBar').style.background=bar;}
 }
 // Gamepad LWIR buttons: a press toggles; with thermalHold the button/switch position is the state.

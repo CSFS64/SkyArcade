@@ -1,8 +1,8 @@
 // Local controller preferences for the existing civilian flight game.
 export const DEFAULTS=Object.freeze({device:'',mode:'mouse',roll:{axis:2,invert:false,sensitivity:1},pitch:{axis:3,invert:true,sensitivity:1},yaw:{axis:0,invert:true,sensitivity:1},deadzone:.13,mouseSensitivity:1,mouseInvertPitch:false,throttleUp:7,throttleDown:6,thermalToggle:-1,thermalPalette:-1,thermalHold:false,autoMode:true});
 // Configurable browser-game input actions; use physical key codes.
-export const INPUT_ACTIONS=Object.freeze({rollLeft:'横滚向左',rollRight:'横滚向右',pitchUp:'抬头',pitchDown:'低头',yawLeft:'左偏航',yawRight:'右偏航',throttleIncrease:'增加油门',throttleDecrease:'减少油门',thermalSwitch:'可见光 / LWIR',paletteNext:'LWIR 调色板',paletteAlternate:'LWIR 调色板（备用）',restart:'重飞',pause:'暂停 / 继续'});
-export const DEFAULT_KEYS=Object.freeze({rollLeft:'KeyA',rollRight:'KeyD',pitchUp:'KeyW',pitchDown:'KeyS',yawLeft:'KeyQ',yawRight:'KeyE',throttleIncrease:'ArrowUp',throttleDecrease:'ArrowDown',thermalSwitch:'KeyT',paletteNext:'Shift+KeyR',paletteAlternate:'Shift+KeyT',restart:'KeyR',pause:'Escape'});
+export const INPUT_ACTIONS=Object.freeze({rollLeft:'横滚向左',rollRight:'横滚向右',pitchUp:'抬头',pitchDown:'低头',yawLeft:'左偏航',yawRight:'右偏航',throttleIncrease:'增加油门',throttleDecrease:'减少油门',thermalSwitch:'可见光 / LWIR',paletteNext:'LWIR 调色板',restart:'重飞',pause:'暂停 / 继续'});
+export const DEFAULT_KEYS=Object.freeze({rollLeft:'KeyA',rollRight:'KeyD',pitchUp:'KeyW',pitchDown:'KeyS',yawLeft:'KeyQ',yawRight:'KeyE',throttleIncrease:'ArrowUp',throttleDecrease:'ArrowDown',thermalSwitch:'KeyT',paletteNext:'Shift+KeyT',restart:'KeyR',pause:'Escape'});
 export const HOLD_ACTIONS=Object.freeze(Object.keys(INPUT_ACTIONS).slice(0,8));
 const modifierCode=/^(?:Control|Alt|Shift|Meta)(?:Left|Right)$/;
 const modifiers=['Ctrl','Alt','Shift','Meta'];
@@ -18,7 +18,10 @@ export function normalizeKeyMaps(input){
  return Object.fromEntries(['keyboard','mouse','gamepad'].map(mode=>{
   const map={},used=new Set();
   for(const action of Object.keys(INPUT_ACTIONS)){
-   const b=normalizeBinding(input?.[mode]?.[action],mode),v=b===undefined?DEFAULT_KEYS[action]:b;
+   let saved=input?.[mode]?.[action];
+   // Migrate the mistaken default from the previous two-shortcut version.
+   if(action==='paletteNext'&&saved==='Shift+KeyR')saved=DEFAULT_KEYS.paletteNext;
+   const b=normalizeBinding(saved,mode),v=b===undefined?DEFAULT_KEYS[action]:b;
    map[action]=v&&used.has(v)?null:v;if(map[action])used.add(map[action]);
   }return [mode,map];
  }));

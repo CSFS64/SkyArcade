@@ -44,7 +44,7 @@ test('LWIR gamepad bindings default to disabled and round-trip',async()=>{
 
 test('independent complete keymaps and settings persistence',()=>{
  const d=normalizeSettings(),s=normalizeSettings({autoMode:false,mode:'keyboard',keyMaps:{keyboard:{rollLeft:'KeyJ'},mouse:{throttleIncrease:'Mouse0'},gamepad:{paletteNext:'Shift+KeyP'}}});
- assert.equal(d.keyMaps.gamepad.paletteNext,'Shift+KeyR');assert.equal(d.keyMaps.gamepad.paletteAlternate,'Shift+KeyT');
+ assert.equal(d.keyMaps.gamepad.paletteNext,'Shift+KeyT');assert.equal(d.keyMaps.gamepad.paletteAlternate,undefined);
  assert.equal(s.keyMaps.keyboard.rollLeft,'KeyJ');assert.equal(s.keyMaps.mouse.rollLeft,'KeyA');assert.equal(s.keyMaps.mouse.throttleIncrease,'Mouse0');assert.equal(s.keyMaps.gamepad.paletteNext,'Shift+KeyP');
  assert.equal(s.autoMode,false);assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))),s);
  for(const mode of ['keyboard','mouse','gamepad'])assert.deepEqual(Object.keys(s.keyMaps[mode]),Object.keys(INPUT_ACTIONS));
@@ -52,9 +52,9 @@ test('independent complete keymaps and settings persistence',()=>{
 test('exact LWIR chords do not restart or toggle the wrong mode',()=>{
  const key=(code,shiftKey=false)=>({code,shiftKey});
  for(const mode of ['keyboard','mouse','gamepad']){
-  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyR',true),mode)),'paletteNext');
+  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyR',true),mode)),null);
   assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyR'),mode)),'restart');
-  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyT',true),mode)),'paletteAlternate');
+  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyT',true),mode)),'paletteNext');
   assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyT'),mode)),'thermalSwitch');
  }
  assert.equal(eventBinding({button:3,shiftKey:true},'mouse',true),'Shift+Mouse3');assert.equal(eventBinding({button:3},'keyboard',true),null);assert.equal(bindingLabel('Shift+KeyR'),'Shift+R');
@@ -62,10 +62,15 @@ test('exact LWIR chords do not restart or toggle the wrong mode',()=>{
 test('disabled invalid and duplicate bindings are handled deterministically',()=>{
  const s=normalizeSettings({keyMaps:{keyboard:{rollLeft:null,rollRight:'KeyW'},gamepad:{paletteNext:'Mouse2'}}});
  assert.equal(s.keyMaps.keyboard.rollLeft,null);assert.equal(s.keyMaps.keyboard.rollRight,'KeyW');assert.equal(s.keyMaps.keyboard.pitchUp,null);
- assert.equal(s.keyMaps.gamepad.paletteNext,'Shift+KeyR');assert.equal(normalizeBinding('Shift+Ctrl+KeyM'),'Ctrl+Shift+KeyM');assert.equal(normalizeBinding('Shift+Shift+KeyM'),undefined);assert.equal(normalizeBinding('ShiftLeft'),undefined);
+ assert.equal(s.keyMaps.gamepad.paletteNext,'Shift+KeyT');assert.equal(normalizeBinding('Shift+Ctrl+KeyM'),'Ctrl+Shift+KeyM');assert.equal(normalizeBinding('Shift+Shift+KeyM'),undefined);assert.equal(normalizeBinding('ShiftLeft'),undefined);
 });
 test('held keys and mouse release without stuck inputs',()=>{
  const map={...DEFAULT_KEYS,rollRight:'Shift+KeyD',throttleIncrease:'Mouse0'},keys=new Set(['Shift+KeyD','Mouse0','KeyA']);
  assert.equal(bindingAxis(keys,map,'rollRight','rollLeft'),0);assert.equal(bindingAxis(keys,map,'throttleIncrease','throttleDecrease'),1);
  releaseBinding(keys,'ShiftLeft');assert.equal(bindingAxis(keys,map,'rollRight','rollLeft'),-1);releaseBinding(keys,'Mouse0');releaseBinding(keys,'KeyA');assert.equal(keys.size,0);assert.ok(!HOLD_ACTIONS.includes('restart'));
+});
+
+test('migrate old accidental Shift+R defaults without losing other custom bindings',()=>{
+ const s=normalizeSettings({keyMaps:{keyboard:{paletteNext:'Shift+KeyR',paletteAlternate:'Shift+KeyT',rollLeft:'KeyJ'},mouse:{paletteNext:'Shift+KeyP'},gamepad:{paletteNext:null}}});
+ assert.equal(s.keyMaps.keyboard.paletteNext,'Shift+KeyT');assert.equal(s.keyMaps.keyboard.paletteAlternate,undefined);assert.equal(s.keyMaps.keyboard.rollLeft,'KeyJ');assert.equal(s.keyMaps.mouse.paletteNext,'Shift+KeyP');assert.equal(s.keyMaps.gamepad.paletteNext,null);
 });
