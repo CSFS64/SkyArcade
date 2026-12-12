@@ -2,7 +2,7 @@
 import {VIDEO_BASELINE} from './video-preview.mjs';
 export function candidateSizes(){return [{width:VIDEO_BASELINE.width,height:VIDEO_BASELINE.height}];}
 export function preflightGuidance(passed,failures=0){
- return {hint:passed?'为达到最佳性能，请按照如下步骤确认开启浏览器硬件加速。':'请按如下步骤开启浏览器硬件加速，随后重新测试。',
+ return {hint:passed?'为达到最佳性能，请按照浏览器硬件加速教程确认设置。':'请按照浏览器硬件加速教程操作，随后重新测试。',
   resizeHint:!passed&&failures>=2?'仍未通过？可以尝试缩小窗口后重新测试，这可能有助于降低显示负载，但画面显示面积会缩小。采样分辨率保持不变。':''};
 }
 const PROBE_MS=1400;
