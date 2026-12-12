@@ -67,8 +67,8 @@ export function installMenuMedia(doc=document,store=null){
 if(typeof document!=='undefined'&&document.getElementById('menuBackground'))installMenuMedia();
 
 /* Cinematic playback is clocked by the media itself, not the loading timer. */
-export const TAKEOFF_MIN_SECONDS=10;
-export const TAKEOFF_PREPARE_SECONDS=9.25;
+export const TAKEOFF_MIN_SECONDS=7.5;
+export const TAKEOFF_PREPARE_SECONDS=6.75;
 export function takeoffTailGain(time,start,end){
  if(!Number.isFinite(end)||end<=start)return 0;
  return Math.max(0,Math.min(1,(end-time)/(end-start)));
