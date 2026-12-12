@@ -86,7 +86,7 @@ export function bankFromPose(q){
  return -Math.atan2(m21,m22);
 }
 // Optional game-display components. Preferences only affect drawing.
-export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true,text:true});
+export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true,text:true,thermalScale:true,thermalSpot:true});
 export const hudCenterStyles=Object.freeze(['heart','cross','triangle','circle']);
 export function normalizeHudCenterStyle(value){return hudCenterStyles.includes(value)?value:'heart'}
 export function normalizeHudElements(value){
@@ -182,7 +182,7 @@ export function installHudTextSettings(roll){
 }
 
 // Local, presentation-only layout preferences. No simulation inputs.
-const layoutIds=['hudCompass','hudRoll','telemetryPanel'];
+const layoutIds=['hudCompass','hudRoll','telemetryPanel','thermalOsd','thermalSpot'];
 const limit=(n,a,b)=>Math.max(a,Math.min(b,n));
 export function normalizeHudLayout(input){
  const result={};
@@ -202,13 +202,13 @@ export function fitHudLayout(item,w,h,vw,vh){
 }
 export function installHudLayoutEditor(roll){
  const key='sky.hud.layout.v1',get=id=>document.getElementById(id),layer=get('hudEditor');
- const names={hudCompass:'航向',hudRoll:'横滚',telemetryPanel:'遥测'};
+ const names={hudCompass:'航向',hudRoll:'横滚',telemetryPanel:'遥测',thermalOsd:'红外色标',thermalSpot:'红外测温'};
  const roots=Object.fromEntries(layoutIds.map(id=>[id,get(id)]));
  let saved={};try{saved=normalizeHudLayout(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
  const elementKey='sky.hud.elements.v1';
  let savedElements=normalizeHudElements();try{savedElements=normalizeHudElements(JSON.parse(localStorage.getItem(elementKey)||'null'))}catch{}
  let draftElements=normalizeHudElements(savedElements);
- const elementIds={horizon:'hudShowHorizon',roll:'hudShowRoll',center:'hudShowCenter',pitch:'hudShowPitch',text:'hudShowText'};
+ const elementIds={horizon:'hudShowHorizon',roll:'hudShowRoll',center:'hudShowCenter',pitch:'hudShowPitch',text:'hudShowText',thermalScale:'hudShowThermalScale',thermalSpot:'hudShowThermalSpot'};
  function applyElements(){
   roll.setElements(draftElements);
   for(const [key,id] of Object.entries(elementIds))get(id).checked=draftElements[key];
@@ -310,5 +310,6 @@ export function installHudLayoutEditor(roll){
   for(const el of Object.values(roots))observer.observe(el);
  }
  apply();
- return {get active(){return active},refresh,cancel:()=>finish(false)};
+ // The thermal widgets are shown by the game only in LWIR; their show/hide choice is read from here.
+ return {get active(){return active},get elements(){return draftElements},refresh,cancel:()=>finish(false)};
 }

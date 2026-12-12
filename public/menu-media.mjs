@@ -81,6 +81,7 @@ if(typeof document!=='undefined'&&document.getElementById('menuBackground'))inst
 
 /* Cinematic playback is clocked by the media itself, not the loading timer. */
 export const TAKEOFF_MIN_SECONDS=7;
+// Latest media time by which the flight should be prepared; preparation now starts with the film.
 export const TAKEOFF_PREPARE_SECONDS=6.25;
 export function takeoffTailGain(time,start,end){
  if(!Number.isFinite(end)||end<=start)return 0;
@@ -110,7 +111,9 @@ export function createTakeoffMedia(video,{now=()=>performance.now(),wait=ms=>new
    if(video.ended||(Number.isFinite(video.duration)&&video.duration<seconds))return false;
    if(video.currentTime>last+.005){last=video.currentTime;changed=now();}
    if(now()-changed>=stallMs)return false;
-   await wait(40);
+   // Poll faster as the target approaches, so the cut lands within a few ms of the media time.
+   const rate=video.playbackRate>0?video.playbackRate:1,left=(seconds-video.currentTime)/rate*1000;
+   await wait(Math.max(4,Math.min(40,left-2)));
   }
  }
  function fadeTail(){

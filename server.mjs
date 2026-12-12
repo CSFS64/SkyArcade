@@ -88,7 +88,7 @@ function tickFlights(){
  if(stopping)return;const now=performance.now();
  for(const [id,entry] of flights){
   if(now-entry.contact>timeout){flights.delete(id);live.delete(id);fdm.call({op:'drop',id}).catch(()=>{});continue}
-  if(entry.busy||entry.ended||!entry.state)continue;
+  if(entry.busy||entry.ended||!entry.state||entry.held)continue;
   const ticks=Math.min(24,Math.floor((now-entry.last)*.12+1e-7));if(ticks<1)continue;
   entry.last+=ticks/0.12;if(now-entry.last>200)entry.last=now;
   const controls=now-entry.inputAt>250?{aileron:0,elevator:0,rudder:0,throttle:entry.controls.throttle}:entry.controls;
@@ -127,13 +127,15 @@ const server=createServer(async(req,res)=>{try{
   const b=await readBody(req),now=performance.now();
   if(path==='/api/civilian/begin'){
    if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
-   const entry={busy:true,initializing:true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
+   // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
+   const entry={busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?world.spawn.x:p.x,z=reset?world.spawn.z:p.z,y=Math.max(reset?world.spawn.y:p.y,elevation(world,x,z)+100,350);
     const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
+   if(entry.held){entry.held=false;entry.last=now;}
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
    return json(res,200,{state:entry.state,peers:active(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1)});
   }

@@ -12,9 +12,11 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
  let worker=null,serial=0;const jobs=new Map();
  function stopArt(reason){worker?.terminate();worker=null;for(const j of jobs.values()){clearTimeout(j.timer);j.reject(Error(reason));}jobs.clear();}
  function art(t){return new Promise((resolve,reject)=>{try{if(!worker){worker=new Worker('/assets/landscape-worker.js',{type:'module'});worker.onmessage=({data})=>{const j=jobs.get(data.id);if(!j)return;jobs.delete(data.id);clearTimeout(j.timer);if(data.error)j.reject(Error(data.error));else j.resolve(data);};worker.onerror=e=>stopArt(e.message||'Landscape worker failed');worker.onmessageerror=()=>stopArt('Landscape worker message failed');}const id=++serial;const timer=setTimeout(()=>stopArt('Landscape texture timeout'),45000);jobs.set(id,{resolve,reject,timer});worker.postMessage({id,world,x:t.x,z:t.z,lod:t.lod});}catch(e){stopArt(String(e));reject(e);}});}
- function applyArt(e,tex){tex.colorSpace=THREE.SRGBColorSpace;tex.generateMipmaps=true;tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());if(e.tex&&e.tex!==tex)e.tex.dispose();e.tex=tex;e.mesh.material.map=tex;e.mesh.material.vertexColors=false;e.mesh.material.needsUpdate=true;}
+ function applyArt(e,tex){tex.colorSpace=THREE.SRGBColorSpace;tex.generateMipmaps=true;tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());if(e.tex&&e.tex!==tex)e.tex.dispose();e.tex=tex;e.mesh.material.map=tex;e.mesh.material.vertexColors=false;e.mesh.material.needsUpdate=true;upload(tex);}
+ // Upload (and mipmap) now, while the tile loads, instead of on the first frame it enters the view.
+ function upload(tex){try{renderer.initTexture(tex);}catch(e){console.warn('Texture pre-upload skipped',e);}}
  const blankMask=new THREE.DataTexture(new Uint8Array([0,0,0,0]),1,1,THREE.RGBAFormat);blankMask.needsUpdate=true;
- function applyMask(e,tex){if(e.maskTex&&e.maskTex!==tex)e.maskTex.dispose();e.maskTex=tex;if(tex){tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());tex.needsUpdate=true;}e.mesh.material.userData.surfaceMask.value=tex||blankMask;e.mesh.material.userData.maskReady.value=tex?1:0;}
+ function applyMask(e,tex){if(e.maskTex&&e.maskTex!==tex)e.maskTex.dispose();e.maskTex=tex;if(tex){tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());tex.needsUpdate=true;upload(tex);}e.mesh.material.userData.surfaceMask.value=tex||blankMask;e.mesh.material.userData.maskReady.value=tex?1:0;}
  const repeats=Math.max(1,Math.round(world.tileSize/28));normal.repeat.set(repeats,repeats);
  const material=()=>{const m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,normalMap:normal,normalScale:new THREE.Vector2(.88,.88),envMapIntensity:.07,side:THREE.DoubleSide});
  m.userData.surfaceMask={value:blankMask};m.userData.maskReady={value:0};
@@ -86,7 +88,9 @@ float normalRoad=texture2D(surfaceMask,surfaceUV).g;
   if(!disposed&&loaded.get(k)===e)forest.add(k,t,mask);
  }
  function reconcile(x,z){const center=`${Math.floor(x/world.tileSize)},${Math.floor(z/world.tileSize)}`;if(center===lastCenter)return;lastCenter=center;const list=visibleTiles(world,x,z);wanted=new Map(list.map(t=>[key(t),t]));for(const k of loaded.keys())if(!wanted.has(k))drop(k);queue=list.filter(t=>loaded.get(key(t))?.t.lod!==t.lod);}
- function pump(limit=1){for(let i=0;i<limit&&pending.size<2&&queue.length;i++){const t=queue.shift(),k=key(t);if(wanted.get(k)?.lod!==t.lod||pending.has(k)||loaded.get(k)?.t.lod===t.lod)continue;const job=add(t).catch(err=>{failures++;console.error('Tile failed',k,err);}).finally(()=>{pending.delete(k);const next=wanted.get(k);if(next&&next.lod!==t.lod&&loaded.get(k)?.t.lod!==next.lod)queue.push(next);});pending.set(k,job);}}
+ // At most one new tile every PUMP_MS, so geometry, props and forest work is spread over frames.
+ let lastPump=-Infinity;const PUMP_MS=110;
+ function pump(limit=1){const t0=performance.now();if(t0-lastPump<PUMP_MS)return;for(let i=0;i<limit&&pending.size<2&&queue.length;i++){lastPump=t0;const t=queue.shift(),k=key(t);if(wanted.get(k)?.lod!==t.lod||pending.has(k)||loaded.get(k)?.t.lod===t.lod)continue;const job=add(t).catch(err=>{failures++;console.error('Tile failed',k,err);}).finally(()=>{pending.delete(k);const next=wanted.get(k);if(next&&next.lod!==t.lod&&loaded.get(k)?.t.lod!==next.lod)queue.push(next);});pending.set(k,job);}}
  return {async initialize(x,z){reconcile(x,z); // Load spawn's 3x3 neighborhood before enabling controls.
   const near=queue.filter(t=>t.lod===0);queue=queue.filter(t=>t.lod!==0);for(const t of near)await add(t);void traffic.start();},
   acceptAmbient(snapshot){traffic.accept(snapshot);},get ambientSeq(){return traffic.sequence;},

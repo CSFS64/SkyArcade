@@ -239,10 +239,10 @@ html,body{background:#000}
 #thermalMode span{font-weight:400;opacity:.85}
 #thermalScale{display:flex;flex-direction:column;align-items:center;gap:4px}
 #thermalBar{display:block;width:9px;height:clamp(110px,26vh,220px);border:1px solid #fff9;box-shadow:0 0 3px #000c;background:linear-gradient(to top,#000,#fff)}
-#thermalSpot{left:50%;top:50%;width:0;height:0}
-#thermalSpot i{position:absolute;left:-9px;top:-9px;width:18px;height:18px}
+#thermalSpot{left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%)}
+#thermalSpot i{position:absolute;inset:0}
 #thermalSpot i::before,#thermalSpot i::after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}
 #thermalSpot i::before{left:8px;top:0;width:2px;height:18px}
 #thermalSpot i::after{left:0;top:8px;width:18px;height:2px}
-#thermalSpotValue{position:absolute;left:14px;top:-22px;white-space:nowrap}
+#thermalSpotValue{position:absolute;left:calc(100% + 4px);bottom:calc(100% - 4px);white-space:nowrap}
 #thermalHint{left:50%;top:18%;transform:translateX(-50%);padding:5px 12px;background:#0009;border-radius:4px;letter-spacing:.06em}

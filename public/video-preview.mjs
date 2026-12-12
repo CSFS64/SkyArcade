@@ -113,7 +113,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   generation++;worker?.terminate();worker=null;clearQueue();waiting=0;fallbackPending=false;lastDecoded=0;started=performance.now();lastRate=started;bytes=0;measured=0;rateStart=started;freezeUntil=blackUntil=glitchUntil=0;strips=[];dip=1;quality=1;prevThumb=null;link=w&&h?createLinkModel(w,h):null;previousPresent=0;hasFrame=false;display.hidden=true;
   if(suspended){mode='suspended';return}
   if(!settings.enabled||!ctx||!stageCtx){mode='raw';return}
-  mode='starting';bitrate=Math.round(settings.bitrate*1e6);lastSentRate=bitrate;lastRateSent=started;
+  captureSeenAt=0;mode='starting';bitrate=Math.round(settings.bitrate*1e6);lastSentRate=bitrate;lastRateSent=started;
   if(localProfile?.forceApprox){fallback();return}
   try{
    if(!globalThis.VideoFrame||!globalThis.Worker||!globalThis.isSecureContext)throw Error('WebCodecs unavailable');
@@ -186,10 +186,15 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
    ctx.globalAlpha=r.leak;ctx.drawImage(frame,r.x*kx,r.y*ky,r.w*kx,r.h*ky,r.x,r.y,r.w,r.h);ctx.globalAlpha=1;
   }
  }
+ let captureSeenAt=0;
  function capture(now){
   if(suspended||!settings.enabled||!ctx||!stageCtx)return;
   resize();
-  if(mode==='starting'){if(now-started>5000)fallback();return}
+  // A frozen main thread (shader compile, large uploads) is not a codec failure: the time the page was
+   // stalled does not count towards the start-up and decoder-silence watchdogs.
+   const stall=captureSeenAt?now-captureSeenAt:0;captureSeenAt=now;
+   if(stall>250){started+=stall-33;lastDecoded+=stall-33;}
+   if(mode==='starting'){if(now-started>5000)fallback();return}
   if(mode==='avc'&&now-lastDecoded>3500){fallback()}
   if(settings.linkMode==='dynamic'){
    bitrate=Math.round(settings.bitrate*1e6*(settings.vary ? .65+.35*(.5+.5*Math.sin(now/12000)):1));sendRate(now);

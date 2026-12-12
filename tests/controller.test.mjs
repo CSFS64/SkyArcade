@@ -32,3 +32,12 @@ test('input modes exclude unintended devices and retain keyboard controls',()=>{
 });
 
 test('automatic mode uses visible connected gamepads',()=>{assert.equal(automaticInputMode([]),'mouse');assert.equal(automaticInputMode([null,pad]),'gamepad');assert.equal(automaticInputMode([{...pad,connected:false}]),'mouse');});
+
+test('LWIR gamepad bindings default to disabled and round-trip',async()=>{
+ const {buttonDown}=await import('../public/controller.mjs');
+ const s=normalizeSettings();assert.equal(s.thermalToggle,-1);assert.equal(s.thermalPalette,-1);assert.equal(s.thermalHold,false);
+ const t=normalizeSettings({thermalToggle:3,thermalPalette:2,thermalHold:true});assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(t))),t);
+ assert.equal(normalizeSettings({thermalToggle:99,thermalHold:'yes'}).thermalToggle,-1);assert.equal(normalizeSettings({thermalHold:'yes'}).thermalHold,false);
+ const pad={buttons:[{value:0},{value:.2},{value:.6},{value:1}]};
+ assert.equal(buttonDown(pad,3),true);assert.equal(buttonDown(pad,2),true);assert.equal(buttonDown(pad,1),false);assert.equal(buttonDown(pad,-1),false);assert.equal(buttonDown(null,3),false);
+});
