@@ -14,7 +14,7 @@ import {endScreenTiming,endCountdown} from './game-end.mjs';
 import {makeCompass,makeRollIndicator,installHudTextSettings,installHudLayoutEditor,HUD_INTERVAL_MS} from './hud-compass.mjs';
 const $=id=>document.getElementById(id), canvas=$('view'), keys=new Set();
 function writeText(id,value){const el=$(id);if(el.textContent!==value)el.textContent=value;}
-const compass=makeCompass($('hudCompass')),rollHud=makeRollIndicator($('hudRoll')),hudTextDialog=installHudTextSettings(rollHud),hudLayout=installHudLayoutEditor();
+const compass=makeCompass($('hudCompass')),rollHud=makeRollIndicator($('hudRoll')),hudTextDialog=installHudTextSettings(rollHud),hudLayout=installHudLayoutEditor(rollHud);
 let lastHud=-Infinity,hudVisible=false;
 const renderLimit=VIDEO_BASELINE.fps;
 const videoPreview=makeVideoPreview(canvas,$('videoView'),renderLimit),balance=makeImageBalance(canvas);
