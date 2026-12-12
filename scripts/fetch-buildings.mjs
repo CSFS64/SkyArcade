@@ -21,7 +21,7 @@ async function api(url,auth=false){
 }
 async function getBuilding(a){
  const path=join(base,a.id+'.glb');
- try{validateBuildingGLB(await readFile(path));console.log('Cached',a.id);return true;}catch{}
+ try{const g=validateBuildingGLB(await readFile(path));console.log('Cached',a.id,'meshes:',g.meshes.length);return true;}catch(e){if(e.code!=='ENOENT'){console.error('Invalid local asset '+path+': '+e.message);return false;}}
  if(!token){console.warn('Missing '+path+'; download GLB from '+sourceURL(a)+' or set SKETCHFAB_ACCESS_TOKEN');return false;}
  try{
   const meta=await api('https://api.sketchfab.com/v3/models/'+a.uid);
