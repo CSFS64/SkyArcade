@@ -22,3 +22,21 @@ Rendering integration: original-art variants share facade/roof materials and pre
 
 ## Acceptance checks
 Run `npm run assets:check` for a local offline inventory of required GLB, JPEG and glTF assets and their dependencies, followed by `npm test`. This does not certify texture decoding or appearance. Start the server and open `/art-inspector.html` to inspect individual assets against a neutral background, compare original model LODs, and see missing texture warnings without creating a flight session. The preview is not an in-world screenshot or performance test. No map topology, scenery positions, or simulation behavior changes in this revision. Do not treat the candidate as visually accepted until the local files and browser output have been inspected.
+
+## Asset delivery inspection (2026-12-12)
+The supplied archive contents were independently examined: all five GLB JSON chunks, 11 glTF manifests, associated external file names and declared buffer lengths, and 35 JPEG files. No missing external dependencies or short declared buffers were found. JPEGs were opened and structurally verified with Pillow. This is a file-level inspection, not proof of browser decoding or visual acceptance.
+
+| Asset | Source triangles | Primitives | Materials |
+|---|---:|---:|---:|
+| apartment-block | 4554 | 7 | 7 |
+| apartment-small | 3897 | 1 | 1 |
+| brick-house | 1889 | 34 | 13 |
+| farm-house | 4318 | 73 | 3 |
+| wood-house | 4492 | 33 | 7 |
+| pine_tree_01 | 17182252 | 12 | 6 |
+| tree_small_02 | 2062487 | 3 | 3 |
+| grass_medium_01 | 24730 | 17 | 1 |
+| shrub_01 | 156012 | 1 | 1 |
+| shrub_02 | 27254 | 4 | 1 |
+
+The offline checker now distinguishes source mesh complexity warnings from invalid or missing files, and checks the declared external buffer length. Run `npm run assets:check -- --json` for structured diagnostics. The independent model inspector stops drawing when hidden and reports WebGL context loss. No settlement geometry, navigation, collision or game simulation changes were made in this inspection revision. Whole-scene visual acceptance remains unverified.
