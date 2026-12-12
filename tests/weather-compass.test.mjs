@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fictionalWeather,createWeather} from '../weather.mjs';
-import {compassHeading,formatBearing,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS,normalizeHudLayout,fitHudLayout} from '../public/hud-compass.mjs';
+import {compassHeading,formatBearing,relativeBearing,smoothAngle,bankDegrees,bankFromPose,normalizeHudText,hudTextDefaults,HUD_INTERVAL_MS,normalizeHudLayout,fitHudLayout,normalizeHudElements,normalizeHudCenterStyle,hudPitchPath} from '../public/hud-compass.mjs';
 test('fictional weather is shared, bounded and continuous',()=>{
  let now=0;const weather=createWeather(42,()=>now);assert.deepEqual(weather(),weather());
  now=50;assert.deepEqual(weather(),fictionalWeather(42,0));
@@ -55,3 +55,14 @@ test('local layout preferences validate bounds and preserve aspect ratio',()=>{
 });
 
 test('compass bearings use one decimal and wrap rounded north',()=>{assert.equal(formatBearing(0),'0.0°');assert.equal(formatBearing(123.45),'123.5°');assert.equal(formatBearing(359.99),'0.0°');assert.equal(formatBearing(-.2),'359.8°')});
+
+test('OSD center styles are backward compatible and only cross changes pitch geometry',()=>{
+ assert.equal(normalizeHudElements({center:false}).center,false);
+ assert.equal(normalizeHudElements({center:false}).centerStyle,'heart');
+ assert.equal(normalizeHudCenterStyle('invalid'),'heart');
+ for(const style of ['heart','cross','triangle','circle'])assert.equal(normalizeHudElements({centerStyle:style}).centerStyle,style);
+ assert.equal(hudPitchPath('heart'),'M459.5 540 H893 M1024 540 H1457.5');
+ assert.equal(hudPitchPath('triangle'),hudPitchPath('heart'));
+ assert.equal(hudPitchPath('circle'),hudPitchPath('heart'));
+ assert.equal(hudPitchPath('cross'),'M459.5 540 H860 M1057 540 H1457.5');
+});

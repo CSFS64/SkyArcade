@@ -87,8 +87,13 @@ export function bankFromPose(q){
 }
 // Optional game-display components. Preferences only affect drawing.
 export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true});
+export const hudCenterStyles=Object.freeze(['heart','cross','triangle','circle']);
+export function normalizeHudCenterStyle(value){return hudCenterStyles.includes(value)?value:'heart'}
 export function normalizeHudElements(value){
- return Object.fromEntries(Object.entries(hudElementDefaults).map(([k,v])=>[k,typeof value?.[k]==='boolean'?value[k]:v]));
+ return {...Object.fromEntries(Object.entries(hudElementDefaults).map(([k,v])=>[k,typeof value?.[k]==='boolean'?value[k]:v])),centerStyle:normalizeHudCenterStyle(value?.centerStyle)};
+}
+export function hudPitchPath(style){
+ return normalizeHudCenterStyle(style)==='cross'?'M459.5 540 H860 M1057 540 H1457.5':'M459.5 540 H893 M1024 540 H1457.5';
 }
 // Generic pitch readout from the existing game camera attitude.
 export function pitchFromPose(q){
@@ -111,10 +116,15 @@ export function makeRollIndicator(root){
  const reference='M364 540 H762 M1155 540 H1553';
  add(fixed,'path',{d:reference,stroke:'#00ff10','stroke-width':2.8});
  const pitchGroup=add(svg,'g',{fill:'none','stroke-linecap':'round','data-hud-element':'pitch'});
- add(pitchGroup,'path',{d:'M459.5 540 H893 M1024 540 H1457.5',stroke:'#00ff10','stroke-width':5.6});
+ const pitchPath=add(pitchGroup,'path',{d:hudPitchPath('heart'),stroke:'#00ff10','stroke-width':5.6});
  const center=add(svg,'g',{fill:'none','stroke-linejoin':'round','stroke-linecap':'round'});
  const heart='M958.5 525 C950 518 940 523 940 533 C939 545 950 555 958.5 560 C967 555 978 545 977 533 C977 523 967 518 958.5 525 Z';
- add(center,'path',{d:heart,stroke:'#00ff10','stroke-width':2.8});
+ const markers={
+  heart:add(center,'path',{d:heart,stroke:'#00ff10','stroke-width':2.8}),
+  cross:add(center,'path',{d:'M958.5 516 V534 M958.5 546 V564 M934.5 540 H952.5 M964.5 540 H982.5',stroke:'#00ff10','stroke-width':3.4}),
+  triangle:add(center,'path',{d:'M958.5 523 L942.5 550 H974.5 Z',stroke:'#00ff10','stroke-width':2.8}),
+  circle:add(center,'circle',{cx,cy,r:16,stroke:'#00ff10','stroke-width':2.8})
+ };
  const captions=[];
  for(const x of [563,1354]){
   const common={x,'text-anchor':'middle','font-size':15,'font-weight':700,fill:'#00ff10'};
@@ -138,6 +148,8 @@ export function makeRollIndicator(root){
   for(const [key,g] of Object.entries({horizon:fixed,roll:moving,center,pitch:pitchGroup})){
    g.style.display=s[key]?'':'none';
   }
+  for(const [key,marker] of Object.entries(markers))marker.style.display=key===s.centerStyle?'':'none';
+  pitchPath.setAttribute('d',hudPitchPath(s.centerStyle));
  }
  setElements(hudElementDefaults);
  return {setText,setElements,update(pose,visible){
@@ -199,8 +211,10 @@ export function installHudLayoutEditor(roll){
  function applyElements(){
   roll.setElements(draftElements);
   for(const [key,id] of Object.entries(elementIds))get(id).checked=draftElements[key];
+  get('hudCenterStyle').value=draftElements.centerStyle;
  }
  for(const [key,id] of Object.entries(elementIds))get(id).addEventListener('change',()=>{draftElements[key]=get(id).checked;applyElements()});
+ get('hudCenterStyle').addEventListener('change',()=>{draftElements.centerStyle=normalizeHudCenterStyle(get('hudCenterStyle').value);applyElements()});
  applyElements();
  let draft=normalizeHudLayout(saved),active=false,selected=null,drag=null;
  const frames={};
