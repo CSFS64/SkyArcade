@@ -5,18 +5,20 @@ export function normalizeMenuAudio(value={}){
 const installed=new WeakMap();
 export function installMenuMedia(doc=document,store=null){
  if(installed.has(doc))return installed.get(doc);
- const video=doc.getElementById('menuBackground'),audio=doc.getElementById('menuMusic'),slider=doc.getElementById('menuVolume'),mute=doc.getElementById('menuMute'),output=doc.getElementById('menuVolumeValue'),hint=doc.getElementById('menuAudioHint');
+ const video=doc.getElementById('menuBackground'),audio=doc.getElementById('menuMusic'),slider=doc.getElementById('menuVolume'),mute=doc.getElementById('menuMute'),output=doc.getElementById('menuVolumeValue');
+ const entry=doc.getElementById('startGame'),overlay=doc.getElementById('overlay'),shell=doc.getElementById('menuShell'),footer=doc.getElementById('menuFooter');
+ let entered=!entry,resolveEntry;
+ const entryReady=entered?Promise.resolve():new Promise(resolve=>{resolveEntry=resolve});
  const key='sky.menu.audio.v1';let prefs=normalizeMenuAudio(),visible=true,blocked=false,videoFailed=false,audioFailed=false,pending=null,gain=1,fadeTimer=null,finishFade=null;
  try{store=store??localStorage;prefs=normalizeMenuAudio(JSON.parse(store.getItem(key)||'{}'));}catch{}
  const reduced=()=>globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches===true;
  function updateControls(){
   slider.value=String(Math.round(prefs.volume*100));output.textContent=slider.value+'%';
-  mute.textContent=prefs.muted||prefs.volume===0?'已静音':audio.paused||blocked?'播放音乐':'静音';
+  mute.textContent=prefs.muted||prefs.volume===0?'取消静音':'静音';
   mute.setAttribute('aria-pressed',String(prefs.muted||prefs.volume===0));
-  if(hint)hint.hidden=!(blocked&&wantsAudio());
  }
  function active(){return visible&&!doc.hidden&&!doc.body.classList.contains('hud-editing');}
- function wantsAudio(){return active()&&!audioFailed&&!prefs.muted&&prefs.volume>0;}
+ function wantsAudio(){return entered&&active()&&!audioFailed&&!prefs.muted&&prefs.volume>0;}
  function playVideo(){if(!video.paused)return;try{video.play()?.catch(()=>{});}catch{}}
  function playAudio(gesture=false,retry=false){
   if(!wantsAudio()||(!gesture&&((blocked&&!retry)||pending||!audio.paused)))return;
@@ -37,6 +39,13 @@ export function installMenuMedia(doc=document,store=null){
  }
  function save(){try{store?.setItem(key,JSON.stringify(prefs));}catch{}}
  function unlock(e){if(!visible||e.target===mute||e.target===slider||!audio.paused&&!blocked)return;if(wantsAudio())sync(true);}
+ // Enter through a real button activation before beginning the performance test.
+ entry?.addEventListener('click',()=>{
+  if(entered)return;entered=true;
+  sync(true); // play() is invoked synchronously, within the browser's user activation.
+  entry.hidden=true;overlay.dataset.page='check';shell.hidden=false;footer.hidden=false;
+  overlay.classList.add('menu-enter');resolveEntry?.();
+ });
  // Click/keyboard activation is a browser-approved opportunity to start sound.
  doc.addEventListener('pointerup',unlock,true);doc.addEventListener('click',unlock,true);doc.addEventListener('keydown',unlock,true);
  doc.addEventListener('visibilitychange',()=>sync(false,!doc.hidden));
@@ -46,7 +55,7 @@ export function installMenuMedia(doc=document,store=null){
  slider.addEventListener('input',()=>{prefs.volume=Number(slider.value)/100;if(prefs.volume>0)prefs.muted=false;save();sync(true);});
  mute.addEventListener('click',()=>{
   if(prefs.volume===0){prefs.volume=1;prefs.muted=false;}
-  else if(prefs.muted||audio.paused||blocked)prefs.muted=false;
+  else if(prefs.muted)prefs.muted=false;
   else prefs.muted=true;
   save();sync(true);
  });
@@ -64,7 +73,7 @@ export function installMenuMedia(doc=document,store=null){
    if(t>=1)cancelFade();
   },16);});
  }
- const controller={setVisible(v){cancelFade();visible=!!v;gain=1;sync();},fadeTo,sync:()=>sync()};
+ const controller={waitForEntry:()=>entryReady,setVisible(v){cancelFade();visible=!!v;gain=1;sync();},fadeTo,sync:()=>sync()};
  installed.set(doc,controller);sync();return controller;
 }
 // The small module is also loaded directly by the HTML, before main.mjs.
