@@ -3,7 +3,7 @@ import {height,shade} from './terrain.mjs';
 import {elevation} from './world-pack.mjs';
 import {createGameVideoQuality} from './game-video-quality.mjs';
 import {runVideoPreflight,canEnterWorld,tutorialPath,preflightGuidance} from './video-preflight.mjs';
-import {installMenuMedia,createTakeoffMedia,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS} from './menu-media.mjs';
+import {installMenuMedia,createTakeoffMedia,createTakeoffTransition,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS} from './menu-media.mjs';
 import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
@@ -23,7 +23,7 @@ const failureKey='sky.preflight.720p.failures';let preflightFailures=0;
 try{preflightFailures=Math.max(0,Math.min(2,Number(sessionStorage.getItem(failureKey))||0));}catch{}
 function rememberPreflightFailureCount(count){preflightFailures=Math.max(0,Math.min(2,count));try{sessionStorage.setItem(failureKey,String(preflightFailures));}catch{}}
 function showPreflightGuidance(passed){const g=preflightGuidance(passed,preflightFailures);writeText('videoCheckHint',g.hint);$('videoCheckHint').hidden=false;$('videoCheckHelp').hidden=false;writeText('videoResizeHint',g.resizeHint);$('videoResizeHint').hidden=!g.resizeHint;}
-const menuMedia=installMenuMedia(),takeoffMedia=createTakeoffMedia($('takeoffVideo'));
+const menuMedia=installMenuMedia(),takeoffMedia=createTakeoffMedia($('takeoffVideo')),takeoffTransition=createTakeoffTransition($('takeoffTransition'),$('takeoffVideo'),$('videoView'));
 let menuSwitching=false,launching=false,launchStarted=false;
 videoPreview.suspend();document.body.classList.add('menu-open');
 const grade={settings:()=>presentation.grade};
@@ -233,7 +233,7 @@ async function launchFlight(){
  try{
   // Start on the actual click, so a browser can authorize sound. Resuming a paused
   // flight deliberately uses the original short loading transition.
-  loader.classList.remove('launch-reveal','cinematic','cinematic-ready');
+  loader.classList.remove('launch-reveal','cinematic','cinematic-ready','signal-transfer');
   if(wantsFilm){loader.classList.add('cinematic');loader.hidden=false;launchProgress(12,'正在准备飞行…');}
   const playback=wantsFilm?takeoffMedia.start():Promise.resolve(false);
   const musicFade=menuMedia.fadeTo(0,menuMotion()?650:0);
@@ -259,13 +259,18 @@ async function launchFlight(){
   launchProgress(100,'准备完成');if(film)loader.classList.add('cinematic-ready');
   if(!film)await motionWait(130);
   // Only reveal a ready live frame after the required real media playback time.
-  loader.classList.add('launch-reveal');
   if(film){takeoffMedia.fadeTail();tail=true;}
   launchStarted=true;
-  await motionWait(film?720:440);ok=true;
+  if(film&&menuMotion()){
+   // Keep the film visible until the compositor has drawn its first frame.
+   const transfer=takeoffTransition.play();
+   if(!$('takeoffTransition').hidden){loader.classList.add('signal-transfer');await transfer;}
+   else{loader.classList.add('launch-reveal');await motionWait(440);}
+  }else{loader.classList.add('launch-reveal');await motionWait(440);}
+  ok=true;
  }catch(e){reason=String(e.message||e);console.error(e);}
  finally{
-  loader.hidden=true;loader.classList.remove('launch-reveal','cinematic','cinematic-ready');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
+  loader.hidden=true;takeoffTransition.stop();loader.classList.remove('launch-reveal','cinematic','cinematic-ready','signal-transfer');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
   if(!ok||!tail)takeoffMedia.stop();
   if(!ok&&!(joined&&endAt!==null&&!endMenu)){
    if(joined&&!needsRestart&&endAt===null)setPause(true);
