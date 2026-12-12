@@ -1,79 +1,121 @@
 import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
-import {BUILDING_ASSETS,buildingURL,chooseBuilding} from './building-assets.mjs';
+import {BUILDING_ASSETS,buildingURL,buildingScale} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight } from './countryside-layout.mjs';
 // Decorative scenery only. No collision, navigation or gameplay state.
-export async function loadBuildingArt(){
- const loader=new GLTFLoader(),out=[];
+// Bake real source facades into a single atlas for distant decorative LODs.
+// This is an asset-derived proxy, not the original untextured house generator.
+function bakeBuildingLOD(renderer,root,bounds){
+ const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
+ const N=128,atlas=document.createElement('canvas');atlas.width=N*3;atlas.height=N*2;const cx=atlas.getContext('2d');
+ const scene=new THREE.Scene();scene.add(root.clone(true),new THREE.AmbientLight(0xffffff,Math.PI));
+ const target=new THREE.WebGLRenderTarget(N,N),old=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),auto=renderer.autoClear;
+ const dirs=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]],dims=[[size.z,size.y],[size.z,size.y],[size.x,size.z],[size.x,size.z],[size.x,size.y],[size.x,size.y]];
+ const dist=Math.max(size.x,size.y,size.z)*3;
+ try{
+  for(let i=0;i<6;i++){
+   const [w,h]=dims[i],d=dirs[i],camera=new THREE.OrthographicCamera(-w/2,w/2,h/2,-h/2,.001,dist*3);
+   camera.position.copy(mid).addScaledVector(new THREE.Vector3(...d),dist);
+   if(i===2)camera.up.set(0,0,-1);if(i===3)camera.up.set(0,0,1);camera.lookAt(mid);
+   renderer.setRenderTarget(target);renderer.setClearColor(0x000000,0);renderer.autoClear=true;renderer.render(scene,camera);
+   const raw=new Uint8Array(N*N*4);renderer.readRenderTargetPixels(target,0,0,N,N,raw);
+   const im=cx.createImageData(N,N);for(let y=0;y<N;y++)im.data.set(raw.subarray((N-1-y)*N*4,(N-y)*N*4),y*N*4);cx.putImageData(im,(i%3)*N,Math.floor(i/3)*N);
+  }
+ }finally{renderer.setRenderTarget(old);renderer.setClearColor(clear,alpha);renderer.autoClear=auto;target.dispose();}
+ const texture=new THREE.CanvasTexture(atlas);texture.colorSpace=THREE.SRGBColorSpace;texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;
+ const geometry=new THREE.BoxGeometry(size.x,size.y,size.z);geometry.translate(0,size.y/2,0);
+ const uv=geometry.attributes.uv;
+ for(let i=0;i<6;i++)for(let j=i*4;j<i*4+4;j++){
+  const u=(i%3+(1+uv.getX(j)*(N-2))/N)/3,v=(1-Math.floor(i/3)+(1+uv.getY(j)*(N-2))/N)/2;uv.setXY(j,u,v);
+ }
+ geometry.clearGroups();
+ return {geometry,material:new THREE.MeshStandardMaterial({map:texture,roughness:1,alphaTest:.35,side:THREE.DoubleSide}),matrix:new THREE.Matrix4()};
+}
+export async function loadBuildingArt(renderer){
+ const loader=new GLTFLoader(),out=[],failures=[];
  for(const a of BUILDING_ASSETS){
   try{
    const {scene:root}=await loader.loadAsync(buildingURL(a));root.updateMatrixWorld(true);
    const bounds=new THREE.Box3().setFromObject(root),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());
-   const parts=[];let triangles=0,unsupported=false;
-   root.traverse(o=>{if(!o.isMesh)return;if(o.isSkinnedMesh||o.isInstancedMesh||Array.isArray(o.material)){unsupported=true;return;}
-    triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;
-    parts.push({geometry:o.geometry,material:o.material,matrix:o.matrixWorld.clone()});
+   const parts=[];let triangles=0;
+   root.traverse(o=>{
+    if(!o.isMesh)return;
+    if(o.isSkinnedMesh||o.isInstancedMesh)throw Error('Animated or instanced source requires static export');
+    const geometry=o.geometry,materials=Array.isArray(o.material)?o.material:[o.material];
+    if(!geometry.attributes.position)throw Error('Missing mesh positions');
+    triangles+=(geometry.index?.count??geometry.attributes.position.count)/3;
+    if(materials.length===1)parts.push({geometry,material:materials[0],matrix:o.matrixWorld.clone()});
+    else for(const group of geometry.groups){
+     const g=geometry.clone();g.clearGroups();g.setDrawRange(group.start,group.count);
+     parts.push({geometry:g,material:materials[group.materialIndex],matrix:o.matrixWorld.clone()});
+    }
    });
-   if(unsupported||!parts.length||parts.length>16||triangles>20000||![size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>.001))throw Error('model outside scenery mesh budget');
-   const origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
+   if(!parts.length||parts.length>96||triangles>100000)throw Error('Source mesh budget exceeded: '+triangles+' triangles, '+parts.length+' parts');
+   const scale=buildingScale(a,size),origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
    for(const part of parts)part.matrix.premultiply(origin);
-   out.push({...a,parts,size});console.info('Building art:',a.title,'by',a.author);
-  }catch(e){console.warn('Optional building art unavailable:',a.id,e.message);}
+   const proxy=bakeBuildingLOD(renderer,root,bounds),yaw=size.z>size.x?Math.PI/2:0;
+   out.push({...a,parts,proxy,size,scale,yaw});
+   console.info('Building art loaded:',a.id,'source',size.toArray(),'scale',scale,'triangles',triangles);
+  }catch(e){failures.push(a.id+': '+e.message);console.error('Building art rejected:',a.id,e);}
  }
+ // Test branch must not silently reproduce the old buildings.
+ if(failures.length)throw Error('Building assets '+out.length+'/'+BUILDING_ASSETS.length+' loaded; '+failures.join('; '));
  return out;
 }
 export function makeCountryside(scene,world,surfaces={},buildingArt=[]){
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
- const roof=new THREE.BufferGeometry();const vertices=[-.5,0,-.5,.5,0,-.5,.5,0,.5,-.5,0,.5,-.5,1,0,.5,1,0];
- roof.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));roof.setIndex([0,4,5,0,5,1,4,3,2,4,2,5,0,3,4,1,5,2,0,1,2,0,2,3]);roof.computeVertexNormals();
- const wallMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.95}),roofMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.92,side:THREE.DoubleSide,flatShading:true}),trimMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.92}),wireMat=new THREE.LineBasicMaterial({color:0x55534a,transparent:true,opacity:.70});
+ const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.92});
  const roadMats=Object.fromEntries(['asphalt','concrete','gravel'].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,color:surfaces[k]?0xffffff:k==='asphalt'?0x62615c:k==='concrete'?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide})]));
- function ribbon(group,v,width,material,raise){
-  const vertices=[],uv=[],indices=[],n=Math.ceil(v.half*2/2),cols=5;
-  for(let i=0;i<=n;i++){const u=-v.half+2*v.half*i/n,taper=Math.min(1,(v.half-Math.abs(u))/7);const w=width*(.18+.82*taper);for(let j=0;j<cols;j++){const off=(j/(cols-1)-.5)*w,q=v.point(u,off);vertices.push(q.x,nearGroundHeight(world,q.x,q.z)+raise,q.z);uv.push(off/3,u/3);}}
+ const assets=new Map(buildingArt.map(a=>[a.id,a]));
+ function ribbon(group,point,length,width,material,raise){
+  const vertices=[],uv=[],indices=[],n=Math.ceil(length/2),cols=3;
+  for(let i=0;i<=n;i++)for(let j=0;j<cols;j++){const along=-length/2+length*i/n,off=(j/(cols-1)-.5)*width,q=point(along,off);vertices.push(q.x,nearGroundHeight(world,q.x,q.z)+raise,q.z);uv.push(off/3,along/3);}
   for(let i=0;i<n;i++)for(let j=0;j<cols-1;j++){const a=i*cols+j,b=a+cols;indices.push(a,a+1,b,a+1,b+1,b);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();const m=new THREE.Mesh(g,material);m.receiveShadow=true;group.add(m);
  }
- const palettes=[0x7a4840,0x6b5144,0x85847a,0x575a58,0x96695a],walls=[0xc5b9a3,0xa7a18f,0xc2b7a3,0x9e8674,0xb6b7ae];
- function batch(group,geo,mat,items){if(!items.length)return;const mesh=new THREE.InstancedMesh(geo,mat,items.length);for(let i=0;i<items.length;i++){const a=items[i];dummy.position.set(a.x,a.y,a.z);dummy.rotation.set(0,a.angle,0);dummy.scale.set(a.w,a.h,a.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,new THREE.Color(a.color));}mesh.computeBoundingSphere();mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);}
- function drop(key){const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isLineSegments||o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {drop,get count(){return chunks.size;},add(key,t){drop(key);const v=villageForTile(world,t.x,t.z);if(!v)return;const group=new THREE.Group(),body=[],tops=[],trim=[],lines=[],models=new Map();const angle=-v.angle;
- if(t.lod===0){const type=hash(t.x,t.z,world.seed+236)>.7?'concrete':'asphalt';ribbon(group,v,9,roadMats.gravel,.10);ribbon(group,v,6,roadMats[type],.17);}
- function part(list,x,z,y,w,h,d,color,a=angle){list.push({x,z,y,w,h,d,color,angle:a});}
- // Fit to the same analytical surface as the map; low plinth hides modest LOD differences.
- for(let i=0;i<v.homes.length;i++){const a=v.homes[i],y=elevation(world,a.x,a.z),base=y-.65,H=a.h+.65;const c=walls[Math.floor(a.roof*walls.length)],r=palettes[Math.floor(a.roof*palettes.length)];
-  const asset=t.lod===0&&!a.shed?chooseBuilding(buildingArt,a.kind||'house',a.roof):null;
-  if(asset){const list=models.get(asset)||[];list.push(a);models.set(asset,list);continue;}
-  part(body,a.x,a.z,base+H/2,a.w,H,a.d,c);part(tops,a.x,a.z,y+a.h,a.w+.55,a.shed?1.05:2.1,a.d+.65,r);
-  if(t.lod===0&&!a.shed){for(const side of [-1,1])for(const u of [-.25,.25]){const q=v.point(a.u+a.w*u,a.v+side*(a.d/2+.05));part(trim,q.x,q.z,y+1.85,.85,1.05,.10,0x424b4a);}
-   const q=v.point(a.u,a.v-Math.sign(a.v)*(a.d/2+.08));part(trim,q.x,q.z,y+1.05,.9,2.1,.10,0x69574b);}
+ function batch(group,items){
+  if(!items.length)return;const mesh=new THREE.InstancedMesh(unit,trimMat,items.length);
+  for(let i=0;i<items.length;i++){const a=items[i];dummy.position.set(a.x,a.y,a.z);dummy.rotation.set(0,a.angle,0);dummy.scale.set(a.w,a.h,a.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,new THREE.Color(a.color));}
+  mesh.computeBoundingSphere();mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
  }
- // Small garden fences; kept off the road and away from doorways.
- if(t.lod===0)for(const a of v.homes){if(a.shed||hash(Math.round(a.x),Math.round(a.z),world.seed+390)<.40)continue;
-  const sign=Math.sign(a.v),back=a.v+sign*(a.d/2+5),left=a.u-a.w/2-2,right=a.u+a.w/2+2;
-  const posts=[];for(let u=left;u<=right+.01;u+=2.2){const q=v.point(u,back),y=nearGroundHeight(world,q.x,q.z);part(trim,q.x,q.z,y+.55,.12,1.1,.12,0x76654e);posts.push({...q,y});}
-  for(let i=1;i<posts.length;i++){const a=posts[i-1],b=posts[i],len=Math.hypot(b.x-a.x,b.z-a.z);for(const h of [.38,.82]){const x=(a.x+b.x)/2,z=(a.z+b.z)/2,y=(a.y+b.y)/2+h;part(trim,x,z,y,len,.09,.10,0x8d7859);}}
- }
- // Small decorative roadside poles and hanging wire in the hamlet; one line batch.
- if(t.lod<=1){let prev=null;for(let u=-v.half+8;u<=v.half-8;u+=35){const q=v.point(u,7.5),y=elevation(world,q.x,q.z);part(trim,q.x,q.z,y+2.8,.24,5.6,.24,0x77776b);part(trim,q.x,q.z,y+5.35,.95,.12,.18,0x747467,angle+Math.PI/2);
-  if(prev&&t.lod===0){for(const off of [-.35,.35]){let last=null;for(let j=0;j<=5;j++){const f=j/5,point={x:prev.x+(q.x-prev.x)*f-v.si*off,z:prev.z+(q.z-prev.z)*f+v.co*off,y:prev.y+(y-prev.y)*f+5.35-.55*4*f*(1-f)};if(last)lines.push(last.x,last.y,last.z,point.x,point.y,point.z);last=point;}}}prev={...q,y};}}
- // Near tiles use the licensed meshes, with shared geometry/materials and
- // uniform fit to the decorative footprint. Far LOD retains lightweight art.
- for(const [asset,homes] of models){
-  for(const part of asset.parts){
-   const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
-   for(let i=0;i<homes.length;i++){
-    const a=homes[i],scale=Math.min(a.w/asset.size.x,a.d/asset.size.z);
-    dummy.position.set(a.x,nearGroundHeight(world,a.x,a.z)-.08,a.z);dummy.rotation.set(0,angle,0);dummy.scale.setScalar(scale);dummy.updateMatrix();
-    mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));
-   }
-   mesh.computeBoundingSphere();mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
+ function drop(key){const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ return {drop,get count(){return chunks.size;},add(key,t){
+  drop(key);const v=villageForTile(world,t.x,t.z);if(!v)return;
+  const group=new THREE.Group(),models=new Map(),trim=[];
+  if(t.lod===0){
+   const road=roadMats[v.type==='farmstead'?'gravel':'asphalt'];
+   for(const row of v.lanes){const point=(u,off)=>v.point(u,row+off);ribbon(group,point,2*v.half,v.laneWidth+3,roadMats.gravel,.10);ribbon(group,point,2*v.half,v.laneWidth,road,.17);}
+   for(const u of v.cross){const lo=v.lanes[0],hi=v.lanes.at(-1),point=(along,off)=>v.point(u+off,(lo+hi)/2+along);ribbon(group,point,hi-lo,5,road,.19);}
   }
- }
- batch(group,unit,wallMat,body);batch(group,roof,roofMat,tops);batch(group,unit,trimMat,trim);if(lines.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(lines,3));group.add(new THREE.LineSegments(g,wireMat));}
- scene.add(group);chunks.set(key,group);
- },dispose(){for(const k of [...chunks.keys()])drop(k);unit.dispose();roof.dispose();wallMat.dispose();roofMat.dispose();trimMat.dispose();wireMat.dispose();for(const m of Object.values(roadMats))m.dispose();const geometries=new Set(),materials=new Set(),textures=new Set();for(const a of buildingArt)for(const p of a.parts){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();}};
+  for(const a of v.homes){const asset=assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];list.push(a);models.set(asset,list);}
+  for(const [asset,homes] of models){
+   for(const part of t.lod===0?asset.parts:[asset.proxy]){
+    const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
+    for(let i=0;i<homes.length;i++){
+     const a=homes[i];dummy.position.set(a.x,nearGroundHeight(world,a.x,a.z)-.12,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
+     mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));
+    }
+    mesh.computeBoundingSphere();mesh.castShadow=t.lod===0;mesh.receiveShadow=true;group.add(mesh);
+   }
+  }
+  if(t.lod===0)for(const lot of v.lots){
+   if(lot.kind==='apartment')continue;
+   const back=lot.v+lot.side*(lot.depth/2+3),left=lot.u-lot.width/2+.8,right=lot.u+lot.width/2-.8;
+   let prev=null;
+   for(let u=left;u<=right+.01;u+=2.4){const q=v.point(u,back),y=nearGroundHeight(world,q.x,q.z);
+    trim.push({...q,y:y+.55,w:.13,h:1.1,d:.13,color:0x76654e,angle:0});
+    if(prev)for(const h of [.38,.82])trim.push({x:(q.x+prev.x)/2,z:(q.z+prev.z)/2,y:(y+prev.y)/2+h,w:Math.hypot(q.x-prev.x,q.z-prev.z),h:.10,d:.12,color:0x8d7859,angle:-Math.atan2(q.z-prev.z,q.x-prev.x)});
+    prev={...q,y};
+   }
+  }
+  batch(group,trim);scene.add(group);chunks.set(key,group);
+ },dispose(){
+  for(const k of [...chunks.keys()])drop(k);unit.dispose();trimMat.dispose();for(const m of Object.values(roadMats))m.dispose();
+  const geometries=new Set(),materials=new Set(),textures=new Set();
+  for(const a of buildingArt)for(const p of [...a.parts,a.proxy]){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}
+  for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();
+ }};
 }
 
 // Local ornamental grass. No physics or placement data is exported. The
