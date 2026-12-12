@@ -213,6 +213,13 @@ html,body{background:#000}
 #flightLoading.cinematic.signal-transfer{animation:none;background:transparent}
 #flightLoading.signal-transfer #takeoffVideo,#flightLoading.signal-transfer .launch-panel{visibility:hidden}
 #flightLoading.signal-transfer{pointer-events:none}
-.menu-footer:has(#menuAudioHint:not([hidden])){flex-direction:column;align-items:flex-start;gap:5px}
-#overlay #menuAudioHint{color:var(--ui-yellow);font:11px/1.4 system-ui;text-shadow:0 1px 3px #000;max-width:min(320px,84vw)}
 @media(prefers-reduced-motion:reduce){#takeoffTransition{display:none!important}}
+
+/* One intentional activation, shared background video, no extra overlays. */
+#overlay #startGame{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;display:grid;place-items:center;border:0;border-radius:0;background:transparent;color:var(--ui-text);font:500 clamp(16px,2vw,23px)/1.5 "Microsoft YaHei",system-ui,sans-serif;letter-spacing:.18em;text-shadow:0 1px 4px #000,0 0 9px #000}
+#startGame span{padding:8px 18px;transition:color .18s,transform .18s;animation:welcome-pulse 2.4s ease-in-out infinite}
+#overlay #startGame:hover span,#overlay #startGame:focus-visible span{color:var(--ui-yellow);animation:none}
+#overlay #startGame:focus-visible{outline:1px solid var(--ui-yellow);outline-offset:-6px}
+#overlay #startGame:active span{transform:scale(.97)}
+@keyframes welcome-pulse{0%,100%{opacity:1}50%{opacity:.65}}
+@media(prefers-reduced-motion:reduce){#startGame span{animation:none!important}}

@@ -19,7 +19,7 @@ test('menu volume preferences have bounded values and safe defaults',()=>{
 test('menu pages share one media pair and entry is gated',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const html=read('public/index.html'),main=read('public/main.mjs'),server=read('server.mjs');
- for(const id of ['videoPreflight','enterWorld','flightPreparation','menuBackground','menuMusic','menuVolume','menuMute','videoCheckHint'])assert.ok(html.includes('id="'+id+'"'),id);
+ for(const id of ['videoPreflight','enterWorld','flightPreparation','menuBackground','menuMusic','menuVolume','menuMute','videoCheckHint','startGame','menuShell','menuFooter'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(html,/id="flightPreparation" hidden/);assert.match(html,/id="enterWorld"[^>]*disabled hidden/);
  assert.match(html,/请按照浏览器硬件加速教程操作，随后重新测试。/);
  assert.doesNotMatch(main,/menuMedia\.setTesting/);
@@ -34,33 +34,35 @@ test('menu pages share one media pair and entry is gated',()=>{
 
 function mockMenu({rejectFirst=false,saved=null}={}){
  const handlers={},windowHandlers={},values={};
- const element=()=>({paused:true,value:'100',textContent:'',volume:1,muted:false,plays:0,events:{},setAttribute(){},classList:{add(){}},addEventListener(n,fn){this.events[n]=fn},play(){this.plays++;this.paused=false;return Promise.resolve()},pause(){this.paused=true}});
- for(const id of ['menuBackground','menuMusic','menuVolume','menuMute','menuVolumeValue','menuAudioHint'])values[id]=element();
+ const element=()=>({paused:true,hidden:false,dataset:{},value:'100',textContent:'',volume:1,muted:false,plays:0,events:{},setAttribute(){},classList:{add(){}},addEventListener(n,fn){this.events[n]=fn},play(){this.plays++;this.paused=false;return Promise.resolve()},pause(){this.paused=true}});
+ for(const id of ['menuBackground','menuMusic','menuVolume','menuMute','menuVolumeValue','startGame','overlay','menuShell','menuFooter'])values[id]=element();
+ values.menuShell.hidden=values.menuFooter.hidden=true;values.overlay.dataset.page='welcome';
  if(rejectFirst)values.menuMusic.play=function(){this.plays++;if(this.plays===1){this.paused=true;return Promise.reject(Error('NotAllowedError'));}this.paused=false;return Promise.resolve();};
  const doc={hidden:false,defaultView:{addEventListener:(n,fn)=>windowHandlers[n]=fn},body:{classList:{contains:()=>false}},getElementById:id=>values[id],addEventListener:(n,fn)=>handlers[n]=fn};
  const storage={getItem:()=>saved?JSON.stringify(saved):null,setItem(k,v){saved=JSON.parse(v)}};
  return {doc,storage,handlers,windowHandlers,values};
 }
-test('menu immediately attempts autoplay and shares a single controller',async()=>{
- const m=mockMenu(),c=installMenuMedia(m.doc,m.storage);await Promise.resolve();
- assert.equal(m.values.menuMusic.plays,1);assert.equal(m.values.menuMusic.volume,1);
- assert.equal(m.values.menuBackground.paused,false);assert.equal(m.values.menuMusic.paused,false);
- assert.equal(installMenuMedia(m.doc,m.storage),c);assert.equal(m.values.menuMusic.plays,1);
+test('welcome waits for a real entry click before music or game initialization',async()=>{
+ const m=mockMenu(),c=installMenuMedia(m.doc,m.storage);let entered=false;c.waitForEntry().then(()=>entered=true);await Promise.resolve();
+ assert.equal(entered,false);assert.equal(m.values.menuMusic.plays,0);assert.equal(m.values.menuBackground.paused,false);
+ m.windowHandlers.focus();await Promise.resolve();assert.equal(m.values.menuMusic.plays,0);
+ m.values.startGame.events.click();assert.equal(m.values.menuMusic.plays,1);await c.waitForEntry();
+ assert.equal(entered,true);assert.equal(m.values.menuMusic.volume,1);assert.equal(m.values.startGame.hidden,true);assert.equal(m.values.menuShell.hidden,false);assert.equal(m.values.menuFooter.hidden,false);assert.equal(m.values.overlay.dataset.page,'check');
+ assert.equal(installMenuMedia(m.doc,m.storage),c);m.values.startGame.events.click();assert.equal(m.values.menuMusic.plays,1);
  c.setVisible(false);assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuBackground.paused,true);
  c.setVisible(true);await Promise.resolve();assert.equal(m.values.menuMusic.paused,false);
 });
-test('autoplay denial retries on actual interaction and mute remains reversible',async()=>{
- const m=mockMenu({rejectFirst:true});installMenuMedia(m.doc,m.storage);await Promise.resolve();
- assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuMute.textContent,'播放音乐');
- m.handlers.click({target:{}});await Promise.resolve();
- assert.equal(m.values.menuMusic.paused,false);assert.equal(m.values.menuMute.textContent,'静音');
- m.values.menuMute.events.click();assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuMusic.muted,true);
+test('denied playback retries on interaction without showing a playback prompt',async()=>{
+ const m=mockMenu({rejectFirst:true});installMenuMedia(m.doc,m.storage);m.values.startGame.events.click();await Promise.resolve();
+ assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuMute.textContent,'静音');
+ m.handlers.click({target:{}});await Promise.resolve();assert.equal(m.values.menuMusic.paused,false);
+ m.values.menuMute.events.click();assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuMusic.muted,true);assert.equal(m.values.menuMute.textContent,'取消静音');
  m.values.menuMute.events.click();await Promise.resolve();assert.equal(m.values.menuMusic.paused,false);
 });
-test('saved volume and mute override default',()=>{
- const m=mockMenu({saved:{volume:.42,muted:true}});installMenuMedia(m.doc,m.storage);
+test('saved volume and mute override default even on entry',()=>{
+ const m=mockMenu({saved:{volume:.42,muted:true}});installMenuMedia(m.doc,m.storage);m.values.startGame.events.click();
  assert.equal(m.values.menuMusic.volume,.42);assert.equal(m.values.menuMusic.plays,0);
- assert.equal(m.values.menuVolume.value,'42');assert.equal(m.values.menuMute.textContent,'已静音');
+ assert.equal(m.values.menuVolume.value,'42');assert.equal(m.values.menuMute.textContent,'取消静音');
 });
 
 test('menu video is not shaded and the launch sequence uses a real displayed frame',()=>{
@@ -75,7 +77,7 @@ test('menu video is not shaded and the launch sequence uses a real displayed fra
  assert.match(main,/finally\{\s*loader\.hidden=true/);
 });
 test('launch fade changes playback gain, not the stored volume preference',async()=>{
- const m=mockMenu({saved:{volume:.7,muted:false}}),c=installMenuMedia(m.doc,m.storage);await Promise.resolve();
+ const m=mockMenu({saved:{volume:.7,muted:false}}),c=installMenuMedia(m.doc,m.storage);m.values.startGame.events.click();await Promise.resolve();
  await c.fadeTo(0,0);assert.equal(m.values.menuMusic.volume,0);assert.equal(m.values.menuVolume.value,'70');assert.equal(m.values.menuMusic.paused,false);
  c.setVisible(false);assert.equal(m.values.menuMusic.paused,true);
  c.setVisible(true);await Promise.resolve();assert.equal(m.values.menuMusic.volume,.7);assert.equal(m.values.menuMusic.paused,false);
@@ -156,11 +158,21 @@ test('takeoff media route and cinematic gate preserve resume and first-frame req
  assert.match(css,/#takeoffVideo\{[^}]*object-fit:cover;object-position:center/);
 });
 
-test('autoplay retries after focus returns and accurately exposes browser denial',async()=>{
- const m=mockMenu({rejectFirst:true});installMenuMedia(m.doc,m.storage);await Promise.resolve();
- assert.equal(m.values.menuAudioHint.hidden,false);
- m.windowHandlers.focus();await Promise.resolve();assert.equal(m.values.menuMusic.plays,2);assert.equal(m.values.menuAudioHint.hidden,true);
- m.values.menuMute.events.click();m.windowHandlers.focus();assert.equal(m.values.menuMusic.plays,2);assert.equal(m.values.menuAudioHint.hidden,true);
+test('entry authorizes music and subsequent focus retries respect mute',async()=>{
+ const m=mockMenu({rejectFirst:true});installMenuMedia(m.doc,m.storage);m.values.startGame.events.click();await Promise.resolve();
+ m.windowHandlers.focus();await Promise.resolve();assert.equal(m.values.menuMusic.plays,2);
+ m.values.menuMute.events.click();m.windowHandlers.focus();assert.equal(m.values.menuMusic.plays,2);
+});
+test('welcome is the initial page and initialization waits for its activation',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),main=read('public/main.mjs'),css=read('public/style.css');
+ assert.match(html,/id="overlay" data-page="welcome"/);
+ assert.match(html,/id="startGame"[^>]*><span>点击进入游戏<\/span>/);
+ assert.match(html,/id="menuShell"[^>]* hidden>/);
+ assert.match(html,/id="menuFooter"[^>]* hidden>/);
+ assert.doesNotMatch(html,/menuAudioHint|点击播放音乐/);
+ assert.match(main,/await menuMedia\.waitForEntry\(\);\s*try\{const health=/);
+ assert.match(css,/#overlay #startGame\{[^}]*place-items:center/);
 });
 test('transition bands progressively replace real image fragments and settle cleanly',()=>{
  assert.equal(TAKEOFF_TRANSITION_MS,520);
