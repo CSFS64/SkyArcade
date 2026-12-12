@@ -3,7 +3,7 @@ import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {BUILDING_ASSETS,buildingURL,buildingScale} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
-import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight } from './countryside-layout.mjs';
+import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType } from './countryside-layout.mjs';
 // Decorative scenery only. No collision, navigation or gameplay state.
 // Keep the actual source silhouette at every LOD. Decimate small static
 // primitives only when attributes and bounding extents remain valid.
@@ -74,7 +74,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[]){
   drop(key);const v=villageForTile(world,t.x,t.z);if(!v)return;
   const group=new THREE.Group(),models=new Map(),trim=[],ribbons=new Map();
   if(t.lod===0){
-   const road=roadMats[hash(t.x,t.z,world.seed+236)>.7?'concrete':'asphalt'];
+   const road=roadMats[villageRoadType(world,v)===1/3?'concrete':'asphalt'];
    for(const row of v.rows){
     const mid=(row.start+row.end)/2,point=(u,off)=>v.point(u+mid,v.rowAt(row,u+mid)+off);
     ribbon(ribbons,point,row.end-row.start,row.width+2.6,roadMats.gravel,.055);
