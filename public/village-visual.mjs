@@ -32,3 +32,10 @@ export function surfaceUV(p,origin,u,v,repeatU=2,repeatV=2){
 export function materialRepeat(key){
  return key==='tileRoof'?[1.5,1.5]:key==='metalRoof'?[2,2]:key==='wood'?[2,1.5]:key==='brick'?[2,2]:[2,2];
 }
+
+// Subtle material-local ambient darkening. No directional or gameplay data.
+// Walls retain their albedo; only the lowest strip receives damp/base shading.
+export function facadeAmbient(height,wallHeight){
+ const h=Math.max(.01,wallHeight),t=Math.max(0,Math.min(1,height/Math.min(.65,h*.24)));
+ return .79+.21*t*t*(3-2*t);
+}
