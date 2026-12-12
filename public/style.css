@@ -205,15 +205,14 @@ html,body{background:#000}
 #flightLoading.cinematic #launchStatus{font-size:12px;margin:0 0 10px}
 #flightLoading.cinematic .launch-track{height:5px;background:#080e13}
 #flightLoading.cinematic.cinematic-ready .launch-panel{opacity:0}
-.launch-transition{position:absolute;inset:0;pointer-events:none;display:none;z-index:2}
-#flightLoading.cinematic.launch-reveal{animation:takeoff-dissolve .72s cubic-bezier(.25,.6,.25,1) both}
-#flightLoading.cinematic.launch-reveal .launch-transition{display:block}
-#flightLoading.cinematic.launch-reveal #takeoffVideo{animation:takeoff-split .72s steps(1,end) both}
-.launch-transition i{position:absolute;left:0;right:0;height:2px;opacity:0;background:#67e5ed;box-shadow:0 0 8px #67e5ed;animation:takeoff-line .72s ease-out both}
-.launch-transition i:nth-child(1){top:34%}
-.launch-transition i:nth-child(2){top:59%;height:5px;background:#ff525c;animation-delay:.07s}
-.launch-transition i:nth-child(3){top:81%;animation-delay:.13s}
-@keyframes takeoff-dissolve{0%{opacity:1}23%{opacity:.88}100%{opacity:0}}
-@keyframes takeoff-split{0%{transform:none;filter:none}12%{transform:translateX(-4px);filter:contrast(1.12)}22%{transform:translateX(3px);filter:contrast(.92)}35%{transform:none;filter:none}100%{transform:none;filter:none}}
-@keyframes takeoff-line{0%{opacity:0;transform:translateX(-4%)}18%{opacity:.65}45%{opacity:.2;transform:translateX(2%)}75%,100%{opacity:0}}
-@media(prefers-reduced-motion:reduce){#flightLoading.cinematic.launch-reveal{animation:launch-out .24s ease both!important}#flightLoading.cinematic.launch-reveal #takeoffVideo{animation:none!important}.launch-transition{display:none!important}}
+/* A temporary compositor replaces the film with image-derived fragments.
+   The underlying view stays unchanged. The fallback is a plain dissolve. */
+#takeoffTransition{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+#takeoffTransition[hidden]{display:none}
+#flightLoading.cinematic.launch-reveal{animation:launch-out .44s ease both}
+#flightLoading.cinematic.signal-transfer{animation:none;background:transparent}
+#flightLoading.signal-transfer #takeoffVideo,#flightLoading.signal-transfer .launch-panel{visibility:hidden}
+#flightLoading.signal-transfer{pointer-events:none}
+.menu-footer:has(#menuAudioHint:not([hidden])){flex-direction:column;align-items:flex-start;gap:5px}
+#overlay #menuAudioHint{color:var(--ui-yellow);font:11px/1.4 system-ui;text-shadow:0 1px 3px #000;max-width:min(320px,84vw)}
+@media(prefers-reduced-motion:reduce){#takeoffTransition{display:none!important}}

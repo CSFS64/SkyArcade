@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMediaRange} from '../menu-media-http.mjs';
-import {normalizeMenuAudio,installMenuMedia,createTakeoffMedia,takeoffTailGain,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS} from '../public/menu-media.mjs';
+import {normalizeMenuAudio,installMenuMedia,createTakeoffMedia,takeoffTailGain,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS,transitionBands,TAKEOFF_TRANSITION_MS} from '../public/menu-media.mjs';
 test('media ranges support sequential streaming, suffix and invalid ranges',()=>{
  assert.equal(parseMediaRange(undefined,100),null);
  assert.deepEqual(parseMediaRange('bytes=10-19',100),{start:10,end:19});
@@ -33,13 +33,13 @@ test('menu pages share one media pair and entry is gated',()=>{
 });
 
 function mockMenu({rejectFirst=false,saved=null}={}){
- const handlers={},values={};
+ const handlers={},windowHandlers={},values={};
  const element=()=>({paused:true,value:'100',textContent:'',volume:1,muted:false,plays:0,events:{},setAttribute(){},classList:{add(){}},addEventListener(n,fn){this.events[n]=fn},play(){this.plays++;this.paused=false;return Promise.resolve()},pause(){this.paused=true}});
- for(const id of ['menuBackground','menuMusic','menuVolume','menuMute','menuVolumeValue'])values[id]=element();
+ for(const id of ['menuBackground','menuMusic','menuVolume','menuMute','menuVolumeValue','menuAudioHint'])values[id]=element();
  if(rejectFirst)values.menuMusic.play=function(){this.plays++;if(this.plays===1){this.paused=true;return Promise.reject(Error('NotAllowedError'));}this.paused=false;return Promise.resolve();};
- const doc={hidden:false,body:{classList:{contains:()=>false}},getElementById:id=>values[id],addEventListener:(n,fn)=>handlers[n]=fn};
+ const doc={hidden:false,defaultView:{addEventListener:(n,fn)=>windowHandlers[n]=fn},body:{classList:{contains:()=>false}},getElementById:id=>values[id],addEventListener:(n,fn)=>handlers[n]=fn};
  const storage={getItem:()=>saved?JSON.stringify(saved):null,setItem(k,v){saved=JSON.parse(v)}};
- return {doc,storage,handlers,values};
+ return {doc,storage,handlers,windowHandlers,values};
 }
 test('menu immediately attempts autoplay and shares a single controller',async()=>{
  const m=mockMenu(),c=installMenuMedia(m.doc,m.storage);await Promise.resolve();
@@ -121,15 +121,15 @@ test('performance page has plain-language status and matching tutorial link',()=
 });
 
 test('takeoff timeline uses actual media time and retains remaining audio tail',async()=>{
- assert.equal(TAKEOFF_MIN_SECONDS,7.5);assert.equal(TAKEOFF_PREPARE_SECONDS,6.75);
- assert.equal(takeoffTailGain(7.5,7.5,12.25),1);
- assert.equal(takeoffTailGain(9.875,7.5,12.25),.5);
- assert.equal(takeoffTailGain(12.25,7.5,12.25),0);
+ assert.equal(TAKEOFF_MIN_SECONDS,7);assert.equal(TAKEOFF_PREPARE_SECONDS,6.25);
+ assert.equal(takeoffTailGain(7,7,12.25),1);
+ assert.equal(takeoffTailGain(9.625,7,12.25),.5);
+ assert.equal(takeoffTailGain(12.25,7,12.25),0);
  let clock=0,waits=0;
  const video={currentTime:0,duration:12.25,volume:1,muted:false,paused:true,ended:false,error:null,play(){this.paused=false;return Promise.resolve()},pause(){this.paused=true}};
  const c=createTakeoffMedia(video,{now:()=>clock,wait:async ms=>{clock+=ms;waits++;video.currentTime+=.25}});
  assert.equal(await c.start(),true);assert.equal(video.volume,1);
- assert.equal(await c.waitUntil(TAKEOFF_MIN_SECONDS),true);assert.equal(video.currentTime,7.5);assert.equal(waits,30);
+ assert.equal(await c.waitUntil(TAKEOFF_MIN_SECONDS),true);assert.equal(video.currentTime,7);assert.equal(waits,28);
  c.stop();assert.equal(video.paused,true);assert.equal(video.currentTime,0);
 });
 test('takeoff handles playback rejection, short media and stalled playback',async()=>{
@@ -151,6 +151,21 @@ test('takeoff media route and cinematic gate preserve resume and first-frame req
  assert.match(main,/takeoffMedia\.waitUntil\(TAKEOFF_MIN_SECONDS\)/);
  assert.match(main,/if\(!frameReady\)throw/);
  assert.match(main,/takeoffMedia\.fadeTail\(\)/);
- assert.match(css,/animation:takeoff-dissolve \.72s/);
+ assert.match(css,/#takeoffTransition\{position:absolute/);
+ assert.match(main,/takeoffTransition\.play\(\)/);
  assert.match(css,/#takeoffVideo\{[^}]*object-fit:cover;object-position:center/);
+});
+
+test('autoplay retries after focus returns and accurately exposes browser denial',async()=>{
+ const m=mockMenu({rejectFirst:true});installMenuMedia(m.doc,m.storage);await Promise.resolve();
+ assert.equal(m.values.menuAudioHint.hidden,false);
+ m.windowHandlers.focus();await Promise.resolve();assert.equal(m.values.menuMusic.plays,2);assert.equal(m.values.menuAudioHint.hidden,true);
+ m.values.menuMute.events.click();m.windowHandlers.focus();assert.equal(m.values.menuMusic.plays,2);assert.equal(m.values.menuAudioHint.hidden,true);
+});
+test('transition bands progressively replace real image fragments and settle cleanly',()=>{
+ assert.equal(TAKEOFF_TRANSITION_MS,520);
+ assert.ok(transitionBands(0).every(b=>b.blend===0&&b.shift===0));
+ assert.ok(transitionBands(.4).some(b=>b.blend>0&&b.blend<1&&b.shift!==0));
+ assert.ok(transitionBands(1).every(b=>b.blend===1&&Math.abs(b.shift)<1e-8));
+ assert.equal(transitionBands(.4).length,16);
 });
