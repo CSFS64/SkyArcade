@@ -9,6 +9,7 @@ import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType, footingHeights, scenicRoadPaths } from './countryside-layout.mjs';
+import { THERMAL_CLASS } from './thermal.mjs';
 // Decorative scenery only. No collision, navigation or gameplay state.
 // Keep the actual source silhouette at every LOD. Decimate small static
 // primitives only when attributes and bounding extents remain valid.
@@ -113,6 +114,11 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
  const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
  const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces);
+ // LWIR surface classes. Original village art records a surface role; imported art is classified by material name.
+ const thermalTag=(m,c)=>{if(m&&m.userData.thermalClass===undefined)m.userData.thermalClass=c;};
+ thermalTag(footingMat,THERMAL_CLASS.CONCRETE);thermalTag(trimMat,THERMAL_CLASS.WALL);
+ for(const [k,m] of Object.entries(roadMats))thermalTag(m,/concrete|cracked/i.test(k)?THERMAL_CLASS.CONCRETE:k==='gravel'?THERMAL_CLASS.ROCK:k==='dirt'?THERMAL_CLASS.SOIL:THERMAL_CLASS.ASPHALT);
+ for(const a of [...buildingArt,...originalArt.assets.values()])for(const p of [...a.parts,...(a.lodParts||[])]){const n=p.material?.userData.thermalRole??p.material?.name??'';thermalTag(p.material,/roof|tile|shingle/i.test(n)?THERMAL_CLASS.ROOF:n==='foundation'?THERMAL_CLASS.CONCRETE:/glass|window/i.test(n)?THERMAL_CLASS.CONCRETE:THERMAL_CLASS.WALL);}
  const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(roadMats),...[...buildingArt,...yardArt,...originalArt.assets.values()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
@@ -264,7 +270,7 @@ export function makeGroundCover(scene,world,grass=null){
   indices.push(k,k+1,k+2,k,k+2,k+3);
  }
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geo.setIndex(indices);geo.computeVertexNormals();
- const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.DoubleSide,map:grass,alphaTest:grass?0.40:0});const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
+ const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.DoubleSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
  mesh.count=0;mesh.visible=false;mesh.receiveShadow=true;mesh.castShadow=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);
  let last='',lastCount=0;
  return {get count(){return lastCount;},update(camera){const x=camera.position.x,z=camera.position.z,h=elevation(world,x,z);if(camera.position.y-h>90||!contains(world,x,z)){mesh.visible=false;last='';lastCount=0;return;}

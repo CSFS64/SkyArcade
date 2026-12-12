@@ -4,6 +4,7 @@ import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {batchBuildingParts} from './building-assets.mjs';
 import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,VEHICLE_PART_LIMIT,VEHICLE_BATCH_LIMIT,prepareVehicleMaterial} from './vehicle-art.mjs';
 import {nearGroundHeight} from './countryside-layout.mjs';
+import {THERMAL_CLASS} from './thermal.mjs';
 // Render-only presentation of server-owned decorative scenery.
 export function makeAmbientTraffic(scene,world){
  const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),matrix=new THREE.Matrix4(),color=new THREE.Color();
@@ -50,7 +51,7 @@ export function makeAmbientTraffic(scene,world){
     });
     if(!parts.length||parts.length>VEHICLE_PART_LIMIT||tris>VEHICLE_SOURCE_TRIANGLES)throw Error('Vehicle art exceeds visual budget: '+tris+' triangles, '+parts.length+' parts');
     for(const p of parts)if(!sanitized.has(p.material)){
-     sanitized.add(p.material);
+     sanitized.add(p.material);p.material.userData.thermalClass=THERMAL_CLASS.VEHICLE;
      for(const ignored of prepareVehicleMaterial(p.material)){
       ignoredMaps.add(ignored.texture);
       console.info('Vehicle material compatibility:',a.id,p.material.name,'optional AO UV'+ignored.channel+' omitted');

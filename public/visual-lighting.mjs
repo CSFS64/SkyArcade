@@ -1,6 +1,8 @@
 import * as THREE from '/vendor/three.module.js';
 import { CSM } from '/vendor/addons/csm/CSM.js';
 import { solarState } from './world-light.mjs';
+import { THERMAL_PARS_CLASSES, thermalSurfaceGLSL, thermalClimate, THERMAL_CLASS_COUNT } from './thermal.mjs';
+import { makeThermalOutput } from './thermal-output.mjs';
 export function makeVisualLighting(scene,camera,renderer){
  const hemi=new THREE.HemisphereLight(0xb9d2ed,0x77644b,.3);scene.add(hemi);
  const csm=new CSM({camera,parent:scene,cascades:3,maxFar:5500,mode:'custom',customSplitsCallback:(n,near,far,out)=>out.push(450/far,1800/far,1),shadowMapSize:2048,shadowBias:-.000025,lightNear:1,lightFar:16000,lightMargin:5500,lightDirection:new THREE.Vector3(1,-1,1).normalize()});
@@ -14,22 +16,39 @@ export function makeVisualLighting(scene,camera,renderer){
  function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
  updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=.12;l.shadow.radius=1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
- const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze}};
- let lastShadow=-Infinity;
- function register(){scene.traverse(o=>{if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
- const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct};
+ // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
+ const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
+ const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze},...thermal};
+ let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null;
+ // Materials may tag themselves with userData.thermalClass (see THERMAL_CLASS); untagged ones are classified by colour.
+ function thermalPatch(shader,m){
+  if(!shader.fragmentShader.includes('#include <opaque_fragment>'))return;
+  const terrain=shader.fragmentShader.includes('float roadCore=surfaceWeights.g;')&&shader.fragmentShader.includes('float rock=');
+  shader.uniforms.thermalClass={value:m.userData?.thermalClass??-1};
+  shader.fragmentShader=THERMAL_PARS_CLASSES+'uniform float thermalClass;\n'+shader.fragmentShader.replace('#include <opaque_fragment>','#include <opaque_fragment>\n'+thermalSurfaceGLSL(terrain));
+ }
+ function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,...thermal};
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
- if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v1';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
  function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient;hemi.color.set(0xaac6ed);hemi.groundColor.set(0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
+ if(thermalActive){
+  // No lighting in LWIR: fog and background become the air temperature, sun scattering is off.
+  if(seconds-lastClimate>=.5||!climate){lastClimate=seconds;climate=thermalClimate(epochMs);
+   thermal.thermalAir.value=climate.airC/100;thermal.thermalBase.value.set(climate.base);thermal.thermalSolar.value.set(climate.solar);thermal.thermalHeat.value=climate.heat;
+   thermal.thermalSkyHorizon.value=climate.skyHorizonC/100;thermal.thermalSkyZenith.value=climate.skyZenithC/100;thermal.thermalSkyCloud.value=climate.skyCloudC/100;thermal.thermalSunHot.value=3*climate.sunVisible;}
+  const e=thermal.thermalAir.value;scene.fog.color.setRGB(e,e,e);scene.background.setRGB(e,e,e);shared.direct.value=0;
+ }
  // Keep the shadow cameras above the horizon during twilight, and keep shadow
  // lights allocated at night so the shader light count does not change.
  for(const l of csm.lights){l.color.copy(sunColor);l.intensity=s.sunIntensity;}
- if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20)){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
+ if(!thermalActive&&(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20))){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
- return {shared,update,register,resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
+ function setThermal(on){if(on===thermalActive)return;thermalActive=on;thermal.thermalOn.value=on?1:0;climate=null;if(!on)lastShadow=-Infinity;}
+ return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
 }
 
 // Linear HDR scene output, with contact occlusion from the actual scene depth.
@@ -133,7 +152,7 @@ export const CONTACT_FRAGMENT = `
  }`;
 export function makeSceneOutput(renderer){
  const opts=new URLSearchParams(location.search);
- const fallback={mode:'DIRECT',gradeSupported:false,setGrade(){},render:(scene,camera)=>renderer.render(scene,camera)};
+ const fallback={mode:'DIRECT',gradeSupported:false,thermalSupported:false,setGrade(){},setThermal(){return false;},setThermalAir(){},thermalInfo:()=>null,cycleThermalPalette:()=>null,render:(scene,camera)=>renderer.render(scene,camera)};
  if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
  const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
  // Keep the HDR scene at exactly the browser drawing-buffer size.
@@ -154,13 +173,19 @@ export function makeSceneOutput(renderer){
   vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
  const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);quad.frustumCulled=false;passScene.add(quad);
  const stats={triangles:0,calls:0};
- return {mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
+ let thermalOut=null,thermalOn=false;
+ return {thermalSupported:true,setThermal(on,air=15){
+   if(!on){thermalOn=false;return true;}
+   try{thermalOut??=makeThermalOutput(renderer);}catch(e){console.warn('Thermal output unavailable',e);thermalOut=null;return false;}
+   thermalOut.reset(air);thermalOn=true;return true;
+  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
    uniforms.gradeEnabled.value=s.enabled?1:0;
    uniforms.gradeExposure.value=s.exposure;uniforms.gradeContrast.value=s.contrast;
    uniforms.gradeSaturation.value=s.saturation;uniforms.gradeWarmth.value=s.warmth;
    uniforms.gradeVignette.value=s.vignette;uniforms.gradeGrain.value=s.grain;
    uniforms.gradeSharpness.value=s.sharpness;uniforms.gradeSoftness.value=s.softness;uniforms.gradeColorShift.value=s.colorShift;uniforms.gradeTime.value=(now%60000)*.01;
- },render(scene,camera){
+ },render(scene,camera,now=performance.now()){
+   if(thermalOn&&thermalOut){thermalOut.render(scene,camera,now,stats);return;}
    renderer.getDrawingBufferSize(size);if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y);uniforms.resolution.value.copy(size);
    uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);
    renderer.setRenderTarget(target);try{renderer.render(scene,camera);Object.assign(stats,renderer.info.render);}finally{renderer.setRenderTarget(null);}

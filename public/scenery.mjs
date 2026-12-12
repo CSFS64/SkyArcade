@@ -8,6 +8,7 @@ import { GLTFLoader } from '/vendor/addons/loaders/GLTFLoader.js';
 import { elevation, vegetation } from './world-pack.mjs';
 import { streamTerrain } from './stream-terrain.mjs';
 import { installAtmosphere, hazeSky } from './atmosphere.mjs';
+import { THERMAL_CLASS, THERMAL_PARS_CLASSES, THERMAL_PARS_SKY, THERMAL_SKY_PARS_EXTRA, THERMAL_SKY_GLSL, THERMAL_TREE_GLSL, THERMAL_WATER_GLSL } from './thermal.mjs';
 installAtmosphere(THREE);
 import { shelterAt, villageForTile, villageMask, fieldAt, surfaceAt, nearGroundHeight } from './countryside-layout.mjs';
 // Standalone fictional scenery: cutout forest assets and animated shoreline water.
@@ -59,6 +60,12 @@ function makeSky(shared=null,time=null){const sky=new Sky();sky.scale.setScalar(
  if(shared&&time&&new URLSearchParams(location.search).get('clouds')!=='0'){
  Object.assign(u,{volumeTime:time,volumeDay:shared.day,volumeSun:shared.direction,volumeSunColor:shared.sunColor});
  const marker='#include <tonemapping_fragment>';sky.material.fragmentShader=VOLUME_CLOUD_GLSL+'\n'+sky.material.fragmentShader.replace(marker,`gl_FragColor.rgb=cloudVolume(gl_FragColor.rgb,cameraPosition,normalize(vWorldPosition-cameraPosition));\n${marker}`);sky.material.needsUpdate=true;}
+ // LWIR sky for the visible dome only (never the environment probe).
+ if(shared?.thermalOn&&time){
+  Object.assign(u,{thermalOn:shared.thermalOn,thermalSkyHorizon:shared.thermalSkyHorizon,thermalSkyZenith:shared.thermalSkyZenith,thermalSkyCloud:shared.thermalSkyCloud,thermalSunHot:shared.thermalSunHot});
+  const marker='#include <tonemapping_fragment>',fs=sky.material.fragmentShader;
+  sky.material.fragmentShader=(fs.includes('cloudVolume(')?'#define THERMAL_CLOUDS\n':'')+'uniform float thermalOn;\n'+THERMAL_PARS_SKY+THERMAL_SKY_PARS_EXTRA+'\n'+fs.replace(marker,THERMAL_SKY_GLSL+'\n'+marker);sky.material.needsUpdate=true;
+ }
  return sky;}
 // Photographic near-ground detail modulates the unique aerial atlas instead of replacing it.
 async function configureLand(material,renderer,loader){
@@ -120,6 +127,7 @@ function bakeTree(renderer,model,bounds,withNormals=false){
 function treeImpostor(atlas,weather=null){
  const uniforms=Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog),{sideMap:{value:atlas.side},obliqueMap:{value:atlas.oblique},topMap:{value:atlas.top},normalSide:{value:atlas.normalSide||atlas.side},normalOblique:{value:atlas.normalOblique||atlas.oblique},normalTop:{value:atlas.normalTop||atlas.top},normalReady:{value:atlas.normalSide?1:0}});
  if(weather){uniforms.cloudTime=weather.time;uniforms.solarDirection=weather.light.direction;uniforms.skyDay=weather.light.day;uniforms.solarDirect=weather.light.direct;uniforms.solarColor=weather.light.sunColor;}
+ if(weather?.light?.thermalOn)for(const k of ['thermalOn','thermalAir','thermalBase','thermalSolar','thermalHeat','thermalSun'])uniforms[k]=weather.light[k];
  return new THREE.ShaderMaterial({uniforms,fog:true,side:THREE.DoubleSide,toneMapped:true,vertexShader:`
  ${weather?`uniform float cloudTime; uniform vec3 solarDirection; uniform float skyDay; uniform float solarDirect; ${weather.glsl}`:''}
  varying vec2 treeUv; varying float elevation; varying float treeTint; varying vec3 treeRight; varying vec3 treeUp; varying vec3 treeToward;
@@ -140,6 +148,7 @@ function treeImpostor(atlas,weather=null){
   ${weather?`vec2 hit=center.xz+max(0.0,2200.0-center.y)*solarDirection.xz/max(.08,solarDirection.y);treeTint*=1.0-.16*solarDirect*cloudOpacity(skyCloudFbm(cloudCoord(hit,cloudTime)));`:""}
   #include <fog_vertex>
  }`,fragmentShader:`
+ ${weather?THERMAL_PARS_CLASSES:''}
  uniform sampler2D sideMap;uniform sampler2D obliqueMap;uniform sampler2D topMap;
  uniform sampler2D normalSide;uniform sampler2D normalOblique;uniform sampler2D normalTop;uniform float normalReady;
  ${weather?`uniform vec3 solarColor;uniform float skyDay;uniform vec3 solarDirection;uniform float solarDirect;`:""}
@@ -151,6 +160,7 @@ function treeImpostor(atlas,weather=null){
   else{a=texture2D(obliqueMap,treeUv);b=texture2D(topMap,treeUv);w=smoothstep(0.87,1.48,elevation);}
   float alpha=mix(a.a,b.a,w);if(alpha<0.42)discard;
   vec3 c=mix(a.rgb*a.a,b.rgb*b.a,w)/max(alpha,0.0001);
+  ${weather?'vec3 thAlbedo=c;':''}
   ${weather?`vec2 xy=(treeUv-.5)*1.65;
   vec3 canopyN=normalize(treeRight*xy.x+treeUp*xy.y+treeToward*sqrt(max(.18,1.0-dot(xy,xy))));
   if(normalReady>.5){vec4 na,nb;if(elevation<.785398){na=texture2D(normalSide,treeUv);nb=texture2D(normalOblique,treeUv);}else{na=texture2D(normalOblique,treeUv);nb=texture2D(normalTop,treeUv);}
@@ -162,6 +172,7 @@ function treeImpostor(atlas,weather=null){
   float canopyAO=mix(.59,1.0,smoothstep(.04,.90,treeUv.y));
   c*=canopyAO*(fill+solarColor*solarDirect*(1.20*lit+transmission));`:""}
   gl_FragColor=vec4(c*treeTint,1.0);
+  ${weather?THERMAL_TREE_GLSL:''}
   #include <fog_fragment>
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -184,7 +195,7 @@ async function makeForest(macro,ground,scene,renderer,weather){
  for(const [k,id] of ['tree_small_02','pine_tree_01'].entries()){
   const {scene:model}=await loader.loadAsync('/assets/models/'+id+'/tree.gltf');model.updateMatrixWorld(true);
   const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3());if(!Number.isFinite(size.y)||size.y<.001)throw Error('Empty tree '+id);
-  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);g.scale(1/size.y,1/size.y,1/size.y);pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
+  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m)m.userData.thermalClass=THERMAL_CLASS.CANOPY;pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
   if(!pieces.length)throw Error('No tree meshes '+id);
   const atlas=bakeTree(renderer,model,bounds,true),billboard=new THREE.PlaneGeometry(atlas.span,atlas.span);billboard.translate(0,.5,0);
   const impostorMat=treeImpostor(atlas,weather),chunks=[];
@@ -236,6 +247,11 @@ export function decorate(scene,renderer,ground,world,light){
    `);water.material.needsUpdate=true;
   }
   // Water.js renders a second view. Refresh the reflection at most 12 times/sec.
+  // LWIR water: nearly constant temperature plus reflected cold sky.
+  if(light.thermalOn&&water.material.fragmentShader.includes('gl_FragColor = vec4( outgoingLight, alpha );')){
+   for(const k of ['thermalOn','thermalAir','thermalBase','thermalSolar','thermalHeat','thermalSun','thermalSkyHorizon','thermalSkyZenith'])water.material.uniforms[k]=light[k];
+   water.material.fragmentShader=THERMAL_PARS_CLASSES+THERMAL_PARS_SKY+water.material.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, alpha );',THERMAL_WATER_GLSL+'\n gl_FragColor = vec4( outgoingLight, alpha );');water.material.needsUpdate=true;
+  }
   const reflect=water.onBeforeRender;let reflected=-Infinity;
   water.onBeforeRender=function(...args){const now=performance.now();if(now-reflected<1000/12){this.material.uniforms.eye.value.setFromMatrixPosition(args[2].matrixWorld);return;}reflected=now;reflect.apply(this,args);};
   if(streaming){
@@ -268,7 +284,7 @@ export async function makeStreamForest(world,scene,renderer,weather){
  let nearby=0,total=0,last=-Infinity,at=new THREE.Vector3(Infinity,Infinity,Infinity);
  for(const id of ['tree_small_02','pine_tree_01']){
   const {scene:model}=await loader.loadAsync('/assets/models/'+id+'/tree.gltf');model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3());if(size.y<.001)throw Error('Empty tree '+id);
-  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);g.scale(1/size.y,1/size.y,1/size.y);pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
+  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m)m.userData.thermalClass=THERMAL_CLASS.CANOPY;pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
   if(!pieces.length)throw Error('No tree meshes '+id);const atlas=bakeTree(renderer,model,bounds,true),bill=new THREE.PlaneGeometry(atlas.span,atlas.span);bill.translate(0,.5,0);const mat=treeImpostor(atlas,weather),cap=Math.min(48,Math.floor(260000/Math.max(1,tris)));
   const detailed=cap?pieces.map(p=>{const m=new THREE.InstancedMesh(p.g,p.material,cap);m.count=0;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.frustumCulled=false;m.receiveShadow=true;m.castShadow=true;scene.add(m);return m;}):[];
   sets.push({bill,mat,atlas,cap,detailed,pieces,selected:[]});

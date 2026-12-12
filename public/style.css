@@ -230,3 +230,19 @@ html,body{background:#000}
 #hudCenterStyle{width:auto;min-width:64px;margin:0;padding:3px 6px;font:12px system-ui;color:var(--ui-text,#edf4f8);background:var(--ui-ink,#142630);border:1px solid var(--ui-line,#7395a066);border-radius:0}
 
 #performanceReadout{font:500 11px/1.5 monospace;font-variant-numeric:tabular-nums;color:#edf4f8;white-space:normal;max-width:100%;margin-top:4px}
+
+/* LWIR on-screen display: palette, AGC range bar, centre spot meter. */
+#thermalOsd,#thermalSpot,#thermalHint{position:fixed;z-index:2;pointer-events:none;color:#f5f8fa;font:600 12px/1.2 Arial,system-ui,sans-serif;text-shadow:0 1px 2px #000,0 0 4px #000a;font-variant-numeric:tabular-nums}
+#thermalOsd[hidden],#thermalSpot[hidden],#thermalHint[hidden]{display:none}
+#thermalOsd{right:max(18px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#thermalMode{letter-spacing:.08em}
+#thermalMode span{font-weight:400;opacity:.85}
+#thermalScale{display:flex;flex-direction:column;align-items:center;gap:4px}
+#thermalBar{display:block;width:9px;height:clamp(110px,26vh,220px);border:1px solid #fff9;box-shadow:0 0 3px #000c;background:linear-gradient(to top,#000,#fff)}
+#thermalSpot{left:50%;top:50%;width:0;height:0}
+#thermalSpot i{position:absolute;left:-9px;top:-9px;width:18px;height:18px}
+#thermalSpot i::before,#thermalSpot i::after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}
+#thermalSpot i::before{left:8px;top:0;width:2px;height:18px}
+#thermalSpot i::after{left:0;top:8px;width:18px;height:2px}
+#thermalSpotValue{position:absolute;left:14px;top:-22px;white-space:nowrap}
+#thermalHint{left:50%;top:18%;transform:translateX(-50%);padding:5px 12px;background:#0009;border-radius:4px;letter-spacing:.06em}
