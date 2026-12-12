@@ -10,7 +10,9 @@
     "test:fdm": "node scripts/check-fdm.mjs",
     "world": "node scripts/world.mjs",
     "clock": "node scripts/clock.mjs",
-    "assets:grounded": "node scripts/fetch-art.mjs --grounded"
+    "assets:grounded": "node scripts/fetch-art.mjs --grounded",
+    "assets:buildings": "node scripts/fetch-buildings.mjs",
+    "test:scenery": "npm run assets:grounded && npm run assets:buildings && npm test"
   },
   "engines": {
     "node": ">=22.13.0"
