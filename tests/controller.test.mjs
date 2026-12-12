@@ -74,3 +74,5 @@ test('migrate old accidental Shift+R defaults without losing other custom bindin
  const s=normalizeSettings({keyMaps:{keyboard:{paletteNext:'Shift+KeyR',paletteAlternate:'Shift+KeyT',rollLeft:'KeyJ'},mouse:{paletteNext:'Shift+KeyP'},gamepad:{paletteNext:null}}});
  assert.equal(s.keyMaps.keyboard.paletteNext,'Shift+KeyT');assert.equal(s.keyMaps.keyboard.paletteAlternate,undefined);assert.equal(s.keyMaps.keyboard.rollLeft,'KeyJ');assert.equal(s.keyMaps.mouse.paletteNext,'Shift+KeyP');assert.equal(s.keyMaps.gamepad.paletteNext,null);
 });
+
+test('new custom palette keys remain configurable after migration',()=>{const s=normalizeSettings({keyMaps:{keyboard:{paletteNext:'Shift+KeyR'}}});assert.equal(s.keyMaps.keyboard.paletteNext,'Shift+KeyR');assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))),s);});

@@ -20,7 +20,7 @@ export function normalizeKeyMaps(input){
   for(const action of Object.keys(INPUT_ACTIONS)){
    let saved=input?.[mode]?.[action];
    // Migrate the mistaken default from the previous two-shortcut version.
-   if(action==='paletteNext'&&saved==='Shift+KeyR')saved=DEFAULT_KEYS.paletteNext;
+   if(action==='paletteNext'&&saved==='Shift+KeyR'&&Object.hasOwn(input?.[mode]||{},'paletteAlternate'))saved=DEFAULT_KEYS.paletteNext;
    const b=normalizeBinding(saved,mode),v=b===undefined?DEFAULT_KEYS[action]:b;
    map[action]=v&&used.has(v)?null:v;if(map[action])used.add(map[action]);
   }return [mode,map];
