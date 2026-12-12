@@ -196,7 +196,7 @@ html,body{background:#000}
 /* Takeoff film stays at its original brightness. Loader UI lives in a small
    lower-left region and never darkens the whole image. */
 #flightLoading{isolation:isolate;overflow:hidden}
-#takeoffVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:-1;background:#000;display:none}
+#takeoffVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:-1;background:#000;display:none}
 #flightLoading.cinematic{background:#000;place-items:end start}
 #flightLoading.cinematic #takeoffVideo{display:block}
 #flightLoading.cinematic .launch-panel{margin:0 0 clamp(24px,6vh,58px) clamp(24px,7vw,96px);width:min(340px,80vw);padding:12px 0 0;border-bottom:0;border-top:1px solid var(--ui-red);text-shadow:0 1px 4px #000,0 0 7px #000;transition:opacity .25s}
