@@ -121,25 +121,25 @@ test('performance page has plain-language status and matching tutorial link',()=
 });
 
 test('takeoff timeline uses actual media time and retains remaining audio tail',async()=>{
- assert.equal(TAKEOFF_MIN_SECONDS,10);assert.equal(TAKEOFF_PREPARE_SECONDS,9.25);
- assert.equal(takeoffTailGain(10,10,12.25),1);
- assert.equal(takeoffTailGain(11.125,10,12.25),.5);
- assert.equal(takeoffTailGain(12.25,10,12.25),0);
+ assert.equal(TAKEOFF_MIN_SECONDS,7.5);assert.equal(TAKEOFF_PREPARE_SECONDS,6.75);
+ assert.equal(takeoffTailGain(7.5,7.5,12.25),1);
+ assert.equal(takeoffTailGain(9.875,7.5,12.25),.5);
+ assert.equal(takeoffTailGain(12.25,7.5,12.25),0);
  let clock=0,waits=0;
  const video={currentTime:0,duration:12.25,volume:1,muted:false,paused:true,ended:false,error:null,play(){this.paused=false;return Promise.resolve()},pause(){this.paused=true}};
  const c=createTakeoffMedia(video,{now:()=>clock,wait:async ms=>{clock+=ms;waits++;video.currentTime+=.25}});
  assert.equal(await c.start(),true);assert.equal(video.volume,1);
- assert.equal(await c.waitUntil(10),true);assert.equal(video.currentTime,10);assert.equal(waits,40);
+ assert.equal(await c.waitUntil(TAKEOFF_MIN_SECONDS),true);assert.equal(video.currentTime,7.5);assert.equal(waits,30);
  c.stop();assert.equal(video.paused,true);assert.equal(video.currentTime,0);
 });
 test('takeoff handles playback rejection, short media and stalled playback',async()=>{
  let clock=0;
- const video={currentTime:0,duration:8,volume:1,muted:false,ended:false,error:null,play(){return Promise.reject(Error('unavailable'))},pause(){}};
+ const video={currentTime:0,duration:6,volume:1,muted:false,ended:false,error:null,play(){return Promise.reject(Error('unavailable'))},pause(){}};
  const c=createTakeoffMedia(video,{now:()=>clock,wait:async ms=>{clock+=ms},stallMs:80});
  assert.equal(await c.start(),false);
  video.play=()=>Promise.resolve();assert.equal(await c.start(),true);
- assert.equal(await c.waitUntil(10),false);
- video.duration=12.25;assert.equal(await c.waitUntil(10),false);
+ assert.equal(await c.waitUntil(TAKEOFF_MIN_SECONDS),false);
+ video.duration=12.25;assert.equal(await c.waitUntil(TAKEOFF_MIN_SECONDS),false);
  c.stop();
 });
 test('takeoff media route and cinematic gate preserve resume and first-frame requirements',()=>{
@@ -152,4 +152,5 @@ test('takeoff media route and cinematic gate preserve resume and first-frame req
  assert.match(main,/if\(!frameReady\)throw/);
  assert.match(main,/takeoffMedia\.fadeTail\(\)/);
  assert.match(css,/animation:takeoff-dissolve \.72s/);
+ assert.match(css,/#takeoffVideo\{[^}]*object-fit:cover;object-position:center/);
 });

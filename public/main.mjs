@@ -258,7 +258,7 @@ async function launchFlight(){
   if(!filmReady)throw Error('起飞视频播放中断，请重试');
   launchProgress(100,'准备完成');if(film)loader.classList.add('cinematic-ready');
   if(!film)await motionWait(130);
-  // Only reveal a ready live frame after ten seconds of real media playback.
+  // Only reveal a ready live frame after the required real media playback time.
   loader.classList.add('launch-reveal');
   if(film){takeoffMedia.fadeTail();tail=true;}
   launchStarted=true;
