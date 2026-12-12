@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Vehicle WebGL regression</title>
+<style>body{font:16px system-ui;margin:24px}pre{white-space:pre-wrap}canvas{display:block}</style>
+<h1>Vehicle WebGL regression</h1><p>Loads the production instanced vehicle renderer, draws every catalogue model and checks shader and WebGL errors. No flight session required.</p><pre id="result" aria-live="polite">RUNNING</pre>
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script>
+<script type="module">
+import * as THREE from '/vendor/three.module.js';
+import {makeAmbientTraffic} from '/ambient-traffic.mjs';
+import {VEHICLE_ART} from '/vehicle-art.mjs';
+const result=document.getElementById('result'),lines=[],failures=[];
+let renderer,traffic;
+function report(line){lines.push(line);result.textContent=lines.join('\n');}
+function drain(gl){const errors=[];for(let i=0;i<32;i++){const code=gl.getError();if(code===gl.NO_ERROR)break;errors.push('0x'+code.toString(16));if(code===gl.CONTEXT_LOST_WEBGL)break;}return errors;}
+try{
+ renderer=new THREE.WebGLRenderer({antialias:false});renderer.setSize(480,320);document.body.append(renderer.domElement);
+ const gl=renderer.getContext(),scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(50,1.5,.01,10000);
+ scene.add(new THREE.HemisphereLight(0xffffff,0x444444,2));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(4,6,3);scene.add(light);
+ let shaderErrors=[];
+ renderer.debug.checkShaderErrors=true;
+ renderer.debug.onShaderError=(context,program,vertex,fragment)=>shaderErrors.push([context.getProgramInfoLog(program),context.getShaderInfoLog(vertex),context.getShaderInfoLog(fragment)].filter(Boolean).join(' | ')||'Shader compile/link failed');
+ traffic=makeAmbientTraffic(scene,{});await traffic.start();
+ const meshes=scene.children.filter(o=>o.isInstancedMesh),identity=new THREE.Matrix4();
+ for(const asset of VEHICLE_ART){
+  const group=meshes.filter(m=>m.name===asset.id);
+  if(!group.length){failures.push(asset.id+' did not load');report('FAIL '+failures.at(-1));continue;}
+  for(const m of meshes)m.visible=false;
+  shaderErrors=[];const errors=drain(gl);
+  for(const m of group){m.visible=true;m.count=1;m.setMatrixAt(0,identity);m.instanceMatrix.needsUpdate=true;const fade=m.geometry.getAttribute('ambientFade');fade.setX(0,1);fade.needsUpdate=true;}
+  const bounds=new THREE.Box3();for(const m of group){m.geometry.computeBoundingBox();bounds.union(m.geometry.boundingBox);}
+  const center=bounds.getCenter(new THREE.Vector3()),radius=Math.max(1,bounds.getSize(new THREE.Vector3()).length());
+  camera.position.copy(center).add(new THREE.Vector3(1,.65,1.2).multiplyScalar(radius));camera.lookAt(center);camera.updateMatrixWorld();
+  renderer.render(scene,camera);renderer.render(scene,camera);gl.finish();errors.push(...drain(gl));
+  const calls=renderer.info.render.calls;
+  if(shaderErrors.length||errors.length||calls<1||gl.isContextLost()){failures.push(asset.id+': '+[...shaderErrors,...errors,'draw calls='+calls].join('; '));report('FAIL '+failures.at(-1));}
+  else report('PASS '+asset.id+' ('+group.length+' batches, '+calls+' draw calls)');
+  await new Promise(resolve=>setTimeout(resolve,0));
+ }
+}catch(e){failures.push(e.message);report('FAIL '+e.message);}
+finally{traffic?.dispose();renderer?.dispose();report(failures.length?'FAILED: '+failures.length+' issue(s)':'PASS: '+VEHICLE_ART.length+'/'+VEHICLE_ART.length+' vehicles');result.dataset.status=failures.length?'failed':'passed';}
+</script></html>

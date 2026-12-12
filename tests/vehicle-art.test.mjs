@@ -45,3 +45,16 @@ test('vehicle UV compatibility preserves primary maps and omits unsupported opti
  assert.throws(()=>prepareVehicleMaterial({map:tex(4)}),/Unsupported vehicle texture UV/);
  assert.equal(VEHICLE_PART_LIMIT,64);assert.equal(VEHICLE_BATCH_LIMIT,12);
 });
+
+test('vehicle UV checks validate every geometry sharing a material before mutation',()=>{
+ const uv={itemSize:2,count:3},geometry=attributes=>({attributes:{position:{count:3},...attributes}}),tex=channel=>({isTexture:true,channel});
+ const a=geometry({uv,uv1:uv}),b=geometry({uv});
+ const material={map:tex(0),aoMap:tex(1)};
+ assert.equal(prepareVehicleMaterial(material,[a,b]).length,1);
+ assert.equal(material.aoMap,null);assert.equal(material.map.channel,0);
+ const required={aoMap:tex(4),normalMap:tex(1)};
+ assert.throws(()=>prepareVehicleMaterial(required,[a,b]),/missing or invalid uv1/);
+ assert.equal(required.aoMap.channel,4);
+ assert.throws(()=>prepareVehicleMaterial({map:tex(0)},[geometry({uv:{itemSize:2,count:2}})]),/missing or invalid uv/);
+ assert.deepEqual(prepareVehicleMaterial({map:tex(0),normalMap:tex(1)},[a]),[]);
+});

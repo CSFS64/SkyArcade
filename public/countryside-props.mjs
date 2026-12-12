@@ -61,7 +61,7 @@ export async function loadBuildingArt(renderer){
 }
 // Optional licensed props never replace required building meshes.
 export async function loadYardArt(){
- const loader=new GLTFLoader(),out=[];
+ const loader=new GLTFLoader(),out=[];let shrubFallback=null;
  for(const a of YARD_ART){
   let root=null;
   try{
@@ -73,11 +73,17 @@ export async function loadYardArt(){
     triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;
     parts.push({geometry:o.geometry,material:o.material,matrix:o.matrixWorld.clone()});
    });
+   if(a.id==='shrub_01'&&triangles>28000)shrubFallback=a;
    if(!parts.length||parts.length>12||triangles>28000||size.y<.001||!Number.isFinite(size.y))throw Error('Prop outside detail budget: '+triangles+' triangles');
    const origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
    for(const part of parts)part.matrix.premultiply(origin);
    out.push({...a,parts,scale:a.height/size.y});console.info('Yard art loaded:',a.id,triangles);
-  }catch(e){console.warn('Optional yard art:',a.id,e.message);if(root)root.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}}});}
+  }catch(e){if(a!==shrubFallback)console.warn('Optional yard art:',a.id,e.message);else console.info('Yard art over budget; trying low-poly shrub fallback:',a.id);if(root)root.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}}});}
+ }
+ if(shrubFallback){
+  const low=out.find(a=>a.id==='shrub_02');
+  if(low){out.unshift({...shrubFallback,parts:low.parts,scale:low.scale*shrubFallback.height/low.height});console.info('Yard art fallback: shrub_01 uses shrub_02 geometry at its own height');}
+  else console.warn('Optional yard art: shrub_01 over budget and shrub_02 unavailable');
  }
  return out;
 }

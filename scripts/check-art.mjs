@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {BUILDING_ASSETS} from '../public/building-assets.mjs';
 import {FACADE_TEXTURES} from '../public/village-visual.mjs';
 import {YARD_ART} from '../public/yard-art.mjs';
+import {VEHICLE_ART,VEHICLE_SOURCE_TRIANGLES,VEHICLE_PART_LIMIT} from '../public/vehicle-art.mjs';
 import {ROAD_FILES} from '../public/road-art.mjs';
 import {validateBuildingGLB} from './fetch-buildings.mjs';
 
@@ -36,12 +37,33 @@ export function inspectMeshMetadata(g){
  if(primitives>32)warnings.push('Many source primitives: '+primitives);
  return {triangles,primitives,materials:materials.length,warnings};
 }
+// glTF texture-coordinate metadata is an offline warning, not a GPU test.
+export function inspectVehicleUV(g){
+ const warnings=[];
+ function scan(node,path){
+  if(!node||typeof node!=='object')return;
+  if(Number.isInteger(node.index)&&(path.endsWith('Texture')||path.endsWith('Map'))){
+   const channel=node.extensions?.KHR_texture_transform?.texCoord??node.texCoord??0;
+   if(!Number.isInteger(channel)||channel<0||channel>3)warnings.push(path+' uses UV'+channel+(path.endsWith('occlusionTexture')?' (optional AO omitted)':' (required map incompatible)'));
+  }
+  for(const [key,value] of Object.entries(node))if(key!=='extensions'||!node.index)scan(value,path+'.'+key);
+ }
+ for(const [i,m] of (g.materials||[]).entries())scan(m,'material '+(m.name||i));
+ return warnings;
+}
 export async function auditAssets(root){
  const entries=[];
- for(const item of [...requiredFiles,...YARD_ART.map(a=>({path:'models/'+a.id+'/tree.gltf',kind:'gltf',optional:true}))]){
+ for(const item of [...requiredFiles,...YARD_ART.map(a=>({path:'models/'+a.id+'/tree.gltf',kind:'gltf',optional:true})),...VEHICLE_ART.map(a=>({path:'models/vehicles/'+a.id+'.glb',kind:'glb',optional:true,vehicle:true}))]){
   try{
    const path=join(root,item.path),bytes=await readFile(path);let metadata={};
-   if(item.kind==='glb')metadata=inspectMeshMetadata(validateBuildingGLB(bytes));
+   if(item.kind==='glb'){
+    const g=validateBuildingGLB(bytes);metadata=inspectMeshMetadata(g);
+    if(item.vehicle){
+     metadata.warnings.push(...inspectVehicleUV(g));
+     if(metadata.triangles>VEHICLE_SOURCE_TRIANGLES)metadata.warnings.push('Exceeds vehicle triangle budget');
+     if(metadata.primitives>VEHICLE_PART_LIMIT)metadata.warnings.push('Exceeds vehicle part budget');
+    }
+   }
    else if(item.kind==='jpg')checkJpeg(bytes);
    else {
     const g=JSON.parse(bytes.toString('utf8'));
@@ -66,7 +88,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  else{
  for(const e of report.entries)console.log((e.ok?'OK':e.optional?'OPTIONAL MISSING':'FAIL')+' '+e.path+(e.error?' — '+e.error:'')+(e.triangles===undefined?'':' — '+e.triangles+' triangles / '+e.primitives+' primitives')+(e.warnings?.length?' — WARNING: '+e.warnings.join('; '):''));
  console.log('Required assets: '+report.entries.filter(e=>!e.optional&&e.ok).length+'/'+requiredFiles.length);
- console.log('Optional assets: '+report.entries.filter(e=>e.optional&&e.ok).length+'/'+YARD_ART.length);
+ console.log('Optional assets: '+report.entries.filter(e=>e.optional&&e.ok).length+'/'+(YARD_ART.length+VEHICLE_ART.length));
  console.log(report.pass?'ASSET CHECK PASSED (visual inspection still required)':'ASSET CHECK FAILED');
  }
  if(!report.pass)process.exitCode=1;
