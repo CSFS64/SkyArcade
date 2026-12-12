@@ -26,14 +26,15 @@ export function villageForTile(p,tx,tz){
  const s=p.tileSize,k=p.seed+190;if(s<1000||hash(tx,tz,k)>.58)return null;
  for(let a=0;a<5;a++){
   const x=(tx+.30+.4*hash(tx+a*31,tz,k+1))*s,z=(tz+.30+.4*hash(tx,tz+a*31,k+2))*s;
-  const angle=(hash(tx,tz,k+3)-.5)*Math.PI,co=Math.cos(angle),si=Math.sin(angle),half=Math.min(195,s*.16),spread=45;
+  const angle=(hash(tx,tz,k+3)-.5)*Math.PI,co=Math.cos(angle),si=Math.sin(angle),scale=hash(tx,tz,k+15),half=Math.min(scale<.33?80:scale<.70?135:195,s*.16),spread=45;
   const point=(u,v)=>({x:x+co*u-si*v,z:z+si*u+co*v});
   const samples=[point(-half,-spread),point(-half,spread),point(half,-spread),point(half,spread),{x,z}].map(q=>elevation(p,q.x,q.z));
   if(Math.min(...samples)<15||Math.max(...samples)-Math.min(...samples)>20||vegetation(p,x,z)>.42)continue;
   const homes=[];for(let j=-1;j<=1;j+=2){for(let u=-half+18,i=0;u<half-10;u+=25,i++){
    if(hash(tx*31+i,tz*17+j,k+6)<.19)continue;
    const along=u+(hash(i,tx+j,k+7)-.5)*8,off=j*(19+hash(i,tz+j,k+8)*9),q=point(along,off);
-   homes.push({...q,u:along,v:off,w:7+hash(i,tx+j,k+9)*4,d:5+hash(i,tz+j,k+10)*3,h:3.1+hash(i,tx-j,k+11)*1.4,roof:hash(i,tz-j,k+12),shed:false});
+   const apartment=scale>=.70&&hash(i,tx+j,k+16)<.12;
+   homes.push({...q,u:along,v:off,w:apartment?18:7+hash(i,tx+j,k+9)*4,d:apartment?10:5+hash(i,tz+j,k+10)*3,h:apartment?8.5:3.1+hash(i,tx-j,k+11)*1.4,roof:hash(i,tz-j,k+12),kind:apartment?'apartment':'house',shed:false});
    if(hash(i+91,tx+j,k+13)>.65){const r=point(along+5,off+j*12);homes.push({...r,u:along+5,v:off+j*12,w:5,d:4,h:2.6,roof:hash(i,tz+j,k+14),shed:true});}
   }}
   return {x,z,angle,co,si,half,spread,homes,point};
