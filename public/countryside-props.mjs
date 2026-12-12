@@ -120,7 +120,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
     for(let i=0;i<homes.length;i++){
      const a=homes[i];dummy.position.set(a.x,a.groundY,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
-     mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));mesh.setColorAt(i,new THREE.Color().setScalar(a.tint));
+     mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));mesh.setColorAt(i,new THREE.Color().setScalar(asset.id.startsWith('original-')?.94+.06*a.tint:a.tint));
     }
     mesh.computeBoundingSphere();mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;group.add(mesh);
    }
