@@ -204,12 +204,12 @@ function recordStage(name,ms){const p=perfStages[name]??={count:0,total:0,max:0}
 function timedStage(name,fn){const start=performance.now();try{return fn();}finally{recordStage(name,performance.now()-start);}}
 function performanceReport(){return {stages:Object.fromEntries(Object.entries(perfStages).map(([name,p])=>[name,{count:p.count,mean:+(p.total/p.count).toFixed(2),max:+p.max.toFixed(2)}])),longFrames:perfLongFrames.slice(),scenery:scenery?.stats(),video:videoPreview.signalStatus()};}
 globalThis.skyPerformance={report:performanceReport,reset(){for(const k of Object.keys(perfStages))delete perfStages[k];perfLongFrames.length=0;}};
-function nextPaint(){return new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));}
+function nextPaint(){return new Promise(resolve=>{let frame;const timer=setTimeout(()=>{cancelAnimationFrame(frame);resolve();},100);frame=requestAnimationFrame(()=>{clearTimeout(timer);setTimeout(resolve,0);});});}
 async function prepareScene({initial=false}={}){
  if(preparingScene)return;
  preparingScene=true;
  const deadline=performance.now()+(initial?18000:10000);
- const original=camera.quaternion.clone();
+ const original=camera.quaternion.clone();let pausedForSweep=false;
  try{
   // Set the real sun before compilation/PMREM generation, and drain the local tile queue.
   let s=scenery.stats();
@@ -223,6 +223,7 @@ async function prepareScene({initial=false}={}){
   }while(performance.now()<deadline&&!document.hidden);
   const at=camera.position.clone(),changed=!firstWarmPosition||firstWarmPosition.distanceTo(at)>100||warmTiles!==(s.tiles??0)||(s.pending??0)>0;
   if(initial||changed){
+   scenery.setLoadingPaused(true);pausedForSweep=true;
    lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}
    // Temporarily rotate only the presentation camera; no server pose or flight state is changed.
    // Four full-resolution views warm terrain, buildings, reflections, shadows and postprocessing.
@@ -231,13 +232,13 @@ async function prepareScene({initial=false}={}){
     if(document.hidden)break;
     await nextPaint();
     camera.quaternion.copy(yaw.setFromAxisAngle(up,angle)).multiply(original);camera.updateMatrixWorld(true);
-    try{const now=performance.now();lighting.update(worldClock(now),now/1000);scenery.update(camera,now/1000,worldClock(now));lighting.register();sceneOutput.setGrade(balance.settings(grade.settings()),now);timedStage('warmRender',()=>sceneOutput.render(scene,camera));}
+    try{lighting.invalidateShadows();const now=performance.now();lighting.update(worldClock(now),now/1000);scenery.update(camera,now/1000,worldClock(now));lighting.register();sceneOutput.setGrade(balance.settings(grade.settings()),now);timedStage('warmRender',()=>sceneOutput.render(scene,camera));}
     finally{camera.quaternion.copy(original);camera.updateMatrixWorld(true);}
    }
    firstWarmPosition=at;warmTiles=scenery.stats().tiles??0;
   }
   if((scenery.stats().pending??0)>0)console.info('Scene warm-up bounded; remaining tiles will stream normally',scenery.stats().pending);
- }finally{camera.quaternion.copy(original);camera.updateMatrixWorld(true);preparingScene=false;}
+ }finally{camera.quaternion.copy(original);camera.updateMatrixWorld(true);if(pausedForSweep)scenery.setLoadingPaused(false);preparingScene=false;}
 }
 async function switchToFlightMenu(){if(menuSwitching||launching)return;menuSwitching=true;const o=$('overlay');o.dataset.switching='true';o.classList.remove('menu-enter');o.classList.add('menu-leaving');try{await motionWait(240);if(!canEnterWorld(preflightResult)||preflightBusy)return;showMenuPage('flight');writeText('flightPageTitle','飞行准备');writeText('join','起飞');$('join').disabled=false;writeText('message','');}finally{o.classList.remove('menu-leaving');o.classList.add('menu-enter');delete o.dataset.switching;menuSwitching=false;}}
 function setPause(v){if(v&&!launching)takeoffMedia.stop();paused=v;keys.clear();clearMouse();$('overlay').hidden=!v;menuMedia.setVisible(v);if(v&&joined)showMenuPage('flight');if(v){$('overlay').classList.remove('menu-leaving');$('overlay').classList.add('menu-enter');}document.body.classList.toggle('menu-open',v);document.body.classList.toggle('live-menu',v&&joined&&!needsRestart&&endAt===null);if(livePresentation())videoPreview.resume();else videoPreview.suspend();if(v){writeText('join',needsRestart?'起飞':'继续');writeText('flightPageTitle',needsRestart?'飞行准备':'飞行暂停');writeText('menuStage',needsRestart?'飞行准备':'飞行暂停');writeText('message','');} }

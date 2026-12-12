@@ -50,7 +50,7 @@ export function makeVisualLighting(scene,camera,renderer){
  if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20)){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
  function setThermal(on){if(on===thermalActive)return;thermalActive=on;thermal.thermalOn.value=on?1:0;climate=null;if(!on)lastShadow=-Infinity;}
- return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
+ return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},invalidateShadows:()=>{lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
 }
 
 // Linear HDR scene output, with contact occlusion from the actual scene depth.

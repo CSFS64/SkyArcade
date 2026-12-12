@@ -11,7 +11,7 @@ test('video settings default, bounds and invalid input',()=>{
 test('video preview integration uses completed render and a separate display',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const main=read('public/main.mjs'),html=read('public/index.html'),server=read('server.mjs');
- assert.match(main,/sceneOutput\.render\(scene,camera\);if\(endCapture\)copyEndFrame\(canvas\);if\(endAt===null\)videoPreview\.capture\(performance\.now\(\)\)/);
+ assert.match(main,/timedStage\('renderSubmit',\(\)=>sceneOutput\.render\(scene,camera\)\);if\(endCapture\)copyEndFrame\(canvas\);if\(endAt===null\)timedStage\('videoCapture',\(\)=>videoPreview\.capture\(performance\.now\(\)\)\)/);
  assert.match(main,/videoPreview\.present\(now\)/);
  assert.ok(html.includes('id="videoView"'));
  for(const id of ['videoSettings','openVideoMenu','videoApply','gradeSettings','openGradeMenu'])assert.ok(!html.includes('id="'+id+'"'),id);
@@ -30,7 +30,7 @@ test('optional image grade is bounded and defaults are stable',()=>{
  assert.deepEqual(normalizeGrade(),{...gradeDefaults});
  assert.deepEqual(normalizeGrade({enabled:false,exposure:99,contrast:-2,saturation:10,warmth:-8,vignette:4,grain:-1,sharpness:2}),{enabled:false,exposure:1,contrast:.8,saturation:1.5,warmth:-1,vignette:.25,grain:0,sharpness:.6,softness:0,colorShift:0,autoBalance:false});
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
- assert.match(read('public/main.mjs'),/sceneOutput\.setGrade\(balance\.settings\(grade\.settings\(\)\),now\);sceneOutput\.render/);
+ assert.match(read('public/main.mjs'),/sceneOutput\.setGrade\(balance\.settings\(grade\.settings\(\)\),now\);timedStage\('renderSubmit',\(\)=>sceneOutput\.render/);
  for(const id of ['videoDiagnostics'])assert.ok(read('public/index.html').includes('id="'+id+'"'));
 });
 
@@ -49,7 +49,7 @@ test('host presentation disables retired effects and ignores legacy local settin
  assert.doesNotMatch(module,/localStorage/);
 });
 
-test('menus skip expensive local presentation while the multiplayer timer remains independent',()=>{const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');const main=read('public/main.mjs'),html=read('public/index.html'),css=read('public/style.css');assert.match(main,/if\(!livePresentation\(\)\)\{[^{}]*if\(!endCapture\)return;\}/);assert.ok(main.includes('return joined&&!needsRestart&&endAt===null&&!document.hidden'));assert.ok(main.includes('if(livePresentation())videoPreview.resume();else videoPreview.suspend()'));assert.ok(main.includes('if(livePresentation())videoPreview.present(now)'));assert.ok(html.includes('СИГНАЛ ВТРАЧЕНО'));assert.ok(main.includes('netTimer=setInterval(network,50)'));assert.ok(!css.includes('backdrop-filter:blur'));for(const id of ['mouseOptions','keyboardOptions','gamepadOptions','hudCenterX','hudCenterY'])assert.ok(html.includes('id="'+id+'"'));});
+test('menus skip expensive local presentation while the multiplayer timer remains independent',()=>{const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');const main=read('public/main.mjs'),html=read('public/index.html'),css=read('public/style.css');assert.match(main,/if\(!livePresentation\(\)\)\{[^{}]*if\(!endCapture\)return;\}/);assert.ok(main.includes('return joined&&!needsRestart&&endAt===null&&!document.hidden'));assert.ok(main.includes('if(livePresentation())videoPreview.resume();else videoPreview.suspend()'));assert.ok(main.includes("if(livePresentation())timedStage('videoPresent',()=>videoPreview.present(now))"));assert.ok(html.includes('СИГНАЛ ВТРАЧЕНО'));assert.ok(main.includes('netTimer=setInterval(network,50)'));assert.ok(!css.includes('backdrop-filter:blur'));for(const id of ['mouseOptions','keyboardOptions','gamepadOptions','hudCenterX','hudCenterY'])assert.ok(html.includes('id="'+id+'"'));});
 
 test('link settings are host-provided, bounded and compatible with older configuration',()=>{
  assert.equal(defaults.blocks,40);assert.equal(defaults.burst,1500);assert.equal(defaults.heal,40);
