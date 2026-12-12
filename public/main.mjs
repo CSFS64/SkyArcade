@@ -2,23 +2,27 @@ import * as THREE from '/vendor/three.module.js';
 import {height,shade} from './terrain.mjs';
 import {elevation} from './world-pack.mjs';
 import {createGameVideoQuality} from './game-video-quality.mjs';
-import {runVideoPreflight,canEnterWorld,tutorialPath} from './video-preflight.mjs';
+import {runVideoPreflight,canEnterWorld,tutorialPath,preflightGuidance} from './video-preflight.mjs';
 import {installMenuMedia} from './menu-media.mjs';
 import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
 import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs,automaticInputMode} from './controller.mjs';
-import {makeVideoPreview,normalizePresentation,makeImageBalance,formatFlightDistance,linkQualityDisplay,formatSignalTelemetry} from './video-preview.mjs';
+import {makeVideoPreview,normalizePresentation,makeImageBalance,formatFlightDistance,linkQualityDisplay,formatSignalTelemetry,VIDEO_BASELINE,fitVideoViewport} from './video-preview.mjs';
 import {endScreenTiming,endCountdown} from './game-end.mjs';
 import {makeCompass,makeRollIndicator,installHudTextSettings,installHudLayoutEditor,HUD_INTERVAL_MS} from './hud-compass.mjs';
 const $=id=>document.getElementById(id), canvas=$('view'), keys=new Set();
 function writeText(id,value){const el=$(id);if(el.textContent!==value)el.textContent=value;}
 const compass=makeCompass($('hudCompass')),rollHud=makeRollIndicator($('hudRoll')),hudTextDialog=installHudTextSettings(rollHud),hudLayout=installHudLayoutEditor();
 let lastHud=-Infinity,hudVisible=false;
-const renderLimit=Number(new URLSearchParams(location.search).get('fps'))===60?60:30;
+const renderLimit=VIDEO_BASELINE.fps;
 const videoPreview=makeVideoPreview(canvas,$('videoView'),renderLimit),balance=makeImageBalance(canvas);
 let presentation=normalizePresentation(),gameVideoQuality=null,preflightResult=null,preflightBusy=false,preflightReady=false;
+const failureKey='sky.preflight.720p.failures';let preflightFailures=0;
+try{preflightFailures=Math.max(0,Math.min(2,Number(sessionStorage.getItem(failureKey))||0));}catch{}
+function rememberPreflightFailureCount(count){preflightFailures=Math.max(0,Math.min(2,count));try{sessionStorage.setItem(failureKey,String(preflightFailures));}catch{}}
+function showPreflightGuidance(passed){const g=preflightGuidance(passed,preflightFailures);writeText('videoCheckHint',g.hint);$('videoCheckHint').hidden=false;$('videoCheckHelp').hidden=false;writeText('videoResizeHint',g.resizeHint);$('videoResizeHint').hidden=!g.resizeHint;}
 const menuMedia=installMenuMedia();
 let menuSwitching=false,launching=false,launchStarted=false;
 videoPreview.suspend();document.body.classList.add('menu-open');
@@ -26,9 +30,15 @@ const grade={settings:()=>presentation.grade};
 function applyPresentation(value){const next=normalizePresentation(value);videoPreview.configure(next.video);presentation=next;}
 async function syncPresentation(){applyPresentation(await api('/api/presentation',undefined,false));}
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-// Native browser viewport only; no fixed-resolution modes or device-pixel supersampling.
-function displaySize(){return [Math.max(1,innerWidth),Math.max(1,innerHeight)];}
-function resizeView(){const [w,h]=displaySize();renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';canvas.style.position='absolute';canvas.style.left='0';canvas.style.top='0';canvas.style.transform='none';camera.aspect=w/h;camera.fov=2*Math.atan(1/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();}
+// The display viewport may resize, but source sampling, aspect and codec remain fixed.
+function displaySize(){return [VIDEO_BASELINE.width,VIDEO_BASELINE.height];}
+function resizeView(){
+ const r=fitVideoViewport(innerWidth,innerHeight);
+ for(const el of [canvas,$('videoView'),$('endFrame')]){
+  Object.assign(el.style,{position:'fixed',inset:'auto',width:r.width+'px',height:r.height+'px',left:r.left+'px',top:r.top+'px',transform:'none'});
+ }
+ camera.aspect=VIDEO_BASELINE.width/VIDEO_BASELINE.height;camera.fov=2*Math.atan(1/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();
+}
 let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,paused=true,peers=new Map(),busy=false,netTimer=null,netEpoch=0;
 let flight={speed:0,power:.65,pitch:0,bank:0,heading:0};
 let worldClock=()=>Date.now(),clockMode='real';
@@ -41,11 +51,11 @@ function cameraPose(){camera.position.copy(pos);camera.quaternion.copy(rot);}
 function initWorld(world){
  gameVideoQuality=createGameVideoQuality(world,(x,z)=>elevation(world,x,z));
  const s=world.seed;seed=s; renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.setSize(...displaySize(),false);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.94;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
- scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,1/14000);camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,1,20000);resizeView();
+ scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,1/14000);camera=new THREE.PerspectiveCamera(60,VIDEO_BASELINE.width/VIDEO_BASELINE.height,1,20000);resizeView();
  lighting=makeVisualLighting(scene,camera,renderer);sceneOutput=makeSceneOutput(renderer);
  let ground=null;if(world.generator==='legacy-island-v1'){ground=new THREE.PlaneGeometry(11000,11000,320,320);ground.rotateX(-Math.PI/2);const a=ground.attributes.position,colors=[];for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),h=height(x,z,s);a.setY(i,h);colors.push(...shade(x,z,h,s));}ground.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));ground.computeVertexNormals();ground.userData.heightAt=(x,z)=>height(x,z,s);}else{scene.fog.density=rangeDensity(world.tileSize);}scenery=decorate(scene,renderer,ground,world,lighting.shared);
  pos.set(world.spawn.x,world.spawn.y,world.spawn.z);desiredPos.copy(pos);cameraPose();
- addEventListener('resize',()=>{resizeView();lighting.resize();});
+ addEventListener('resize',resizeView);
 }
 function toy(color){const g=new THREE.Group();const mat=new THREE.MeshStandardMaterial({color,roughness:.5});const dark=new THREE.MeshStandardMaterial({color:0x294759});const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);g.add(o);return o;};part(new THREE.CapsuleGeometry(.65,5.7,4,12),mat,0,0,0).rotation.x=Math.PI/2;part(new THREE.BoxGeometry(11,.16,1.6),mat,0,.55,-.5);part(new THREE.BoxGeometry(3.2,.12,1.1),mat,0,.2,2.8);part(new THREE.BoxGeometry(.15,1.15,1.2),mat,0,.65,2.7);part(new THREE.SphereGeometry(.62,12,8),dark,0,.35,-.7);return g;}
 function syncPeers(list){const visible=new Set();for(const p of list){if(p.id===local?.id)continue;visible.add(p.id);let entry=peers.get(p.id);if(!entry){const mesh=toy(p.color);mesh.position.set(p.x,p.y,p.z);mesh.quaternion.set(p.qx,p.qy,p.qz,p.qw);scene.add(mesh);entry={mesh,p:new THREE.Vector3(),q:new THREE.Quaternion()};peers.set(p.id,entry);}entry.p.set(p.x,p.y,p.z);entry.q.set(p.qx,p.qy,p.qz,p.qw);}for(const [id,e] of peers)if(!visible.has(id)){scene.remove(e.mesh);const mats=new Set();e.mesh.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material)});for(const m of mats)m.dispose();peers.delete(id);}writeText('peers',`在线玩家：${peers.size}`);}
@@ -166,7 +176,7 @@ function showPreflightFailure(){
  preflightResult=null;
  showMenuPage('check');$('enterWorld').hidden=true;$('enterWorld').disabled=true;
  $('join').disabled=true;
- $('videoCheckHint').hidden=false;$('videoCheckHelp').hidden=false;
+ showPreflightGuidance(false);
  $('videoCheckStatus').dataset.result='fail';
  writeText('videoCheckStatus','性能测试未通过');
 }
@@ -174,20 +184,21 @@ async function checkVideoBeforeJoin(){
  if(joined||preflightBusy||menuSwitching||launching)return;
  if(!preflightReady){location.reload();return;}
  preflightBusy=true;preflightResult=null;$('join').disabled=true;$('videoCheckRetry').disabled=true;
- showMenuPage('check');$('videoCheckHelp').hidden=true;$('videoCheckHint').hidden=true;$('enterWorld').hidden=true;$('enterWorld').disabled=true;
+ showMenuPage('check');$('videoCheckHelp').hidden=true;$('videoCheckHint').hidden=true;$('videoResizeHint').hidden=true;$('enterWorld').hidden=true;$('enterWorld').disabled=true;
  $('videoCheckStatus').dataset.result='pending';
  writeText('videoCheckStatus','性能测试中…');
  try{
   await setTutorialLink();
   const settings=presentation.video;
   const result=await runVideoPreflight({w:canvas.width,h:canvas.height,settings,fps:renderLimit,renderer});
-  if(!canEnterWorld(result)||JSON.stringify(settings)!==JSON.stringify(presentation.video)){showPreflightFailure();return;}
+  if(!canEnterWorld(result)||JSON.stringify(settings)!==JSON.stringify(presentation.video)){rememberPreflightFailureCount(preflightFailures+1);showPreflightFailure();return;}
   const s=result.sample;
-  videoPreview.setLocalProfile({width:s.width,height:s.height,requireAvc:true});
+  videoPreview.setLocalProfile({width:s.width,height:s.height,requireAvc:true,fixedBaseline:true});
+  rememberPreflightFailureCount(0);showPreflightGuidance(true);
   preflightResult=result;
   $('videoCheckStatus').dataset.result='pass';
-  writeText('videoCheckStatus','性能测试通过 · '+s.width+' × '+s.height);$('enterWorld').hidden=false;$('enterWorld').disabled=false;
- }catch(e){console.error(e);showPreflightFailure();}
+  writeText('videoCheckStatus','性能测试通过 · '+s.width+' × '+s.height+' · 30 FPS');$('enterWorld').hidden=false;$('enterWorld').disabled=false;
+ }catch(e){console.error(e);rememberPreflightFailureCount(preflightFailures+1);showPreflightFailure();}
  finally{preflightBusy=false;$('join').disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}
 }
 $('videoCheckRetry').onclick=checkVideoBeforeJoin;

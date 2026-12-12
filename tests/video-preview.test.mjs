@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions,formatFlightDistance,linkQualityDisplay} from '../public/video-preview.mjs';
+import {normalizeVideoSettings,defaults,normalizeGrade,gradeDefaults,nextBalance,normalizePresentation,formatStationDistance,formatSignalTelemetry,videoDimensions,formatFlightDistance,linkQualityDisplay,VIDEO_BASELINE,fitVideoViewport} from '../public/video-preview.mjs';
 test('video settings default, bounds and invalid input',()=>{
  assert.deepEqual(normalizeVideoSettings(),{...defaults});
  const s=normalizeVideoSettings({enabled:false,bitrate:99,fps:99,delay:-5,freeze:101,blocks:-1,blackout:'bad',vary:true});
@@ -103,7 +103,7 @@ test('codec resolution is independent from render and damage canvas dimensions',
  assert.match(v,/createLinkModel\(w,h\)/);
  assert.match(v,/if\(stage\.width!==codecW\|\|stage\.height!==codecH\)/);
  assert.match(v,/readyAt:performance\.now\(\)/);
- const c=JSON.parse(read('presentation.json')).video;assert.equal(c.autoResolution,true);assert.equal(c.maxWidth,1920);assert.equal(c.maxHeight,1080);
+ const c=JSON.parse(read('presentation.json')).video;assert.equal(c.autoResolution,false);assert.equal(c.maxWidth,1280);assert.equal(c.maxHeight,720);
 });
 
 test('compact HUD shows station distance and five-bar LQ',()=>{
@@ -113,4 +113,17 @@ test('compact HUD shows station distance and five-bar LQ',()=>{
  assert.deepEqual(linkQualityDisplay({mode:'avc',gameQuality:0}),{text:'LQ 0%',bars:0});
  assert.deepEqual(linkQualityDisplay({mode:'avc',gameQuality:1}),{text:'LQ 100%',bars:5});
  assert.deepEqual(linkQualityDisplay({mode:'failed',gameQuality:.73}),{text:'LQ —',bars:0});
+});
+
+test('fixed sampling baseline is independent of fitted viewport',()=>{
+ assert.deepEqual(VIDEO_BASELINE,{width:1280,height:720,fps:30});
+ assert.deepEqual(fitVideoViewport(1920,1080),{width:1920,height:1080,left:0,top:0});
+ assert.deepEqual(fitVideoViewport(2560,1080),{width:1920,height:1080,left:320,top:0});
+ assert.deepEqual(fitVideoViewport(800,600),{width:800,height:450,left:0,top:75});
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8'),main=read('public/main.mjs'),preview=read('public/video-preview.mjs');
+ assert.match(main,/const renderLimit=VIDEO_BASELINE\.fps/);
+ assert.match(main,/renderer\.setSize\(\.\.\.displaySize\(\),false\)/);
+ assert.match(main,/function displaySize\(\)\{return \[VIDEO_BASELINE\.width,VIDEO_BASELINE\.height\]/);
+ assert.match(main,/fixedBaseline:true/);
+ assert.match(preview,/const \{width:cw,height:ch\}=fixed\?VIDEO_BASELINE/);
 });

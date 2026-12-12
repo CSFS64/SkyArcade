@@ -21,7 +21,7 @@ test('menu pages share one media pair and entry is gated',()=>{
  const html=read('public/index.html'),main=read('public/main.mjs'),server=read('server.mjs');
  for(const id of ['videoPreflight','enterWorld','flightPreparation','menuBackground','menuMusic','menuVolume','menuMute','videoCheckHint'])assert.ok(html.includes('id="'+id+'"'),id);
  assert.match(html,/id="flightPreparation" hidden/);assert.match(html,/id="enterWorld"[^>]*disabled hidden/);
- assert.match(html,/请按照显卡加速教程操作，随后重新测试。/);
+ assert.match(html,/请按如下步骤开启浏览器硬件加速，随后重新测试。/);
  assert.doesNotMatch(main,/menuMedia\.setTesting/);
  assert.match(html,/id="menuBackground" autoplay muted loop playsinline preload="auto"/);
  assert.match(html,/id="menuMusic" loop preload="auto"/);

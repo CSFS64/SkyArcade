@@ -185,3 +185,9 @@ dialog :focus-visible,#hudEditToolbar :focus-visible{outline:1px solid var(--ui-
 @media(max-width:600px){#overlay .menu-shell{margin-left:22px;max-height:calc(100dvh - 86px)}#overlay h1{font-size:clamp(40px,11vw,60px)}.menu-footer{left:22px}dialog form{padding:18px 16px}dialog label{grid-template-columns:1fr 1fr}.axis-settings{grid-template-columns:minmax(45px,1fr) minmax(55px,1fr) 36px 54px}}
 @media(max-height:480px){.menu-title-lockup{margin-bottom:16px}.menu-context{margin-bottom:8px}#overlay .menu-shell{max-height:calc(100dvh - 66px)}#overlay .menu-primary,#overlay .menu-secondary{min-height:34px}.menu-footer{bottom:8px}}
 @media(prefers-reduced-motion:reduce){#menuBackground{display:none}#overlay *,#flightLoading,#flightLoading *,dialog[open],#hudEditToolbar{animation-duration:1ms!important;transition-duration:1ms!important}}
+
+/* Fixed game viewport: no stretching or extra field of view; menus remain full-screen. */
+html,body{background:#000}
+#videoPreflight .video-baseline{margin:0 0 5px;color:var(--ui-cyan);font:12px/1.5 monospace;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
+#videoPreflight .video-baseline span{color:var(--ui-red)}
+#videoResizeHint{font:13px/1.55 system-ui;color:var(--ui-yellow);margin:-6px 0 12px;text-shadow:0 1px 3px #000}

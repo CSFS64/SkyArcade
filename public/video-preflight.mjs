@@ -1,14 +1,9 @@
 // Browser-local generic AVC compatibility and resolution test. Uses synthetic pixels only.
-import {videoDimensions} from './video-preview.mjs';
-export function candidateSizes(w,h,settings){
- const bounds=videoDimensions(w,h,settings.maxWidth,settings.maxHeight);
- const tiers=settings.autoResolution?[[1920,1080],[1280,720],[960,540],[640,360]]:[[bounds.width,bounds.height]];
- const seen=new Set(),out=[];
- for(const [x,y] of tiers){
-  const size=videoDimensions(bounds.width,bounds.height,x,y),key=size.width+'x'+size.height;
-  if(!seen.has(key)){seen.add(key);out.push(size);}
- }
- return out;
+import {VIDEO_BASELINE} from './video-preview.mjs';
+export function candidateSizes(){return [{width:VIDEO_BASELINE.width,height:VIDEO_BASELINE.height}];}
+export function preflightGuidance(passed,failures=0){
+ return {hint:passed?'为达到最佳性能，请按照如下步骤确认开启浏览器硬件加速。':'请按如下步骤开启浏览器硬件加速，随后重新测试。',
+  resizeHint:!passed&&failures>=2?'仍未通过？可以尝试缩小窗口后重新测试，这可能有助于降低显示负载，但画面显示面积会缩小。采样分辨率保持不变。':''};
 }
 const PROBE_MS=1400;
 export function usableSample(s,fps){
@@ -16,7 +11,7 @@ export function usableSample(s,fps){
  return s.decoded>=minFrames&&s.decoded>=Math.ceil(s.sent*.85)&&s.p90<=180&&s.mean<=120;
 }
 // A successful real AVC round-trip is required; slow/off/unsupported are not admission.
-export function canEnterWorld(result){return result?.status==='pass'&&Number.isFinite(result.sample?.width)&&Number.isFinite(result.sample?.height)&&result.sample.width>=2&&result.sample.height>=2;}
+export function canEnterWorld(result){return result?.status==='pass'&&result.sample?.width===VIDEO_BASELINE.width&&result.sample?.height===VIDEO_BASELINE.height;}
 export function tutorialPath(ua='',brave=false){
  const mobile=/Android|iPhone|iPad|iPod/i.test(ua);
  let section='general';
@@ -97,13 +92,13 @@ export async function runVideoPreflight({w,h,settings,fps,renderer,onProgress=()
  if(!env.isSecureContext)return {status:'unsupported',gpu,reason:'当前页面不是安全上下文，需要 HTTPS 或本机地址。'};
  if(!env.VideoFrame||!env.Worker)return {status:'unsupported',gpu,reason:'浏览器缺少 VideoFrame 或 Worker 支持。'};
  const attempts=[];let working=null;
- for(const size of candidateSizes(w,h,settings)){
+ for(const size of candidateSizes()){
   onProgress(size);
   let sample;
-  try{sample=await probe(size,fps,settings.bitrate)}catch(e){sample={...size,sent:0,decoded:0,p90:Infinity,mean:Infinity,reason:String(e.message||e)}}
+  try{sample=await probe(size,VIDEO_BASELINE.fps,settings.bitrate)}catch(e){sample={...size,sent:0,decoded:0,p90:Infinity,mean:Infinity,reason:String(e.message||e)}}
   attempts.push(sample);
   if(!sample.reason&&sample.decoded>0)working=sample;
-  if(!sample.reason&&usableSample(sample,fps))return {status:'pass',gpu,sample,attempts};
+  if(!sample.reason&&usableSample(sample,VIDEO_BASELINE.fps))return {status:'pass',gpu,sample,attempts};
  }
  return working?{status:'slow',gpu,sample:working,attempts,reason:'实际编解码可以运行，但处理速度不足。'}:{status:'unsupported',gpu,attempts,reason:attempts.at(-1)?.reason||'未能完成 AVC 编码和解码测试。'};
 }
