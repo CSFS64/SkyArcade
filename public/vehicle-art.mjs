@@ -14,5 +14,5 @@ export const VEHICLE_ART=Object.freeze([
  sketch('man-tgx','MAN TGX 2010 V8',6.2,'34ce748d9a4b4de7b035cfe5cb97f5d1','man-tgx-2010-v8-high-detail-semi-truck','DevPoly3D','truck')
 ]);
 export const vehicleURL=a=>'/assets/models/vehicles/'+a.id+'.glb';
-export const VEHICLE_LIMIT=12;
+export const VEHICLE_LIMIT=36;
 export const VEHICLE_SOURCE_TRIANGLES=24000;
