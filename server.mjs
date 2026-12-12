@@ -61,7 +61,7 @@ routes['/game-video-quality.mjs']=['public/game-video-quality.mjs','text/javascr
 routes['/video-preflight.mjs']=['public/video-preflight.mjs','text/javascript; charset=utf-8'];
 routes['/hardware-acceleration.html']=['public/hardware-acceleration.html','text/html; charset=utf-8'];
 routes['/menu-media.mjs']=['public/menu-media.mjs','text/javascript; charset=utf-8'];
-const menuMediaRoutes={'/menu-media/background.mp4':['public/assets/menu/MenuPage_Background.mp4','video/mp4'],'/menu-media/music.mp3':['public/assets/menu/Closer [LvUsP58IkWU].mp3','audio/mpeg']};
+const menuMediaRoutes={'/menu-media/background.mp4':['public/assets/menu/MenuPage_Background.mp4','video/mp4'],'/menu-media/music.mp3':['public/assets/menu/Closer [LvUsP58IkWU].mp3','audio/mpeg'],'/menu-media/takeoff.mp4':['public/assets/menu/Takeoff.mp4','video/mp4']};
 function toPose(v){const a=v.pitch/2,b=-v.heading/2,c=-v.bank/2, s1=Math.sin(a),s2=Math.sin(b),s3=Math.sin(c),c1=Math.cos(a),c2=Math.cos(b),c3=Math.cos(c);return {...v,qx:s1*c2*c3+c1*s2*s3,qy:c1*s2*c3-s1*c2*s3,qz:c1*c2*s3-s1*s2*c3,qw:c1*c2*c3+s1*s2*s3};}
 const save=db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?');
 function storePose(p,v){save.run(v.x,v.y,v.z,v.qx,v.qy,v.qz,v.qw,p.id);p=lookup.get(p.token);mark(p);return p;}

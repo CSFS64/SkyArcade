@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parseMediaRange} from '../menu-media-http.mjs';
-import {normalizeMenuAudio,installMenuMedia} from '../public/menu-media.mjs';
+import {normalizeMenuAudio,installMenuMedia,createTakeoffMedia,takeoffTailGain,TAKEOFF_MIN_SECONDS,TAKEOFF_PREPARE_SECONDS} from '../public/menu-media.mjs';
 test('media ranges support sequential streaming, suffix and invalid ranges',()=>{
  assert.equal(parseMediaRange(undefined,100),null);
  assert.deepEqual(parseMediaRange('bytes=10-19',100),{start:10,end:19});
@@ -69,7 +69,7 @@ test('menu video is not shaded and the launch sequence uses a real displayed fra
  assert.doesNotMatch(html,/class="menu-(shade|brand|version)"/);
  assert.match(css,/#menuBackground\{[^}]*filter:none;opacity:1/);
  assert.match(html,/id="flightLoading" hidden/);
- assert.match(main,/await menuMedia\.fadeTo\(0/);
+ assert.match(main,/menuMedia\.fadeTo\(0/);
  assert.match(main,/if\(videoPreview\.signalStatus\(\)\.hasFrame\)return true/);
  assert.match(main,/loader\.classList\.add\('launch-reveal'\)/);
  assert.match(main,/finally\{\s*loader\.hidden=true/);
@@ -118,4 +118,38 @@ test('performance page has plain-language status and matching tutorial link',()=
  assert.match(html,/id="videoCheckHelp"[^>]*>浏览器硬件加速教程<\/a>/);
  assert.match(main,/writeText\('videoCheckStatus','性能测试通过'\)/);
  assert.match(css,/#endRestart\{position:fixed;right:max\(6px,env\(safe-area-inset-right\)\);bottom:max\(6px,env\(safe-area-inset-bottom\)\)/);
+});
+
+test('takeoff timeline uses actual media time and retains remaining audio tail',async()=>{
+ assert.equal(TAKEOFF_MIN_SECONDS,10);assert.equal(TAKEOFF_PREPARE_SECONDS,9.25);
+ assert.equal(takeoffTailGain(10,10,12.25),1);
+ assert.equal(takeoffTailGain(11.125,10,12.25),.5);
+ assert.equal(takeoffTailGain(12.25,10,12.25),0);
+ let clock=0,waits=0;
+ const video={currentTime:0,duration:12.25,volume:1,muted:false,paused:true,ended:false,error:null,play(){this.paused=false;return Promise.resolve()},pause(){this.paused=true}};
+ const c=createTakeoffMedia(video,{now:()=>clock,wait:async ms=>{clock+=ms;waits++;video.currentTime+=.25}});
+ assert.equal(await c.start(),true);assert.equal(video.volume,1);
+ assert.equal(await c.waitUntil(10),true);assert.equal(video.currentTime,10);assert.equal(waits,40);
+ c.stop();assert.equal(video.paused,true);assert.equal(video.currentTime,0);
+});
+test('takeoff handles playback rejection, short media and stalled playback',async()=>{
+ let clock=0;
+ const video={currentTime:0,duration:8,volume:1,muted:false,ended:false,error:null,play(){return Promise.reject(Error('unavailable'))},pause(){}};
+ const c=createTakeoffMedia(video,{now:()=>clock,wait:async ms=>{clock+=ms},stallMs:80});
+ assert.equal(await c.start(),false);
+ video.play=()=>Promise.resolve();assert.equal(await c.start(),true);
+ assert.equal(await c.waitUntil(10),false);
+ video.duration=12.25;assert.equal(await c.waitUntil(10),false);
+ c.stop();
+});
+test('takeoff media route and cinematic gate preserve resume and first-frame requirements',()=>{
+ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const html=read('public/index.html'),main=read('public/main.mjs'),server=read('server.mjs'),css=read('public/style.css');
+ assert.match(html,/id="takeoffVideo" playsinline preload="metadata"[^>]*src="\/menu-media\/takeoff\.mp4"/);
+ assert.match(server,/public\/assets\/menu\/Takeoff\.mp4/);
+ assert.match(main,/const wantsFilm=!joined\|\|needsRestart/);
+ assert.match(main,/takeoffMedia\.waitUntil\(TAKEOFF_MIN_SECONDS\)/);
+ assert.match(main,/if\(!frameReady\)throw/);
+ assert.match(main,/takeoffMedia\.fadeTail\(\)/);
+ assert.match(css,/animation:takeoff-dissolve \.72s/);
 });
