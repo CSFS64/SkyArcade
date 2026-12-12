@@ -5,7 +5,7 @@ import { tileMesh, visibleTiles, tileURL } from './world-pack.mjs';
 // current 9x9 tile window; custom textures are released when the tile leaves it.
 export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,surfaces={},grass=null,buildingArt=[],yardArt=[]){
  const loader=new THREE.TextureLoader(),loaded=new Map(),pending=new Map();let wanted=new Map(),queue=[],lastCenter='',disposed=false,failures=0;
- const countryside=makeCountryside(scene,world,surfaces,buildingArt,yardArt),cover=makeGroundCover(scene,world,grass);
+ const countryside=makeCountryside(scene,world,surfaces,buildingArt,yardArt,weather),cover=makeGroundCover(scene,world,grass);
  // A single background worker keeps texture generation off the render thread.
  let worker=null,serial=0;const jobs=new Map();
  function stopArt(reason){worker?.terminate();worker=null;for(const j of jobs.values()){clearTimeout(j.timer);j.reject(Error(reason));}jobs.clear();}
@@ -59,9 +59,10 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
  roughnessFactor=mix(roughnessFactor,.77,materialWeights.g);
  roughnessFactor=clamp(roughnessFactor+.10*materialWeights.b-.12*texture2D(groundDetail,tileWorld.xz/28.0).r,.66,1.0);`).replace('#include <normal_fragment_maps>',`vec3 baseNormalAA=normal;
 #include <normal_fragment_maps>
-normal=normalize(mix(baseNormalAA,normal,1.0-smoothstep(280.0,1700.0,length(vViewPosition))));`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+float normalRoad=texture2D(surfaceMask,surfaceUV).g;
+ normal=normalize(mix(baseNormalAA,normal,(1.0-smoothstep(280.0,1700.0,length(vViewPosition)))*(1.0-.76*normalRoad)));`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
  // Interpolated cloud shade calculated in the vertex stage.
- reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v3-aa';return m;};
+ reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v4-aa';return m;};
  const key=t=>`${t.x},${t.z}`;
  function drop(k){const e=loaded.get(k);if(!e)return;forest.drop(k);countryside.drop(k);scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();e.tex?.dispose();e.maskTex?.dispose();loaded.delete(k);}
  function build(t){const data=tileMesh(world,t.x,t.z,t.lod),g=new THREE.BufferGeometry();for(const [name,values,size] of [['position',data.positions,3],['normal',data.normals,3],['color',data.colors,3],['uv',data.uv,2]])g.setAttribute(name,new THREE.Float32BufferAttribute(values,size));g.setIndex(data.indices);g.computeBoundingSphere();const m=material(),mesh=new THREE.Mesh(g,m);mesh.receiveShadow=true;mesh.castShadow=t.lod<=1;mesh.position.set(t.x*world.tileSize,0,t.z*world.tileSize);return {mesh,t};}
