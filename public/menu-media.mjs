@@ -65,3 +65,53 @@ export function installMenuMedia(doc=document,store=null){
 }
 // The small module is also loaded directly by the HTML, before main.mjs.
 if(typeof document!=='undefined'&&document.getElementById('menuBackground'))installMenuMedia();
+
+/* Cinematic playback is clocked by the media itself, not the loading timer. */
+export const TAKEOFF_MIN_SECONDS=10;
+export const TAKEOFF_PREPARE_SECONDS=9.25;
+export function takeoffTailGain(time,start,end){
+ if(!Number.isFinite(end)||end<=start)return 0;
+ return Math.max(0,Math.min(1,(end-time)/(end-start)));
+}
+export function createTakeoffMedia(video,{now=()=>performance.now(),wait=ms=>new Promise(r=>setTimeout(r,ms)),stallMs=10000}={}){
+ let generation=0,tailTimer=null;
+ function stop(){
+  generation++;if(tailTimer!==null)clearInterval(tailTimer);tailTimer=null;
+  video.pause();try{video.currentTime=0;}catch{}video.volume=1;video.muted=false;
+ }
+ // Called synchronously in the Takeoff button's activation handler.
+ function start(){
+  stop();const g=generation;
+  let play;try{play=video.play();}catch{return Promise.resolve(false);}
+  return new Promise(resolve=>{
+   let done=false;const finish=ok=>{if(done)return;done=true;clearTimeout(timer);if(!ok&&g===generation)stop();resolve(ok&&g===generation);};
+   const timer=setTimeout(()=>finish(false),6000);
+   Promise.resolve(play).then(()=>finish(true),()=>finish(false));
+  });
+ }
+ async function waitUntil(seconds){
+  const g=generation;let last=video.currentTime,changed=now();
+  for(;;){
+   if(g!==generation||video.error)return false;
+   if(video.currentTime>=seconds)return true;
+   if(video.ended||(Number.isFinite(video.duration)&&video.duration<seconds))return false;
+   if(video.currentTime>last+.005){last=video.currentTime;changed=now();}
+   if(now()-changed>=stallMs)return false;
+   await wait(40);
+  }
+ }
+ function fadeTail(){
+  const g=generation,start=video.currentTime,end=video.duration;
+  if(video.ended||!Number.isFinite(end)||end<=start){stop();return;}
+  if(tailTimer!==null)clearInterval(tailTimer);
+  let last=start,changed=now();
+  const tick=()=>{
+   if(g!==generation)return;
+   if(video.currentTime>last+.005){last=video.currentTime;changed=now();}
+   video.volume=takeoffTailGain(video.currentTime,start,end);
+   if(video.ended||video.error||video.currentTime>=end||now()-changed>=stallMs)stop();
+  };
+  tailTimer=setInterval(tick,25);tick();
+ }
+ return {start,waitUntil,fadeTail,stop};
+}
