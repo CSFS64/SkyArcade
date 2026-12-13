@@ -105,7 +105,7 @@ test('Blender kit settlement buildings: catalogue sizes, footprints, per-asset m
   .replace("'./settlement-catalog.mjs'",JSON.stringify(new URL('../public/settlement-catalog.mjs',import.meta.url).href))
   .replace("'./village-visual.mjs'",JSON.stringify(new URL('../public/village-visual.mjs',import.meta.url).href));
  const {makeSettlementArt}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
- const lib=makeSettlementArt({},gltf.scene),kitIds=['sa-shed','sa-kitchen','sa-villa','sa-shop','sa-council','sa-clinic','sa-school','sa-club','sa-panel5','sa-panel5s','sa-panel9'];
+ const lib=makeSettlementArt({},gltf.scene),kitIds=SETTLEMENT_ASSETS.map(a=>a.id); // every settlement building is Blender-built now
  const owned=new Set();
  for(const spec of SETTLEMENT_ASSETS){
   const a=lib.get(spec.id);assert.ok(a,spec.id);assert.equal(!!a.kit,kitIds.includes(spec.id),spec.id+' source');
