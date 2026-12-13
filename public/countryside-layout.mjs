@@ -1,4 +1,5 @@
 import {BUILDING_ASSETS} from './building-assets.mjs';
+import {SETTLEMENT_BY_ID,isPaved,isHomestead} from './settlement-catalog.mjs';
 // Art direction for a fictional temperate landscape. No geographic data.
 import { elevation, vegetation } from './world-pack.mjs';
 export const clamp01=v=>Math.max(0,Math.min(1,v));
@@ -20,30 +21,76 @@ export function shelterAt(p,x,z,field=fieldAt(p,x,z),h=elevation(p,x,z)){
  const bank=(1-smooth(clamp01((h-5)/15)))*.64*smooth(clamp01((h-3)/4));
  return Math.max(line,bank);
 }
-// Seeded decorative art: size and silhouette are continuous parameters, not prefab villages.
+// Settlement layout after the post-war Eastern European pattern (fictional, seeded; no real places):
+// street villages whose homestead strips run back from the street (house at the street, summer
+// kitchen and barn behind, orchard, then long vegetable strips; neighbouring rows meet back to back),
+// a centre with church, school, club, council and shops, and a collective-farm yard on the outskirts.
+// Small towns add a panel-block micro-district, apartment blocks on the main street, a clinic, an
+// industrial edge with a grain elevator, and denser private plots. Same outputs as before.
+const TYPE_SPEC=Object.freeze({
+ farmstead:{half:[50,95],extra:0,plotW:[32,44],plotD:[55,85],street:[3,3.8],villa:.08,setback:[4,8],farm:0},
+ village:{half:[230,380],extra:1,plotW:[20,30],plotD:[70,110],street:[4.2,5.5],villa:.10,setback:[3,7],farm:.7},
+ large:{half:[330,440],extra:2,plotW:[19,28],plotD:[65,100],street:[5,6.5],villa:.14,setback:[3,6],farm:.85},
+ town:{half:[360,450],extra:2,plotW:[15,22],plotD:[42,62],street:[6.5,8],villa:.20,setback:[3,5],farm:.45}
+});
+const CENTRE=Object.freeze({
+ farmstead:[],
+ village:['sa-shop','sa-church','sa-club'],
+ large:['sa-church','sa-school','sa-club','sa-shop','sa-council','sa-shop'],
+ town:['sa-church','sa-school','sa-club','sa-shop','sa-council','sa-clinic','sa-shop','sa-shop']
+});
+export function settlementType(p,tx,tz){
+ const k=p.seed+190,r=hash(tx,tz,k+15);
+ return r<.14?'farmstead':r<.60?'village':r<.83?'large':'town';
+}
 export function villageForTile(p,tx,tz){
  if(p.generator!=='fictional-rolling-v1'||p.tiles?.[`${tx},${tz}`]?.albedo||p.tiles?.[`${tx},${tz}`]?.vegetation)return null;
  const s=p.tileSize,k=p.seed+190,R=(i,j=0)=>hash(tx*37+i*17,tz*43+j*29,k+101+i),r=hash(tx,tz,k+15);
  if(s<1000||hash(tx,tz,k)>.58)return null;
- const type=r<.18?'farmstead':r<.56?'ribbon':r<.87?'village':'town';
- const half=Math.min(55+260*r+45*R(1),s*.23);
- const laneWidth=3+3.8*r+R(2);
- const n=type==='farmstead'?1:type==='ribbon'?(R(3)<.22?2:1):type==='village'?(R(3)<.25?3:2):3+(R(3)>.65?1:0);
- const rows=[{offset:0,start:-half,end:half,width:laneWidth,wave:0,phase:0,skew:0,depth:26+13*R(4)}];
- for(let i=1;i<n;i++){
-  const sign=i===1?(R(5)<.5?-1:1):i===2?-Math.sign(rows[1].offset):Math.sign(rows[1].offset);
-  const outer=i===3?Math.abs(rows[1].offset):0;
-  const offset=sign*(outer+68+32*R(6,i));
-  rows.push({offset,start:-half*(.55+.37*R(7,i)),end:half*(.55+.37*R(8,i)),width:3.3+2.3*R(9,i),wave:5+8*R(10,i),phase:Math.PI*2*R(11,i),skew:(R(19,i)-.5)*22,depth:24+14*R(12,i)});
+ const type=settlementType(p,tx,tz),S=TYPE_SPEC[type],lerp=(a,t)=>a[0]+(a[1]-a[0])*t;
+ const half=Math.min(lerp(S.half,R(1)),s*.23),laneWidth=lerp(S.street,R(2)),meanDepth=lerp(S.plotD,.5);
+ // Streets. Parallel residential streets sit two plot depths apart so the gardens meet back to back.
+ const rows=[{offset:0,start:-half,end:half,width:laneWidth,wave:0,phase:0,skew:0,depth:S.plotD[1],role:'street',main:true}];
+ const spacing=2*meanDepth+lerp(S.street,.3)+6,microSide=R(5)<.5?-1:1;
+ const extra=type==='village'?(R(3)<.45?1:0):S.extra;
+ let microOffset=0;
+ if(type==='town'){
+  microOffset=microSide*(S.plotD[0]+62+18*R(6));
+  rows.push({offset:microOffset,start:-half*(.42+.2*R(7)),end:half*(.42+.2*R(8)),width:7,wave:0,phase:0,skew:(R(19)-.5)*8,depth:70,role:'micro'});
+ }
+ for(let i=1;i<=extra;i++){
+  const sign=type==='town'?-microSide:(i%2?(R(5,i)<.5?-1:1):0),side=sign||-Math.sign(rows[1]?.offset||1);
+  const level=type==='town'?i:Math.ceil(i/2);
+  rows.push({offset:side*level*spacing,start:-half*(.55+.37*R(7,i)),end:half*(.55+.37*R(8,i)),width:lerp(S.street,.15)*.85,wave:3+5*R(10,i),phase:Math.PI*2*R(11,i),skew:(R(19,i)-.5)*16,depth:S.plotD[1],role:'street'});
+ }
+ // Collective-farm yard beyond the gardens, and a town's industrial edge with the grain elevator.
+ const outer=side=>Math.max(0,...rows.filter(q=>Math.sign(q.offset)===side||q.offset===0).map(q=>Math.abs(q.offset)));
+ if(S.farm&&R(20)<S.farm){
+  const side=type==='town'?-microSide:(R(21)<.5?-1:1),u0=(R(22)<.5?-1:1)*half*(.25+.35*R(23)),len=150+90*R(24);
+  rows.push({offset:side*(outer(side)+meanDepth+85),start:u0-len/2,end:u0+len/2,width:4.2,wave:0,phase:0,skew:0,depth:95,role:'farm'});
+ }
+ if(type==='town'){
+  const u0=(R(25)<.5?-1:1)*half*(.3+.3*R(26)),len=170+70*R(27);
+  rows.push({offset:microSide*(Math.abs(microOffset)+125),start:u0-len/2,end:u0+len/2,width:6,wave:0,phase:0,skew:0,depth:60,role:'industry'});
  }
  rows.sort((a,b)=>a.offset-b.offset);
- const lanes=rows.map(q=>q.offset),spread=Math.max(...lanes.map(Math.abs))+65;
+ const lanes=rows.map(q=>q.offset),spread=Math.max(...rows.map(q=>Math.abs(q.offset)+q.depth))+20;
  const bend=5+23*R(13),phase=Math.PI*2*R(14),bend2=3+11*R(15);
  const curve=u=>bend*Math.sin(u/half*Math.PI*.8+phase)+bend2*Math.sin(u/half*Math.PI*1.6+phase*.5);
  const rowAt=(row,u)=>row.offset+row.wave*Math.sin(u/half*Math.PI+row.phase)+row.skew*u/half;
- const commonStart=Math.max(...rows.map(row=>row.start)),commonEnd=Math.min(...rows.map(row=>row.end));
- const cross=n===1?[]:[commonStart+(commonEnd-commonStart)*(.12+.20*R(16))];
- if(n>1&&R(17)>.26)cross.push(commonStart+(commonEnd-commonStart)*(.67+.22*R(18)));
+ const homeRows=rows.filter(q=>q.role==='street'||q.role==='micro');
+ const commonStart=Math.max(...homeRows.map(row=>row.start)),commonEnd=Math.min(...homeRows.map(row=>row.end));
+ const cross=[],crossSpans=[],homeLo=Math.min(...homeRows.map(q=>q.offset)),homeHi=Math.max(...homeRows.map(q=>q.offset));
+ if(homeRows.length>1){
+  const count=type==='town'?3:type==='large'?2:1+(R(17)>.3?1:0);
+  for(let c=0;c<count;c++)cross.push(commonStart+(commonEnd-commonStart)*((c+.5+(R(16,c)-.5)*.5)/count));
+ }else if(type!=='farmstead')cross.push((R(16)-.5)*half*.6);
+ for(const u of cross)crossSpans.push({u,lo:homeLo,hi:homeHi});
+ // Lanes out to the farm yard and the industrial edge start at the main street.
+ for(const row of rows)if(row.role==='farm'||row.role==='industry'){const u=(row.start+row.end)/2;cross.push(u);crossSpans.push({u,lo:Math.min(0,row.offset),hi:Math.max(0,row.offset)});}
+ cross.sort((a,b)=>a-b);crossSpans.sort((a,b)=>a.u-b.u);
+ const centreU=type==='farmstead'?Infinity:crossSpans.filter(c=>c.lo<=0&&c.hi>=0&&c.hi-c.lo<=homeHi-homeLo+1).map(c=>c.u).reduce((best,c)=>Math.abs(c)<Math.abs(best)?c:best,cross[0]??0);
+ const centreHalf=type==='town'?115:type==='large'?90:55;
  for(let a=0;a<10;a++){
   const x=(tx+.35+.30*hash(tx+a*31,tz,k+1))*s,z=(tz+.35+.30*hash(tx,tz+a*31,k+2))*s;
   const angle=(hash(tx+a,tz,k+3)-.5)*Math.PI,co=Math.cos(angle),si=Math.sin(angle);
@@ -52,46 +99,109 @@ export function villageForTile(p,tx,tz){
   if(samples.some(q=>q.x<=tx*s+12||q.x>=(tx+1)*s-12||q.z<=tz*s+12||q.z>=(tz+1)*s-12))continue;
   const heights=samples.map(q=>elevation(p,q.x,q.z));
   if(Math.min(...heights)<15||Math.max(...heights)-Math.min(...heights)>42||vegetation(p,x,z)>.53)continue;
-  const homes=[],lots=[],lotGroups=rows.map(()=>[[],[]]);
+  const homes=[],lots=[],lotGroups=rows.map(()=>[[],[]]),gardenTrees=[];
+  const inside=q=>q.x>tx*s+12&&q.x<(tx+1)*s-12&&q.z>tz*s+12&&q.z<(tz+1)*s-12;
+  const tree=(u,v,height,seed)=>{const q=point(u,v);if(!inside(q)||elevation(p,q.x,q.z)<14||gardenTrees.some(t=>Math.abs(t.x-q.x)<4.5&&Math.abs(t.z-q.z)<4.5))return;if(homes.some(h=>Math.abs(h.u-u)<h.w/2+2.5&&Math.abs(h.v-v)<h.d/2+2.5))return;gardenTrees.push({...q,height,r:hash(Math.round(u*7),Math.round(v*7),k+41+seed),s:hash(Math.round(v*7),Math.round(u*7),k+42+seed)});};
+  const yawAt=(row,u,side,jitter)=>-angle-Math.atan((curve(u+1)-curve(u-1)+rowAt(row,u+1)-rowAt(row,u-1))/2)+(side<0?Math.PI:0)+jitter;
+  // Place one building. w/d: footprint along/away from the street; perp turns a block end-on to the street.
+  function place(li,side,u,asset,{kind,setback,lotW,lotD,perp=false,jitter=0,slope=3.5,style,seed}){
+   const row=rows[li],w=perp?asset.depth:asset.width,d=perp?asset.width:asset.depth;
+   const street=rowAt(row,u),v=street+side*(row.width/2+setback+d/2),q=point(u,v);
+   if(!inside(q))return null;
+   const corners=[point(u-w/2,v-d/2),point(u+w/2,v-d/2),point(u-w/2,v+d/2),point(u+w/2,v+d/2)].map(c=>elevation(p,c.x,c.z));
+   if(elevation(p,q.x,q.z)<14||Math.max(...corners)-Math.min(...corners)>slope)return null;
+   if(homes.some(h=>Math.abs(h.u-u)<(h.w+w)/2+1.5&&Math.abs(h.v-v)<(h.d+d)/2+1.5))return null;
+   if(crossSpans.some(c=>Math.abs(c.u-u)<w/2+4&&Math.min(street,v)<c.hi+1&&Math.max(street,v)>c.lo-1))return null;
+   const home={...q,u,v,w,d,h:asset.height,kind,assetId:asset.id,angle:yawAt(row,u,side,jitter)+(perp?Math.PI/2:0),roof:R(30,seed),shed:false,tint:.86+.14*R(37,seed)};
+   homes.push(home);
+   const neighbor=rows[li+side],available=neighbor?Math.abs(rowAt(neighbor,u)-street)*.5-row.width*.5-2:lotD;
+   const depth=Math.max(setback+d+2,Math.min(available,lotD));
+   const lot={u,v,row:street,side,width:lotW,depth,kind,setback,front:street+side*row.width/2,style,houseDepth:d,houseWidth:w,rowIndex:li};
+   lots.push(lot);lotGroups[li][side===1?1:0].push(lot);
+   return {home,lot};
+  }
+  // Licensed apartment models are mixed with the procedural panel blocks for variety.
+  const houses=BUILDING_ASSETS.filter(b=>b.kind==='house'),licensedFlats=BUILDING_ASSETS.filter(b=>b.kind==='apartment');
+  const flat=(j,tall)=>{const q=R(31,j);if(tall&&q<.3)return SETTLEMENT_BY_ID['sa-panel9'];if(q<.62)return SETTLEMENT_BY_ID[R(32,j)<.45?'sa-panel5s':'sa-panel5'];return licensedFlats[Math.min(licensedFlats.length-1,Math.floor(R(32,j)*licensedFlats.length))]||SETTLEMENT_BY_ID['sa-panel5'];};
+  const mixBrick=.32+.37*R(22),mixWood=.13+.19*R(23);
+  const centreQueue={'-1':[],'1':[]};CENTRE[type].forEach((id,i)=>centreQueue[i%2?-1:1].push(SETTLEMENT_BY_ID[id]));
   for(let li=0;li<rows.length;li++)for(const side of [-1,1]){
-   const row=rows[li],apartmentRow=type==='town'&&row.offset===0;
-   let cursor=row.start+9+12*R(20,li*3+side),i=0;
-   const density=.73+.25*R(21,li*3+side),mixBrick=.32+.37*R(22),mixWood=.13+.19*R(23);
-   while(cursor<row.end-12){
-    const j=i+li*101+side*211,h=R(30,j),apartment=apartmentRow&&R(31,j)<.62+.30*R(32);
-    const asset=apartment?BUILDING_ASSETS[3+(h>.56?1:0)]:BUILDING_ASSETS[h<mixBrick?0:h<mixBrick+mixWood?1:2];
-    const width=asset.width+(apartment?12:6)+14*R(33,j);
-    const u=cursor+width/2;cursor+=width;i++;
-    if(cursor>row.end-6||cross.some(c=>Math.abs(c-u)<width/2+7)||R(34,j)>density)continue;
-    const street=rowAt(row,u),setback=2.5+9.5*R(35,j),v=street+side*(row.width/2+setback+asset.depth/2);
-    const q=point(u,v),height=elevation(p,q.x,q.z);
-    const corners=[point(u-asset.width/2,v-asset.depth/2),point(u+asset.width/2,v-asset.depth/2),point(u-asset.width/2,v+asset.depth/2),point(u+asset.width/2,v+asset.depth/2)].map(c=>elevation(p,c.x,c.z));
-    if(height<14||Math.max(...corners)-Math.min(...corners)>3.5)continue;
-    const yaw=-angle-Math.atan((curve(u+1)-curve(u-1)+rowAt(row,u+1)-rowAt(row,u-1))/2)+(side<0?Math.PI:0)+(.5-R(36,j))*.15;
-    if(homes.some(h=>Math.abs(h.u-u)<(h.w+asset.width)/2+1&&Math.abs(h.v-v)<(h.d+asset.depth)/2+1))continue;
-    homes.push({...q,u,v,w:asset.width,d:asset.depth,h:asset.height,kind:asset.kind,assetId:asset.id,angle:yaw,roof:h,shed:false,tint:.86+.14*R(37,j)});
-    const front=street+side*row.width/2,neighbor=rows[li+side],available=neighbor?Math.abs(rowAt(neighbor,u)-street)*.5-row.width*.5-2:46;
-    const depth=Math.min(46,Math.max(setback+asset.depth+2,Math.min(available,setback+asset.depth+10+17*R(38,j))));
-    const lot={u,v,row:street,side,width,depth,kind:asset.kind,setback,front,style:R(39,j),houseDepth:asset.depth,houseWidth:asset.width,rowIndex:li};
-    lots.push(lot);lotGroups[li][side===1?1:0].push(lot);
+   const row=rows[li];let cursor=row.start+6+8*R(20,li*3+side),i=0;
+   while(cursor<row.end-8){
+    const j=i+li*101+side*211,h=R(30,j),style=R(39,j);i++;
+    if(row.role==='farm'||row.role==='industry'){
+     // Barns end-on to the farm lane on the far side; sheds, stores and the water tower opposite.
+     const farSide=Math.sign(row.offset)||1,list=row.role==='farm'?(side===farSide?['sa-barn','sa-barn','sa-barn','sa-barn','sa-barn']:['sa-hangar','sa-store','sa-tower','sa-store','sa-hangar']):(side===farSide?(i===1?['sa-elevator']:['sa-store','sa-store','sa-hangar']):['sa-hangar','sa-store','sa-hangar','sa-tower']);
+     const asset=SETTLEMENT_BY_ID[list[row.role==='industry'&&side===farSide?(i-1)%list.length:(i-1)%list.length]],perp=asset.id==='sa-barn'||asset.id==='sa-store'&&row.role==='farm';
+     const w=perp?asset.depth:asset.width,u=cursor+w/2;cursor+=w+10+10*R(33,j);
+     if(u+w/2>row.end)break;
+     place(li,side,u,asset,{kind:asset.kind,setback:6+4*R(35,j),lotW:w+10,lotD:(perp?asset.width:asset.depth)+20,perp,slope:4.5,style,seed:j});
+     continue;
+    }
+    if(row.role==='micro'){
+     // Free-standing blocks in greenery: five-storey blocks, some nine-storey ones, end-on or parallel.
+     const asset=flat(j,true),perp=R(34,j)<.5;
+     const w=perp?asset.depth:asset.width,u=cursor+w/2;cursor+=w+18+16*R(33,j);
+     if(u+w/2>row.end)break;
+     const placed=place(li,side,u,asset,{kind:'apartment',setback:8+10*R(35,j),lotW:w+16,lotD:70,perp,slope:5,style,seed:j});
+     if(placed)for(let t=0;t<3;t++)tree(u+(R(40,j*3+t)-.5)*(w+12),placed.home.v+side*(placed.home.d/2+6+8*R(41,j*3+t)),8+5*R(42,j*3+t),j*3+t);
+     continue;
+    }
+    // Street: the centre gets public buildings, a town's main street gets apartment blocks near it.
+    const centre=row.main&&Math.abs(cursor-centreU)<centreHalf;
+    if(centre&&centreQueue[side].length){
+     const asset=centreQueue[side][0],w=asset.width,u=cursor+w/2+3;
+     if(Math.abs(u-centreU)<w/2+9){cursor=Math.max(cursor+1,centreU+10);continue;}
+     cursor+=w+10+6*R(33,j);
+     if(place(li,side,u,asset,{kind:asset.kind,setback:asset.kind==='church'?14:6+4*R(35,j),lotW:w+10,lotD:asset.depth+28,slope:5,style,seed:j})){
+      centreQueue[side].shift();
+      if(asset.kind==='church')for(let t=0;t<6;t++)tree(u+(t%2?1:-1)*(w/2+4),rowAt(row,u)+side*(row.width/2+6+t*7),8+5*R(43,j*6+t),j*6+t);
+     }
+     continue;
+    }
+    if(row.main&&Math.abs(cursor-centreU)<9){cursor=Math.max(cursor+1,centreU+10);continue;}
+    const urban=type==='town'&&row.main&&Math.abs(cursor-centreU)<centreHalf+170&&R(31,j)<.7;
+    if(urban){
+     const asset=flat(j,false),u=cursor+asset.width/2+4;cursor+=asset.width+14+10*R(33,j);
+     if(u+asset.width/2>row.end)break;
+     place(li,side,u,asset,{kind:'apartment',setback:7+5*R(35,j),lotW:asset.width+12,lotD:asset.depth+26,slope:5,style,seed:j});
+     continue;
+    }
+    // Homestead strip: house near the street, outbuildings, orchard, vegetable strips to the back.
+    const villa=R(36,j)<S.villa,asset=villa?SETTLEMENT_BY_ID['sa-villa']:houses[h<mixBrick||type==='town'&&h>=mixBrick+mixWood?0:h<mixBrick+mixWood?1:Math.min(houses.length-1,2)];
+    const plotW=Math.max(asset.width+6,lerp(S.plotW,R(33,j))),u=cursor+plotW/2;cursor+=plotW;
+    if(cursor>row.end-4||R(34,j)>.9)continue;
+    const setback=lerp(S.setback,R(35,j)),lotD=lerp(S.plotD,R(38,j));
+    const placed=place(li,side,u,asset,{kind:villa?'villa':'house',setback,lotW:plotW,lotD,jitter:(.5-R(36,j+7))*.12,style,seed:j});
+    if(!placed)continue;
+    const {lot}=placed,yard=setback+lot.houseDepth;
+    if(!villa&&asset.id!=='farm-house'){
+     const left=R(44,j)<.5?-1:1,kitchen=SETTLEMENT_BY_ID['sa-kitchen'],shed=SETTLEMENT_BY_ID['sa-shed'];
+     const outbuilding=(a,du,dv,turn)=>{const uu=u+du,vv=rowAt(row,uu)+side*(row.width/2+dv+a.depth/2),q=point(uu,vv);
+      if(!inside(q)||homes.some(o=>Math.abs(o.u-uu)<(o.w+a.width)/2+.8&&Math.abs(o.v-vv)<(o.d+a.depth)/2+.8))return;
+      homes.push({...q,u:uu,v:vv,w:turn?a.depth:a.width,d:turn?a.width:a.depth,h:a.height,kind:'outbuilding',assetId:a.id,angle:yawAt(row,uu,side,(.5-R(45,j))*.1)+(turn?Math.PI/2:0),roof:R(46,j),shed:true,tint:.86+.14*R(47,j)});};
+     if(style>.15)outbuilding(kitchen,left*(plotW/2-kitchen.width/2-1.5),yard+2+3*R(48,j),false);
+     if(style>.3&&lot.depth>yard+20)outbuilding(shed,-left*(plotW/2-shed.depth/2-1.5),yard+9+8*R(49,j),true);
+    }
+    // Orchard behind the yard, a tree by the house, vegetable strips beyond (terrain mask).
+    if(lot.depth>yard+24&&style>.12){
+     const rowsOf=style>.55?3:2,cols=Math.max(1,Math.floor((plotW-4)/6.5));
+     for(let a=0;a<rowsOf;a++)for(let b=0;b<cols;b++)if(R(50,j*13+a*5+b)<.82)tree(u+(b-(cols-1)/2)*6.5,rowAt(row,u)+side*(row.width/2+yard+14+a*6.5),4.2+3.2*R(51,j*13+a*5+b),j*13+a*5+b);
+    }
+    if(style>.6)tree(u+(R(52,j)-.5)*plotW*.6,rowAt(row,u)+side*(row.width/2+Math.max(1.8,setback*.5)),5.5+4*R(53,j),j+991);
    }
   }
-  if(homes.length<(type==='farmstead'?2:5)||type==='town'&&!homes.some(h=>h.kind==='apartment'))continue;
-  const gardenTrees=[];
-  for(const lot of lots){
-   if(lot.kind==='apartment'||lot.style<.18)continue;
-   const start=lot.setback+lot.houseDepth+3,room=lot.depth-start;
-   if(room<5)continue;
-   for(let k=0;k<(lot.style>.62&&lot.width>22?2:1);k++){
-    const u=lot.u+(k===0?-.23:.23)*lot.width,dist=start+room*(.42+.14*k);
-    const v=rowAt(rows[lot.rowIndex],u)+lot.side*(rows[lot.rowIndex].width/2+dist);
-    if(cross.some(c=>Math.abs(c-u)<5)||homes.some(h=>Math.abs(h.u-u)<h.w/2+3.5&&Math.abs(h.v-v)<h.d/2+3.5))continue;
-    const q=point(u,v),height=4.5+4.5*R(40,Math.round(lot.u*9)+k);
-    if(q.x<tx*s+12||q.x>(tx+1)*s-12||q.z<tz*s+12||q.z>(tz+1)*s-12||elevation(p,q.x,q.z)<14||gardenTrees.some(t=>Math.hypot(t.x-q.x,t.z-q.z)<5))continue;
-    gardenTrees.push({...q,height,r:R(41,Math.round(lot.u*9)+k),s:R(42,Math.round(lot.u*9)+k)});
+  // Roadside poplars and limes along the main street of larger places.
+  if(type==='large'||type==='town'){
+   const main=rows.find(q=>q.main);
+   for(const side of [-1,1])for(let u=main.start+8,n=0;u<main.end-8;u+=11+5*R(60,n),n++){
+    if(crossSpans.some(c=>Math.abs(c.u-u)<9&&c.lo<=0&&c.hi>=0)||lots.some(l=>l.rowIndex===rows.indexOf(main)&&l.side===side&&Math.abs(l.u-u)<2.5))continue;
+    if(R(61,n+side*500)<.72)tree(u,rowAt(main,u)+side*(main.width/2+1.8),9+6*R(62,n+side*500),7000+n+side*500);
    }
   }
-  return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,laneWidth,type,homes,lots,lotGroups,gardenTrees,point};
+  const houseCount=homes.filter(q=>q.kind==='house'||q.kind==='villa').length;
+  if(houseCount<(type==='farmstead'?2:8)||type==='town'&&!homes.some(q=>q.kind==='apartment'))continue;
+  return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,crossSpans,laneWidth,type,centreU,homes,lots,lotGroups,gardenTrees,point};
  }return null;
 }
 export function villageMask(v,x,z){
@@ -111,17 +221,19 @@ export function villageMask(v,x,z){
    const lot=group[j],edge=Math.abs(u-lot.u)-lot.width*.5;
    const inside=(1-smooth(clamp01((edge+1)/3)))*(1-smooth(clamp01((dist-lot.depth+1)/4)))*smooth(clamp01((dist+1)/2));
    yard=Math.max(yard,inside);
-   if(lot.kind!=='apartment'&&lot.style>.23){
-    const rear=smooth(clamp01((dist-lot.setback-lot.houseDepth-1)/3));
+   if(isHomestead(lot.kind)&&lot.style>.12){
+    // Vegetable strips start behind the yard and orchard and run to the back of the plot.
+    const rear=smooth(clamp01((dist-lot.setback-lot.houseDepth-(lot.depth>60?28:2))/3));
     const strips=.72+.28*Math.cos((u-lot.u)*Math.PI*.62);
     garden=Math.max(garden,inside*rear*strips);
    }
-   court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.setback-1)/4)))*(.30+.55*lot.style));
+   if(isPaved(lot.kind))court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.houseDepth-lot.setback-12)/6)))*.85);
+   else court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.setback-1)/4)))*(.30+.55*lot.style));
   }
   yard=Math.max(yard,ends*.35*(1-smooth(clamp01((offset-row.width/2-3)/5))));
  }
- for(const c of v.cross){
-  const lo=v.rowAt(v.rows[0],c),hi=v.rowAt(v.rows.at(-1),c);
+ for(const {u:c,lo:l0,hi:h0} of v.crossSpans){
+  const lo=l0-(l0<0?4:0),hi=h0+(h0>0?4:0);
   const span=1-smooth(clamp01(Math.max(lo-w,w-hi)/6));
   lane=Math.max(lane,span*(1-smooth(clamp01((Math.abs(u-c)-2.5)/2))));
  }

@@ -74,6 +74,8 @@ routes['/road-art.mjs']=['public/road-art.mjs','text/javascript; charset=utf-8']
 routes['/vehicle-art.mjs']=['public/vehicle-art.mjs','text/javascript; charset=utf-8'];
 routes['/ambient-traffic.mjs']=['public/ambient-traffic.mjs','text/javascript; charset=utf-8'];
 routes['/village-original-art.mjs']=['public/village-original-art.mjs','text/javascript; charset=utf-8'];
+routes['/settlement-art.mjs']=['public/settlement-art.mjs','text/javascript; charset=utf-8'];
+routes['/settlement-catalog.mjs']=['public/settlement-catalog.mjs','text/javascript; charset=utf-8'];
 routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
 routes['/vehicle-check.html']=['public/vehicle-check.html','text/html; charset=utf-8'];
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];

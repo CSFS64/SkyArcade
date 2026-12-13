@@ -16,7 +16,7 @@ export function originalVariant(family,index,compound=false){
 }
 // Assign style coherently in each decorative scene, retaining imported art as a mix.
 export function selectVisual(family,home,seed){
- if(home.kind==='apartment')return null;
+ if(home.kind!=='house')return null;
  const r=artNoise(seed,Math.round(home.roof*100000)+31);
  if(r<.32)return null;
  const index=Math.min(5,Math.floor(artNoise(seed,Math.round(home.roof*100000)+53)*6));
