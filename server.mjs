@@ -154,7 +154,8 @@ const ambientTimer=setInterval(()=>{
 const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
 const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
-const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,readFlight(id,query){
+const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
+const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readFlight(id,query){
  return groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)});
 }});
 const server=createServer(async(req,res)=>{try{
@@ -188,7 +189,7 @@ const server=createServer(async(req,res)=>{try{
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);p=lookup.get(token);}
   if(randomMode&&!flights.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
-  mark(p);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather()});
+  mark(p);groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather()});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
   let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
@@ -198,13 +199,14 @@ const server=createServer(async(req,res)=>{try{
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
    const entry={trail:newTrail(randomBytes(12).toString('hex')),busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{const reset=b.reset||!contains(world,p.x,p.z);const s=reset?nextSpawn():p,x=s.x,z=s.z;stations.set(p.id,stationAt(s));const y=Math.max(s.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
    if(entry.held){entry.held=false;entry.last=now;}
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
+   if(now>=(entry.groundRefreshAt??0)){groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=now+60000;}
    return json(res,200,{state:entry.state,peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1)});
   }
   return json(res,404,{error:'unknown civilian route'});
@@ -214,7 +216,7 @@ const server=createServer(async(req,res)=>{try{
   if(req.method==='POST'){if(flights.has(p.id))return json(res,409,{error:'Civilian simulation owns position'});const b=await readBody(req);if(!valid(b))return json(res,400,{error:'invalid avatar state'});db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?').run(b.x,b.y,b.z,b.qx,b.qy,b.qz,b.qw,p.id);p=lookup.get(p.token);}
   const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),walkers:walkersPublic(),world,weather:currentWeather()});
  }
- if(req.method==='POST'&&path==='/api/leave'){let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});}
+ if(req.method==='POST'&&path==='/api/leave'){let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}groundStation.leaveBrowser(req,res,p.id);return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});}
  if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){
   const vendor=path.startsWith('/vendor/addons/'),prefix=vendor?'/vendor/addons/':'/assets/';const rel=path.slice(prefix.length);if(!/^[A-Za-z0-9_./-]+$/.test(rel)||rel.split('/').includes('..'))return json(res,404,{error:'not found'});const ext=rel.split('.').at(-1).toLowerCase();const types={js:'text/javascript; charset=utf-8',gltf:'model/gltf+json',glb:'model/gltf-binary',bin:'application/octet-stream',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};if(!types[ext]||(vendor&&ext!=='js'))return json(res,404,{error:'not found'});const f=resolve(root,vendor?'node_modules/three/examples/jsm':'public/assets',rel);if(!existsSync(f)||!statSync(f).isFile())return json(res,404,{error:'asset not installed'});res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size});return createReadStream(f).pipe(res);
  }

@@ -3,17 +3,47 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 // Independent, read-only companion grants. No access to flight control routes.
+export const GROUND_COOKIE='sky_ground_auto',GROUND_TTL=12*3600000;
+export function autoCookieToken(req){
+ for(const part of String(req.headers.cookie||'').split(';')){
+  const i=part.indexOf('=');if(i<0||part.slice(0,i).trim()!==GROUND_COOKIE)continue;
+  const v=part.slice(i+1).trim();if(/^[a-f0-9]{64}$/.test(v))return v;
+ }
+ return '';
+}
+export function groundCookie(token,{secure=false,domain=null,maxAge=GROUND_TTL/1000}={}){
+ if(domain&&!/^\.?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(domain))throw Error('Invalid SKY_GROUND_COOKIE_DOMAIN');
+ if(token&&!/^[a-f0-9]{64}$/.test(token))throw Error('Invalid ground credential');
+ return GROUND_COOKIE+'='+token+'; Path=/api; Max-Age='+maxAge+'; HttpOnly; SameSite=Lax'+(secure?'; Secure':'')+(domain?'; Domain='+domain:'');
+}
 export function groundGrants(){
- const pending=new Map(),sessions=new Map();
- function sweep(now){for(const m of [pending,sessions])for(const [k,v] of m)if(v.until<=now)m.delete(k);}
+ const pending=new Map(),sessions=new Map(),autoByPlayer=new Map();
+ function remove(token,session){sessions.delete(token);if(session?.auto&&autoByPlayer.get(session.id)===token)autoByPlayer.delete(session.id);}
+ function sweep(now){for(const [k,v] of pending)if(v.until<=now)pending.delete(k);for(const [k,v] of sessions)if(v.until<=now)remove(k,v);}
+ function playerFor(token,now=Date.now()){
+  const v=sessions.get(token);if(!v)return null;if(v.until<=now){remove(token,v);return null;}return v.id;
+ }
  return {
   issue(id,now=Date.now()){sweep(now);for(const [k,v] of pending)if(v.id===id)pending.delete(k);if(pending.size>=512)return null;const code=randomBytes(24).toString('hex');pending.set(code,{id,until:now+90000});return code;},
-  redeem(code,now=Date.now()){sweep(now);const p=pending.get(code);if(!p||sessions.size>=2048)return null;pending.delete(code);const token=randomBytes(32).toString('hex');sessions.set(token,{id:p.id,until:now+12*3600000});return token;},
-  playerFor(token,now=Date.now()){sweep(now);return sessions.get(token)?.id??null;}
+  redeem(code,now=Date.now()){sweep(now);const p=pending.get(code);if(!p||sessions.size>=2048)return null;pending.delete(code);const token=randomBytes(32).toString('hex');sessions.set(token,{id:p.id,until:now+GROUND_TTL});return token;},
+  issueAuto(id,now=Date.now()){
+   let token=autoByPlayer.get(id),v=sessions.get(token);
+   if(v&&v.until>now){const renewed=v.until-now<3600000;if(renewed)v.until=now+GROUND_TTL;return {token,renewed};}
+   sweep(now);if(sessions.size>=2048)return null;
+   token=randomBytes(32).toString('hex');sessions.set(token,{id,until:now+GROUND_TTL,auto:true});autoByPlayer.set(id,token);return {token,renewed:true};
+  },
+  revoke(id){for(const [k,v] of pending)if(v.id===id)pending.delete(k);for(const [k,v] of sessions)if(v.id===id)remove(k,v);},
+  playerFor,
+  requestPlayer(req,now=Date.now()){
+   // Browser association takes precedence over an obsolete manual pairing token.
+   return playerFor(autoCookieToken(req),now)??playerFor(String(req.headers.authorization||'').replace(/^Bearer /,''),now);
+  }
  };
 }
-export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null}){
+export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={}}){
  const grants=groundGrants();let listening=false;
+ // Validate configuration before serving requests.
+ groundCookie('',cookieOptions);
  const assets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
  const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const server=createServer(async(req,res)=>{
@@ -29,7 +59,7 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
     return token?send(res,200,{token}):send(res,401,{error:'Pairing expired or invalid'});
    }
    if(req.method==='GET'&&path==='/api/telemetry'){
-    const id=grants.playerFor(String(req.headers.authorization||'').replace(/^Bearer /,''));
+    const id=grants.requestPlayer(req);
     return id?send(res,200,{revision:world.revision,...readFlight(id,url.searchParams)}):send(res,401,{error:'Pairing required'});
    }
    if(req.method==='GET'&&assets.has(path)){const [f,type]=assets.get(path),data=readFileSync(resolve(root,'public',f));res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-cache'});return res.end(data);}
@@ -39,5 +69,18 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
  server.on('error',e=>{listening=false;console.warn('Ground station unavailable: '+e.message);});
  server.on('listening',()=>{listening=true;console.log('Ground station: http://'+host+':'+server.address().port);});
  if(port>0)server.listen(port,host);
- return {server,issue:grants.issue,info:()=>({enabled:listening,port,publicUrl}),close(){if(server.listening)server.close();}};
+ return {server,issue:grants.issue,info:()=>({enabled:listening,port,publicUrl}),
+  bindBrowser(req,res,id){
+   if(!listening)return false;
+   const grant=grants.issueAuto(id);if(!grant)return false;
+   if(grant.renewed||autoCookieToken(req)!==grant.token)res.setHeader('Set-Cookie',groundCookie(grant.token,cookieOptions));
+   return true;
+  },
+  leaveBrowser(req,res,id){
+   const ownsCookie=grants.playerFor(autoCookieToken(req))===id;
+   grants.revoke(id);
+   if(ownsCookie)res.setHeader('Set-Cookie',groundCookie('',{...cookieOptions,maxAge:0}));
+  },
+  close(){if(server.listening)server.close();}
+ };
 }

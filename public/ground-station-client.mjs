@@ -1,8 +1,8 @@
 import {mapBounds,validDraft,budgetedResolution} from './ground-map.mjs';
 import {contains} from './world-pack.mjs';
-import {headingVector,rayToEdge,cameraEdges,mapName,distanceLabel,coordinateLabel} from './ground-overlay.mjs';
+import {headingVector,rayToEdge,cameraEdges,mapName,distanceLabel,coordinateLabel,nextFlightFocus} from './ground-overlay.mjs';
 const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d');
-let world,bounds,raster=null,center={x:0,z:0},zoom=1,baseScale=1,points=[],drawing=false,telemetry=null,token=null,busy=false,drag=null,frame=0,worker,workerReady=false,request=null,following=true,firstFix=false;
+let world,bounds,raster=null,center={x:0,z:0},zoom=1,baseScale=1,points=[],drawing=false,telemetry=null,token=null,busy=false,drag=null,frame=0,worker,workerReady=false,request=null,following=true,focusedFlight=null;
 let mapMessage='加载地图…',linkMessage='',tiles=new Map(),images=new Map(),failed=new Set(),bytes=0,touch=0;
 const CACHE_LIMIT=96*1024*1024;
 let trail=null;
@@ -148,9 +148,9 @@ cv.addEventListener('contextmenu',e=>{if(!drawing)return;e.preventDefault();cons
 async function req(path,options={}){const r=await fetch(path,{...options,signal:AbortSignal.timeout(5000)});if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});return r.json();}
 function clearTelemetry(){telemetry=null;$('follow').disabled=true;redraw();}
 async function poll(){
- if(!token||busy)return;busy=true;
+ if(busy)return;busy=true;
  try{const query=new URLSearchParams();if(trail){query.set('trailId',trail.id);query.set('trailEpoch',String(trail.epoch));query.set('trailCount',String(trail.points.length));}
- const t=await req('/api/telemetry?'+query,{headers:{Authorization:'Bearer '+token}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
+ const t=await req('/api/telemetry?'+query,{credentials:'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
  telemetry=t;
  const delta=t.trail;
  if(!delta)trail=null;
@@ -158,16 +158,17 @@ async function poll(){
  else if(trail?.id===delta.id&&trail.epoch===delta.epoch&&trail.points.length===delta.from)trail.points.push(...delta.points);
  else trail=null;
  const p=t.state;$('follow').disabled=!p;
- if(p&&!firstFix){firstFix=true;if(following){zoom=Math.max(zoom,Math.min(W(),H())/3500/baseScale);center={x:p.x,z:p.z};}}
+ const focus=nextFlightFocus(focusedFlight,t);focusedFlight=focus.id;
+ if(focus.focus){setFollow(true);zoom=Math.max(zoom,Math.min(W(),H())/3500/baseScale);center={x:p.x,z:p.z};}
  if(p&&following&&!drag)center={x:p.x,z:p.z};
- linkMessage=t.status==='ended'?'飞行结束':!p?'等待飞行':'';status();redraw();
- }catch(e){clearTelemetry();linkMessage=e.status===401?'请重新配对':'连接中断';status();if(e.status===401){token=null;trail=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
+ linkMessage=t.status==='ended'?'飞行结束':!p||t.status==='held'?'等待起飞':'';status();redraw();
+ }catch(e){clearTelemetry();linkMessage=e.status===401?'等待起飞…':'连接中断';status();if(e.status===401){token=null;trail=null;focusedFlight=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
 }
 try{
  ({world}=await req('/api/world'));bounds=mapBounds(world);resize();center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};redraw();
  try{const p=JSON.parse(localStorage.getItem('sky.ground.draft.'+world.revision)||'[]');if(validDraft(world,p))points=p;token=sessionStorage.getItem('sky.ground.token');}catch{}
  updateDraft();$('add').disabled=false;const code=new URLSearchParams(location.hash.slice(1)).get('pair');if(code){history.replaceState(null,'',location.pathname+location.search);token=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}try{({token}=await req('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})}));try{sessionStorage.setItem('sky.ground.token',token);}catch{}}catch{linkMessage='配对失败';}}
- if(!token&&!linkMessage)linkMessage='未配对';status();
+ if(!token&&!linkMessage)linkMessage='等待起飞…';status();
  worker=new Worker('/ground-map-worker.mjs',{type:'module'});
  worker.onmessage=({data:m})=>{
   if(m.kind==='raster'){if(raster)raster.width=raster.height=1;raster=imageFrom(m.data,m.width,m.height);workerReady=true;mapMessage='';}

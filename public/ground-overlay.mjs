@@ -34,3 +34,12 @@ export function cameraEdges(p,fov=FLIGHT_HORIZONTAL_FOV){
 export function slantDistance(p,s){return p&&s&&[p.x,p.y,p.z,s.x,s.y,s.z].every(Number.isFinite)?Math.hypot(p.x-s.x,p.y-s.y,p.z-s.z):null;}
 export function distanceLabel(d){return !Number.isFinite(d)?'—':d>=1000?(d/1000).toFixed(2)+' km':Math.round(d)+' m';}
 export function coordinateLabel(p){return 'X '+Math.round(p.x)+'  Z '+Math.round(p.z);}
+
+// Follow a new flight exactly once; a temporary network failure must not undo a manual pan.
+export function nextFlightFocus(previous,snapshot){
+ if(!snapshot?.state)return {id:null,focus:false};
+ if(snapshot.status==='ended'||snapshot.status==='held')return {id:previous,focus:false};
+ const id=snapshot.trail?.id??snapshot.state.id;
+ if(!id)return {id:previous,focus:false};
+ return {id,focus:previous!==id};
+}

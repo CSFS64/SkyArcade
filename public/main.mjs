@@ -70,11 +70,13 @@ $('openGroundStation').addEventListener('click',async()=>{
  const win=window.open('about:blank','_blank');if(!win){writeText('message','请允许浏览器打开新窗口');return;}
  win.opener=null;
  try{
-  const r=token?await api('/api/ground-station/pair',{}):await api('/api/ground-station/info',undefined,false);
+  const r=await api('/api/ground-station/info',undefined,false);
   if(!r.enabled)throw Error('地面站端口未启用');
   const url=r.publicUrl?new URL(r.publicUrl):new URL(location.origin);if(!r.publicUrl){url.port=String(r.port);url.pathname='/';}
   if(!['http:','https:'].includes(url.protocol))throw Error('地面站地址无效');
-  url.hash=r.code?'pair='+encodeURIComponent(r.code):'';win.location.replace(url.href);
+  // Same-host ports share the read-only HttpOnly cookie. Keep explicit pairing for distinct hosts.
+  const pair=token&&url.hostname!==location.hostname?await api('/api/ground-station/pair',{}):null;
+  url.hash=pair?.code?'pair='+encodeURIComponent(pair.code):'';win.location.replace(url.href);
  }catch(e){win.close();writeText('message','地面站打开失败：'+e.message);}
 });
 function restore(p,instant=false){desiredPos.set(p.x,p.y,p.z);desiredRot.set(p.qx,p.qy,p.qz,p.qw).normalize();if(p.speed!==undefined){flight=p;throttle=p.power??throttle;}if(instant){pos.copy(desiredPos);rot.copy(desiredRot);cameraPose();}}
