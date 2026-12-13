@@ -54,7 +54,8 @@ export function villageLife(world,v,opts={}){
   }
  }
  // Sagging cable between two points (parabolic approximation of a catenary).
- function cable(p,q,sag,r=.012,hex=0x23211f,segments=8){
+ // Slightly thicker than real conductors: thinner ones break into dashes at a distance without MSAA.
+ function cable(p,q,sag,r=.018,hex=0x23211f,segments=8){
   let prev=p;for(let i=1;i<=segments;i++){const t=i/segments,pt=[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t-4*sag*t*(1-t),p[2]+(q[2]-p[2])*t];tube('wire',prev,pt,r,hex,3);prev=pt;}
  }
  // Fence panel along the ground between two points, split into short pieces that follow the terrain.

@@ -104,7 +104,14 @@ function bakeTree(renderer,model,bounds,withNormals=false){
   const buffer=normalPass?normalTarget:target;renderer.setRenderTarget(buffer);renderer.setClearColor(0x000000,0);renderer.autoClear=true;renderer.render(scene,cam);
   const raw=new Uint8Array(N*N*4);renderer.readRenderTargetPixels(buffer,0,0,N,N,raw);
   const cv=document.createElement('canvas');cv.width=cv.height=N;const cx=cv.getContext('2d'),im=cx.createImageData(N,N);
-  for(let y=0;y<N;y++)im.data.set(raw.subarray((N-1-y)*N*4,(N-y)*N*4),y*N*4);cx.putImageData(im,0,0);
+  for(let y=0;y<N;y++)im.data.set(raw.subarray((N-1-y)*N*4,(N-y)*N*4),y*N*4);
+  // Blended edges come out premultiplied over transparent black, and transparent texels are black: both
+  // darken the mip levels (distant grass and impostors turned into black specks). Un-premultiply, then
+  // fill transparent texels with the mean opaque colour so mipmaps average toward the real colour.
+  {const d=im.data;let sr=0,sg=0,sb=0,n=0;
+   for(let i=0;i<d.length;i+=4){const a=d[i+3];if(a>0&&a<255){const k=255/a;d[i]=Math.min(255,d[i]*k);d[i+1]=Math.min(255,d[i+1]*k);d[i+2]=Math.min(255,d[i+2]*k);}if(a>160){sr+=d[i];sg+=d[i+1];sb+=d[i+2];n++;}}
+   if(n){const fill=normalPass?[128,128,255]:[sr/n,sg/n,sb/n];for(let i=0;i<d.length;i+=4)if(d[i+3]<8){d[i]=fill[0];d[i+1]=fill[1];d[i+2]=fill[2];}}}
+  cx.putImageData(im,0,0);
   const tex=new THREE.CanvasTexture(cv);tex.colorSpace=normalPass?THREE.NoColorSpace:THREE.SRGBColorSpace;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());return tex;
  }
  const swaps=[],clones=new Map();
@@ -258,7 +265,13 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
    const [detail,landNormal]=await Promise.all(['/assets/ground-diff.jpg','/assets/ground-normal.jpg'].map(p=>loader.loadAsync(p)));detail.colorSpace=THREE.SRGBColorSpace;for(const t of [detail,landNormal]){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());}
    const surfaces={};await Promise.all(['asphalt','concrete','gravel','dirt','forest','rock'].map(async key=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+'.jpg');t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());surfaces[key]=t;}catch{console.warn('Optional grounded texture missing:',key);}}));
    await Promise.all(['asphalt','concrete','gravel','dirt','wood','foundation',...Object.keys(FACADE_TEXTURES)].flatMap(key=>(['wood','foundation',...Object.keys(FACADE_TEXTURES)].includes(key)?['','Normal','Rough']:['Normal','Rough']).map(async suffix=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+(suffix?'-'+suffix.toLowerCase():'')+'.jpg');t.colorSpace=suffix?THREE.NoColorSpace:THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());surfaces[key+suffix]=t;}catch{console.warn('Optional PBR texture missing:',key+suffix);}})));
-   let grass=null;try{const {scene:model}=await new GLTFLoader().loadAsync('/assets/models/grass_medium_01/tree.gltf');model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model);if(bounds.getSize(new THREE.Vector3()).y>.001){const atlas=bakeTree(renderer,model,bounds);grass=atlas.side;atlas.oblique.dispose();atlas.top.dispose();}model.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material])){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}}});}catch(e){console.warn('Optional grass model unavailable; using tuft fallback',e.message);}
+   let grass=null;try{const {scene:model}=await new GLTFLoader().loadAsync('/assets/models/grass_medium_01/tree.gltf');
+    // The source lays 17 tufts out in a 5 m row; baked as is, each tuft became a speck. Gather the leafy ones into
+    // one clump (the tall stems have dark seed heads that alone survive alpha mips at a distance).
+    {const keep=['large_a','large_b','mid_a','mid_b','mid_c','large_c'],offs=[[0,0],[.14,.06],[-.12,.08],[.05,-.13],[-.09,-.07],[.16,-.06]],dropped=[];
+     model.traverse(o=>{if(!o.isMesh)return;const k=keep.findIndex(n=>(o.name||'').includes(n));if(k<0)dropped.push(o);else o.position.set(offs[k][0],0,offs[k][1]);});
+     if(dropped.length<16)for(const o of dropped){o.removeFromParent();o.geometry.dispose();}}
+    model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model);if(bounds.getSize(new THREE.Vector3()).y>.001){const atlas=bakeTree(renderer,model,bounds);grass=atlas.side;atlas.oblique.dispose();atlas.top.dispose();}model.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material])){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}}});}catch(e){console.warn('Optional grass model unavailable; using tuft fallback',e.message);}
    await Promise.all(ROAD_FILES.map(async ({key,suffix,path})=>{try{const t=await loader.loadAsync('/assets/'+path);t.colorSpace=suffix?THREE.NoColorSpace:THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());surfaces[key+({'':'','-normal':'Normal','-rough':'Rough','-opacity':'Opacity'}[suffix])]=t;}catch{console.warn('Optional road texture missing:',path);}}));
     const buildingArt=await loadBuildingArt(renderer),yardArt=await loadYardArt();forest=await makeStreamForest(world,scene,renderer,weather);stream=streamTerrain(scene,renderer,world,forest,detail,landNormal,weather,surfaces,grass,buildingArt,yardArt);await stream.initialize(world.spawn.x,world.spawn.z);
   }else{const macro=await configureLand(landMaterial,renderer,loader);forest=await makeForest(macro,ground,scene,renderer,weather);}

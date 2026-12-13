@@ -43,16 +43,25 @@ export function makeOriginalVillageArt(surfaces){
    polygon(m,[a,down(a),down(b),b]);
   }
   function house(x,z,ww,dd,hh,rr,hip,windows,main){
-   const y=.20,top=y+hh,peak=top+rr,e=spec.overhang;
+   const y=spec.plinth??.20,top=y+hh,peak=top+rr,e=spec.overhang;
    baseRects.push({x,z,w:ww*.99,d:dd*.99});
-   box(base,x,.10,z,ww,.20,dd);box(wall,x,y+hh/2,z,ww,hh,dd,0,false,hh);
+   box(base,x,y/2,z,ww+.06,y,dd+.06);box(wall,x,y+hh/2,z,ww,hh,dd,0,false,hh);
    const l=x-ww/2-e,r=x+ww/2+e,a=z-dd/2-e,b=z+dd/2+e,sh=hip?Math.min(dd*.35,ww*.25):0;
    const L=[l,top,a],R=[r,top,a],B=[r,top,b],A=[l,top,b],P=[l+sh,peak,z],Q=[r-sh,peak,z];
    polygon(roof,[L,P,Q,R],[1,0,0]);polygon(roof,[A,B,Q,P],[1,0,0]);
    // Close eaves and overhangs. A solid soffit avoids seeing through one-sided roofs.
    polygon(eave,[L,R,B,A]);fascia(R,L,eave);fascia(A,B,eave);
    if(hip){polygon(roof,[L,A,P],[0,0,1]);polygon(roof,[R,Q,B],[0,0,1]);fascia(L,A,eave);fascia(B,R,eave);}
-   else{polygon(wall,[[x-ww/2,top,z-dd/2],[x-ww/2,top,z+dd/2],[x-ww/2,peak,z]],[0,0,1]);polygon(wall,[[x+ww/2,top,z+dd/2],[x+ww/2,top,z-dd/2],[x+ww/2,peak,z]],[0,0,1]);fascia(L,P,eave);fascia(P,A,eave);fascia(B,Q,eave);fascia(Q,R,eave);}
+   else{
+    // Gables: often boarded in painted planks with a small attic window.
+    const gm=spec.boards?eave:wall;
+    polygon(gm,[[x-ww/2,top,z-dd/2],[x-ww/2,top,z+dd/2],[x-ww/2,peak,z]],[0,0,1]);polygon(gm,[[x+ww/2,top,z+dd/2],[x+ww/2,top,z-dd/2],[x+ww/2,peak,z]],[0,0,1]);fascia(L,P,eave);fascia(P,A,eave);fascia(B,Q,eave);fascia(Q,R,eave);
+    if(main)for(const s of [-1,1]){box(dark,x+s*(ww/2+.02),top+rr*.32,z,.05,Math.min(.6,rr*.38),.5,0,true);box(trim,x+s*(ww/2+.04),top+rr*.32,z,.04,Math.min(.72,rr*.46),.62,0,true);}
+   }
+   // Gutters along the long eaves and downpipes at the corners.
+   if(main&&spec.gutters){const gm=mat('',0x8d9295);for(const s of [-1,1]){box(gm,x,top-spec.eaveDepth-.06,z+s*(dd/2+e-.06),ww+2*e,.1,.12,0,true);for(const sx of [-1,1])box(gm,x+sx*(ww/2+e-.12),(top-spec.eaveDepth)/2,z+s*(dd/2+.08),.08,top-spec.eaveDepth,.08,0,true);}}
+   // TV aerial on the ridge.
+   if(main&&spec.aerial){const am=mat('',0x56595c),ax=x-ww*.22;box(am,ax,peak+.9,z,.035,1.9,.035,0,true);for(const k of [0,1,2])box(am,ax,peak+1.2+k*.28,z,.03,.03,1.1-.25*k,0,true);}
    for(const side of [-1,1]){
     const zz=z+side*(dd/2+.018);
     for(let i=0;i<windows;i++){
@@ -60,10 +69,24 @@ export function makeOriginalVillageArt(surfaces){
      if(main&&side===1&&Math.abs(xx-x)<.65)continue;
      box(dark,xx,yy,zz,wwin+.14,wh+.14,.07,0,true);box(trim,xx,yy,zz+side*.04,wwin+.07,wh+.07,.055);box(glass,xx,yy,zz+side*.075,wwin-.08,wh-.08,.035);
      box(trim,xx,yy,zz+side*.10,.055,wh,.05,0,true);box(trim,xx,yy,zz+side*.10,wwin,.045,.05,0,true);box(trim,xx,yy-wh/2-.07,zz+side*.095,wwin+.21,.09,.15,0,true);
+     // Window surround (наличник): side boards and a crown above.
+     if(main){for(const s of [-1,1])box(trim,xx+s*(wwin/2+.1),yy,zz+side*.05,.11,wh+.22,.06,0,true);box(trim,xx,yy+wh/2+.17,zz+side*.06,wwin+.42,.16,.09,0,true);box(trim,xx,yy+wh/2+.3,zz+side*.06,wwin+.2,.1,.07,0,true);}
      if(main&&spec.shutters){for(const s of [-1,1])box(eave,xx+s*(wwin*.76),yy,zz+side*.045,wwin*.45,wh+.05,.07);}
     }
    }
-   if(main){box(dark,x,y+hh*.34,z+dd/2+.02,1.08,hh*.68,.08);box(door,x,y+hh*.34,z+dd/2+.075,.87,hh*.64,.06);box(base,x,.12,z+dd/2+.30,1.55,.24,.63);}
+   if(main&&spec.veranda){
+    // Glazed veranda on the yard side: low wall, a band of windows, a lean-to roof; the door moves to its front.
+    const vw=Math.min(ww*.48,4.2),vd=2.1,vh=hh*.86,vx=x+ww*.18,vz=z+dd/2+vd/2,vt=y+vh;
+    box(base,vx,y/2,vz,vw+.06,y,vd+.06);box(wall,vx,y+.45,vz,vw,.9,vd,0,false,.9);
+    box(glass,vx,y+.9+(vh-.9)/2,vz,vw-.1,vh-.95,vd-.1);
+    for(let k=0;k<=4;k++){const px=vx-vw/2+vw*k/4;box(trim,px,y+.9+(vh-.9)/2,vz+vd/2,.08,vh-.9,.08,0,true);}
+    for(const s of [-1,1])box(trim,vx+s*(vw/2),y+.9+(vh-.9)/2,vz,.08,vh-.9,vd,0,true);
+    box(trim,vx,vt-.04,vz,vw+.04,.1,vd+.04);
+    const rl=vx-vw/2-.2,rr2=vx+vw/2+.2;polygon(roof,[[rl,vt+.02,vz+vd/2+.3],[rr2,vt+.02,vz+vd/2+.3],[rr2,Math.min(top-.1,vt+.75),z+dd/2],[rl,Math.min(top-.1,vt+.75),z+dd/2]],[1,0,0]);
+    box(dark,vx-vw*.25,y+.95,vz+vd/2+.02,.95,1.95,.06);box(door,vx-vw*.25,y+.95,vz+vd/2+.06,.82,1.85,.05);box(base,vx-vw*.25,y/2,vz+vd/2+.35,1.3,y,.7);
+   }else if(main){box(dark,x,y+hh*.34,z+dd/2+.02,1.08,hh*.68,.08);box(door,x,y+hh*.34,z+dd/2+.075,.87,hh*.64,.06);box(base,x,y/2,z+dd/2+.32,1.55,y,.66);
+    // Door canopy on two brackets.
+    box(eave,x,y+hh*.72,z+dd/2+.42,1.7,.07,.9,0,true);for(const s of [-1,1])box(trim,x+s*.75,y+hh*.62,z+dd/2+.35,.06,.22,.7,0,true);}
    if(main&&spec.chimney){const cm=mat('brick',0xaaa096),xx=x+ww*.24;box(cm,xx,peak-.18,z-.30,.54,1.03,.55);box(base,xx,peak+.36,z-.30,.68,.12,.69);}
   }
   const mh=h*spec.wallH,rh=h*spec.roofH;
