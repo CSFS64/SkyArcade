@@ -1,7 +1,10 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SkyArcade 地面站</title><link rel="stylesheet" href="/ground-station.css"></head>
-<body><header><div><strong>SKY<span>ARCADE</span></strong><small> 地面站 / GROUND STATION</small></div><div id="connection" role="status">未配对 · 可浏览地图</div></header>
-<main><section id="mapPane"><canvas id="map" aria-label="虚构世界平面地图"></canvas><div class="tools"><button id="fit">全图</button><button id="follow" disabled>定位飞机</button><button id="add" aria-pressed="false" disabled>绘制航线</button></div><div class="layers"><label><input id="roads" type="checkbox" checked> 道路</label><label><input id="sites" type="checkbox" checked> 定居点</label><label><input id="buildings" type="checkbox" checked> 建筑</label></div><div id="scale"></div><div id="mapStatus">正在生成地图…</div><div id="coords">—</div></section>
-<aside><section><h2>飞行状态</h2><p id="pilot">请从飞行菜单打开地面站以配对自己的飞机。</p><dl><dt>空速</dt><dd id="speed">—</dd><dt>海拔</dt><dd id="alt">—</dd><dt>离地高度</dt><dd id="agl">—</dd><dt>地面站距离</dt><dd id="distance">—</dd></dl></section>
-<section><h2>航线草稿 <span id="length">0 m</span></h2><p>开启绘制后点击地图添加节点。草稿仅保存在当前浏览器，不发送飞行控制指令。</p><div id="points"></div><div class="buttons"><button id="undo" disabled>撤销</button><button id="clear" disabled>清空</button></div></section>
-<section><h2>地图操作</h2><p>滚轮缩放 · 拖动平移 · 绘制模式下单击添加节点</p><p>地图为游戏虚构世界，坐标为本地米制坐标。</p></section></aside></main>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SkyArcade 地图</title><link rel="stylesheet" href="/ground-station.css"></head>
+<body><canvas id="map" aria-label="游戏世界俯视地图"></canvas>
+<div class="tools" aria-label="地图工具">
+<button id="fit" title="全图" aria-label="全图"><svg viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg></button>
+<button id="follow" title="跟随飞机" aria-label="跟随飞机" aria-pressed="true" disabled><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1.5"/></svg></button>
+<button id="add" title="绘制航线" aria-label="绘制航线" aria-pressed="false" disabled><svg viewBox="0 0 24 24"><path d="M5 18l7-12 7 9"/><circle cx="5" cy="18" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="19" cy="15" r="2"/></svg></button>
+<button id="undo" title="撤销最后一个节点" aria-label="撤销节点" disabled><svg viewBox="0 0 24 24"><path d="M8 5l-5 5 5 5M3 10h11a5 5 0 0 1 0 10"/></svg></button>
+<button id="clear" title="清除航线" aria-label="清除航线" disabled><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 10v7m4-7v7"/></svg></button>
+</div><div id="status" role="status">加载地图…</div><div id="north" aria-hidden="true">▲ N</div>
 <script type="module" src="/ground-station-client.mjs"></script></body></html>
