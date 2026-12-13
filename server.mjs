@@ -90,6 +90,7 @@ routes['/building-proxy.mjs']=['public/building-proxy.mjs','text/javascript; cha
 routes['/village-life.mjs']=['public/village-life.mjs','text/javascript; charset=utf-8'];
 routes['/life-textures.mjs']=['public/life-textures.mjs','text/javascript; charset=utf-8'];
 routes['/avatars.mjs']=['public/avatars.mjs','text/javascript; charset=utf-8'];
+routes['/walk-output.mjs']=['public/walk-output.mjs','text/javascript; charset=utf-8'];
 // --visit: the first-person walk opens at / (the flight menu moves to /fly). Both run in the same
 // authoritative world: walkers and aircraft see each other.
 if(visitMode){

@@ -3,9 +3,14 @@ import { CSM } from '/vendor/addons/csm/CSM.js';
 import { solarState } from './world-light.mjs';
 import { THERMAL_PARS_CLASSES, THERMAL_PARS_SKY, THERMAL_VERTEX_PARS, THERMAL_VERTEX_MAIN, thermalMaterialPars, thermalSurfaceGLSL, thermalClimate, THERMAL_CLASS_COUNT, THERMAL_INTERIOR_C } from './thermal.mjs';
 import { makeThermalOutput } from './thermal-output.mjs';
-export function makeVisualLighting(scene,camera,renderer){
+// walk: first-person profile. Cascades end at 30 m, 160 m and 900 m (flight: 450 m, 1.8 km, 5.5 km) with
+// small frustum padding, so near shadows (fences, window frames, people) are a couple of centimetres
+// per texel instead of a dozen; softer filtering and a smaller normal bias for close-up contact.
+export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  const hemi=new THREE.HemisphereLight(0xb9d2ed,0x77644b,.3);scene.add(hemi);
- const csm=new CSM({camera,parent:scene,cascades:3,maxFar:5500,mode:'custom',customSplitsCallback:(n,near,far,out)=>out.push(450/far,1800/far,1),shadowMapSize:2048,shadowBias:-.000025,lightNear:1,lightFar:16000,lightMargin:5500,lightDirection:new THREE.Vector3(1,-1,1).normalize()});
+ const csm=walk
+  ?new CSM({camera,parent:scene,cascades:3,maxFar:900,mode:'custom',customSplitsCallback:(n,near,far,out)=>out.push(30/far,160/far,1),shadowMapSize:2048,shadowBias:-.00005,lightNear:1,lightFar:5000,lightMargin:450,lightDirection:new THREE.Vector3(1,-1,1).normalize()})
+  :new CSM({camera,parent:scene,cascades:3,maxFar:5500,mode:'custom',customSplitsCallback:(n,near,far,out)=>out.push(450/far,1800/far,1),shadowMapSize:2048,shadowBias:-.000025,lightNear:1,lightFar:16000,lightMargin:5500,lightDirection:new THREE.Vector3(1,-1,1).normalize()});
  csm.fade=true;
  // r180's near cascade fade margin is quadratic and can be only a few metres.
  // Broaden the overlap and enlarge the shadow frusta together.
@@ -13,8 +18,8 @@ export function makeVisualLighting(scene,camera,renderer){
  const oldMargin='margin = 0.25 * pow( closestEdge, 2.0 );';
  const widerFade=chunk.includes(oldMargin);
  if(widerFade)THREE.ShaderChunk.lights_fragment_begin=chunk.replace(oldMargin,'margin = max( 0.04, 0.25 * pow( closestEdge, 2.0 ) );');
- function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
- updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=.12;l.shadow.radius=1.5;if(shadowDebug)l.shadow.intensity=0;}
+ function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=walk?[4,18,90][csm.lights.indexOf(l)]??90:220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
+ updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=walk?.035:.12;l.shadow.radius=walk?2.5:1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
  // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
  const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalNight:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalInterior:{value:THERMAL_INTERIOR_C/100},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
@@ -52,7 +57,8 @@ export function makeVisualLighting(scene,camera,renderer){
  // Keep the shadow cameras above the horizon during twilight, and keep shadow
  // lights allocated at night so the shader light count does not change.
  for(const l of csm.lights){l.color.copy(sunColor);l.intensity=s.sunIntensity;}
- if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=.20)){camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
+ if(lastShadow===-Infinity||(s.direct>0&&seconds-lastShadow>=(walk?0:.20))){ // walk: the 30 m cascade follows the eye every frame
+ camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
  function setThermal(on){if(on===thermalActive)return;thermalActive=on;thermal.thermalOn.value=on?1:0;climate=null;if(!on)lastShadow=-Infinity;}
  return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},invalidateShadows:()=>{lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
