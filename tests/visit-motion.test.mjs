@@ -26,7 +26,9 @@ test('walking stops at walls, slides along edges and rejects water',()=>{
 test('visitor page is isolated from flight sessions and uses streaming and shared clock',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const html=read('public/visit.html'),client=read('public/visit.mjs'),server=read('server.mjs');
- assert.match(html,/visitView/);assert.match(read('public/index.html'),/href="\/visit"/);
+ assert.match(html,/visitView/);assert.doesNotMatch(read('public/index.html'),/href="\/visit"/);
+ assert.equal(JSON.parse(read('package.json')).scripts['start:visit'],'node server.mjs --visit');
+ assert.match(server,/const visitMode=process\.argv\.includes\('--visit'\)/);assert.match(server,/if\(visitMode&&req\.method==='POST'&&path==='\/api\/visit\/ambient'\)/);
  assert.match(client,/scenery\.isTileReady/);assert.match(client,/\/api\/clock/);assert.doesNotMatch(client,/\/api\/civilian\/|\/api\/join/);
  assert.match(server,/\/api\/visit\/ambient/);assert.match(server,/visitors\.size>=32/);
 });

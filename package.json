@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "start:visit": "node server.mjs --visit",
     "start:town": "node server.mjs --spawn=largest",
     "start:saved": "node server.mjs --spawn=saved",
     "test": "node --test tests/*.test.mjs",
