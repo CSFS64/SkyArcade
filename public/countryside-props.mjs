@@ -4,7 +4,7 @@ import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
-import {visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES} from './village-visual.mjs';
+import {visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,INTERIOR_NIGHT} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
@@ -168,8 +168,9 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   concrete:new THREE.MeshStandardMaterial({color:0xffffff,map:scaled(surfaces.concrete,LIFE_TILES.concrete,[2,2]),vertexColors:true,roughness:.95}),
   wood:new THREE.MeshStandardMaterial({color:0xffffff,map:scaled(surfaces.wood,LIFE_TILES.wood,[2,1.5]),normalMap:scaled(surfaces.woodNormal,LIFE_TILES.wood,[2,1.5]),vertexColors:true,roughness:.92,side:THREE.DoubleSide}),
   wire:new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,metalness:.2,roughness:.6}),
-  slab:new THREE.MeshStandardMaterial({color:0xffffff,map:dataTex(slabPixels()),roughness:.92,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
-  paver:new THREE.MeshStandardMaterial({color:0xffffff,map:dataTex(paverPixels()),roughness:.9,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
+  // Pavements: photo-scanned concrete slabs and grey stone pavers (CC0 Poly Haven grey_tiles, large_grey_tiles); drawn ones as fallback.
+  slab:new THREE.MeshStandardMaterial({color:surfaces.slab?0xe8e8e8:0xffffff,map:surfaces.slab||dataTex(slabPixels()),normalMap:surfaces.slabNormal||null,roughnessMap:surfaces.slabRough||null,roughness:surfaces.slab?1:.92,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
+  paver:new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.paver||dataTex(paverPixels()),normalMap:surfaces.paverNormal||null,roughnessMap:surfaces.paverRough||null,roughness:surfaces.paver?1:.9,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
   // Street lamp lenses: grey by day, glowing sodium-white at night.
   lamp:new THREE.MeshStandardMaterial({color:0x9a9c9e,emissive:0xffc98a,emissiveIntensity:7,roughness:.3})
  };
@@ -301,7 +302,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   }
  }
  function drop(key){decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {drop,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ return {drop,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
@@ -318,7 +319,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    for(const {u,lo:l0,hi:h0} of v.crossSpans){const lo=l0-(l0<0?4:0),hi=h0+(h0>0?4:0),point=(along,off)=>v.point(u+off,(lo+hi)/2+along);ribbon(ribbons,point,hi-lo,5,road,.019);}
   }
   flushRibbons(group,ribbons);
-  if(t.lod>0){
+  if(t.lod>(SCENE_PROFILE.walk?1:0)){
    const out=makeProxyBuffers(),ox=(t.x+.5)*world.tileSize,oz=(t.z+.5)*world.tileSize;
    for(const a of v.homes){
     if(a.kind==='outbuilding')continue;
@@ -438,7 +439,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   }
   batch(group,trim);
   };
-  batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);decorations.set(key,{group,run:decorate});
+  batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);if(t.lod===0)decorations.set(key,{group,run:decorate}); // fences and yard life only on the nearest tiles
  },dispose(){
   for(const k of [...chunks.keys()])drop(k);for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}for(const m of gardenSets||[]){scene.remove(m);m.geometry.dispose();m.material.map?.dispose();m.material.dispose();m.dispose();}unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of [...Object.values(proxyMats),...Object.values(lifeMats)]){for(const t of [m.map,m.normalMap,m.roughnessMap])t?.dispose();m.dispose();}poolMat.dispose();for(const m of Object.values(roadMats))m.dispose();
   const geometries=new Set(),materials=new Set(),textures=new Set();

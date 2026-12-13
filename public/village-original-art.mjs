@@ -1,6 +1,6 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
-import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint,kitParts,kitColor} from './village-visual.mjs';
+import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint,kitParts,kitColor,weatherMaterial,interiorGlass} from './village-visual.mjs';
 // A compact library of original architectural artwork: wall, gable/hip roof,
 // glazed inset surrounds, sills and connected wings in shared material batches.
 // kit: the Blender-built house library (scripts/blender/village-kit.py → village-kit.glb), already
@@ -32,6 +32,9 @@ export function makeOriginalVillageArt(surfaces,kit=null){
  function kitAsset(spec){
   const name='kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound),f=FAMILIES[spec.family];
   const roofMat=mat(f.roof,f.roofColor),eave=mat('wood',0x8a7b6c),tex={wall:mat(f.wall,f.color),log:logMat(),roof:roofMat,ridge:roofMat,base:mat('foundation',0xa9a398),fascia:eave,soffit:eave,boards:eave,chimney:mat('brick',0xaaa096),roofsheet:mat('metalRoof',0xaaa9a2),glass};
+  // First-person: weathered facades and roofs, rooms behind the windows (no-ops in the flight view).
+  for(const [r,o] of [['wall',{}],['log',{strength:.6}],['base',{kind:2,strength:.7}],['roof',{kind:1,strength:.8}],['chimney',{kind:2,strength:.8}],['boards',{strength:.7}]])weatherMaterial(tex[r],o);
+  interiorGlass(glass);
   const plain={trim:f.trim,frame:0xe2e0d8,sill:0x9aa0a2,metal:0x8d9295,shutter:0x5f7f96,logend:0xc4ab88,door:0x665c4e,dark:0x514b43};
   const tone={wall:spec.facadeTone,log:spec.facadeTone,roof:spec.roofTone,ridge:spec.roofTone};
   const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:tex[role]}:plain[role]!==undefined?{material:detail,color:kitColor(plain[role])}:null,role=>tone[role]??1);

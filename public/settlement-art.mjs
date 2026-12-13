@@ -1,7 +1,7 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {SETTLEMENT_ASSETS} from './settlement-catalog.mjs';
-import {mappedTint,materialRepeat,kitParts,kitColor} from './village-visual.mjs';
+import {mappedTint,materialRepeat,kitParts,kitColor,weatherMaterial,interiorGlass} from './village-visual.mjs';
 // Original procedural artwork for the larger settlement buildings: post-war panel blocks, public
 // buildings of a village centre, collective-farm structures, a grain elevator, a steel water tower,
 // a newer brick house and homestead outbuildings. Generic designs; no real building is reproduced.
@@ -66,7 +66,7 @@ const ANCHORS={'sa-villa':{front:{x0:-6,x1:6,z:-5,eave:6.6}}};
 // Blender-built versions (scripts/blender/settlement-kit.py, node 'sk-<id>' in village-kit.glb) of the
 // buildings people walk past; the rest (church, farm, elevator, tower) stay procedural. Wall and roof
 // paint per asset; untextured parts share the vertex-coloured detail material.
-const KIT_WALL={'sa-panel5':['plaster',0xc4c1b6],'sa-panel5s':['plaster',0xc4c1b6],'sa-panel9':['plaster',0xd2cec2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
+const KIT_WALL={'sa-panel5':['panel',0xd8d4ca],'sa-panel5s':['panel',0xd4d0c4],'sa-panel9':['panel',0xe0dcd2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
  'sa-club':['plaster',0xe5cf98],'sa-shop':['plaster',0xd9dfe0],'sa-council':['brick',0xc9b8a5],'sa-villa':['brick',0xc9b8a5],'sa-kitchen':['plaster',0xe9e6da],'sa-shed':['wood',0x8f7f69]};
 const KIT_ROOF={'sa-school':0x7d9480,'sa-council':0x8a4d3c,'sa-villa':0x6f3b2e,'sa-club':0x9b9d97,'sa-kitchen':0xa8a59b,'sa-shed':0x8c705d,'sa-panel5s':0xaeaca4};
 const KIT_PLAIN={trim:0xeeebe2,frame:0xe8e6df,sill:0x9aa0a2,metal:0x8d9295,door:0x5a4836,dark:0x3d3a36,seam:0x8e8b82,sign:0x2f5aa8,flag:0x2d62b4,balcA:0xd2d0c8,balcB:0xb7c4c8,balcC:0xc8c3a8};
@@ -346,9 +346,12 @@ export function makeSettlementArt(surfaces={},kit=null){
   const name='sk-'+asset.id;if(!kit?.getObjectByName(name))return null;
   // Per-asset material instances, as for the procedural assets (thermal building frames are per material).
   const own=new Map(),local=m=>{if(!own.has(m)){const c=m.clone();c.userData={...m.userData};own.set(m,c);}return own.get(m);};
-  const [wk,wc]=KIT_WALL[asset.id]||['plaster',0xd8d4c8],wall=mat(wk,wc,wk),roof=mat('metalRoof',KIT_ROOF[asset.id]??0xa3a59e,'metalRoof'),eave=mat('wood',0x8a7b6c,'wood');
+  const [wk,wc]=KIT_WALL[asset.id]||['plaster',0xd8d4c8],wall=mat(wk,wc,wk==='panel'?'plaster':wk),roof=mat('metalRoof',KIT_ROOF[asset.id]??0xa3a59e,'metalRoof'),eave=mat('wood',0x8a7b6c,'wood');
   const tex={wall,roof,ridge:roof,base:plinth,concrete,bitumen,boards:wk==='wood'?wall:eave,fascia:eave,soffit:eave,chimney:mat('brick',0xb07a66,'brick'),glass};
-  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:local(tex[role])}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
+  // First-person shading on the per-asset clones (no-ops in the flight view).
+  const shade={wall:m=>weatherMaterial(m),roof:m=>weatherMaterial(m,{kind:1,strength:.8}),ridge:m=>weatherMaterial(m,{kind:1,strength:.8}),base:m=>weatherMaterial(m,{kind:2,strength:.7}),
+   concrete:m=>weatherMaterial(m,{kind:2,strength:.7}),boards:m=>weatherMaterial(m,{strength:.7}),chimney:m=>weatherMaterial(m,{kind:2,strength:.8}),glass:m=>interiorGlass(m)};
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:(shade[role]||(m=>m))(local(tex[role]))}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
   if(!k)return null;
   return {id:asset.id,kit:true,scale:1,yaw:0,footprint:{x:asset.width,z:asset.depth},...k,anchors:k.anchors||ANCHORS[asset.id]};
  }
