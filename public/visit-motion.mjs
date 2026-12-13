@@ -1,0 +1,76 @@
+// Resident exploration: deterministic scenery, local pedestrian motion, no flight session.
+import {contains} from './world-pack.mjs';
+import {villageForTile,nearGroundHeight} from './countryside-layout.mjs';
+import {BUILDING_ASSETS} from './building-assets.mjs';
+import {SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
+export const EYE_HEIGHT=1.68, WALK_SPEED=1.65, RUN_SPEED=4.5, BODY_RADIUS=.28;
+const catalog={...Object.fromEntries(BUILDING_ASSETS.map(a=>[a.id,a])),...SETTLEMENT_BY_ID};
+export const settlementLabels={farmstead:'农庄',village:'村庄',large:'大型村庄',town:'城镇'};
+export function walkGround(world,x,z){return nearGroundHeight(world,x,z,0);}
+export function blocksResident(world,x,z,r=BODY_RADIUS){
+ if(!contains(world,x,z))return true;
+ const s=world.tileSize;
+ // Settlements are contained in their tile. Include neighbors at tile boundaries.
+ for(let tz=Math.floor((z-r)/s);tz<=Math.floor((z+r)/s);tz++)for(let tx=Math.floor((x-r)/s);tx<=Math.floor((x+r)/s);tx++){
+  if(tx<world.bounds.minX||tx>world.bounds.maxX||tz<world.bounds.minZ||tz>world.bounds.maxZ)continue;
+  const v=villageForTile(world,tx,tz);if(!v)continue;
+  for(const a of v.homes){
+   const spec=catalog[a.assetId],w=spec?.width??a.w,d=spec?.depth??a.d;
+   const dx=x-a.x,dz=z-a.z;if(Math.abs(dx)>Math.hypot(w,d)/2+r||Math.abs(dz)>Math.hypot(w,d)/2+r)continue;
+   const c=Math.cos(a.angle),sn=Math.sin(a.angle),lx=c*dx-sn*dz,lz=sn*dx+c*dz;
+   if(Math.abs(lx)<w/2+r&&Math.abs(lz)<d/2+r)return true;
+  }
+  for(const a of v.gardenTrees){if(Math.hypot(x-a.x,z-a.z)<r+.25)return true;}
+ }
+ return false;
+}
+export function chooseSettlement(world,previous=null,rand=Math.random){
+ if(world.generator!=='fictional-rolling-v1')return null;
+ const b=world.bounds,nx=b.maxX-b.minX+1,nz=b.maxZ-b.minZ+1,count=nx*nz;
+ const seen=new Set();
+ function at(i){
+  if(seen.has(i))return null;seen.add(i);
+  const tx=b.minX+i%nx,tz=b.minZ+Math.floor(i/nx),key=tx+','+tz;
+  if(key===previous)return null;
+  const v=villageForTile(world,tx,tz);if(!v||!v.homes.length)return null;
+  const row=v.rows.find(r=>r.main);if(!row)return null;
+  const centre=Number.isFinite(v.centreU)?v.centreU:0;
+  const start=Math.max(row.start+4,Math.min(row.end-4,centre+(rand()-.5)*Math.min(90,v.half)));
+  for(const u of [start,centre,0,-v.half*.35,v.half*.35]){
+   if(u<row.start+2||u>row.end-2)continue;
+   for(const side of [1,-1,0]){
+    const off=side*(row.width*.5+.75),q=v.point(u,v.rowAt(row,u)+off),y=walkGround(world,q.x,q.z);
+    if(y<=.15||!Number.isFinite(y)||blocksResident(world,q.x,q.z))continue;
+    const p=v.point(u+1,v.rowAt(row,u+1)+off);
+    return {...q,y,yaw:Math.atan2(q.x-p.x,q.z-p.z),key,tx,tz,type:v.type,homes:v.homes.length};
+   }
+  }
+  return null;
+ }
+ for(let i=0;i<Math.min(96,count*2);i++){const a=at(Math.min(count-1,Math.floor(rand()*count)));if(a)return a;}
+ const offset=Math.min(count-1,Math.floor(rand()*count));
+ for(let i=0;i<count;i++){const a=at((offset+i)%count);if(a)return a;}
+ return null;
+}
+// Camera looks down -Z at yaw 0. Diagonal input is normalized.
+export function moveIntent(yaw,forward,side,sprint=false){
+ const length=Math.hypot(forward,side);if(!length)return {x:0,z:0};
+ const speed=(sprint?RUN_SPEED:WALK_SPEED)/Math.max(1,length);
+ return {x:(side*Math.cos(yaw)-forward*Math.sin(yaw))*speed,z:(-side*Math.sin(yaw)-forward*Math.cos(yaw))*speed};
+}
+export function stepResident(p,vel,dt,ground,blocked,jump=false){
+ dt=Math.max(0,Math.min(.05,dt));const out={...p};
+ if(jump&&out.grounded){out.grounded=false;out.vy=4.1;}
+ const dx=vel.x*dt,dz=vel.z*dt,n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.12));
+ function attempt(x,z){
+  if(blocked(x,z))return;
+  const h=ground(x,z);if(!Number.isFinite(h)||h<=.05||h>out.y+.38)return;
+  out.x=x;out.z=z;if(out.grounded&&Math.abs(h-out.y)<=.38)out.y=h;
+ }
+ for(let i=0;i<n;i++){if(dx)attempt(out.x+dx/n,out.z);if(dz)attempt(out.x,out.z+dz/n);}
+ const h=ground(out.x,out.z);
+ if(out.grounded&&out.y-h>.38){out.grounded=false;out.vy=0;}
+ if(!out.grounded){out.vy-=9.81*dt;out.y+=out.vy*dt;if(out.y<=h){out.y=h;out.vy=0;out.grounded=true;}}
+ else{out.y=h;out.vy=0;}
+ return out;
+}

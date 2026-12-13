@@ -16,6 +16,7 @@ import { mkdirSync, existsSync, createReadStream, statSync, readFileSync } from 
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root=dirname(fileURLToPath(import.meta.url));
+const visitMode=process.argv.includes('--visit');
 const pack=activePack(root);
 const dbPath=resolve(process.env.SKY_DB || resolve(root,'data','sky.sqlite'));
 mkdirSync(dirname(dbPath),{recursive:true});
@@ -54,7 +55,7 @@ const world={...pack,seed:pack.generator==='legacy-island-v1'?legacy.seed:pack.s
 world.revision=createHash('sha256').update(JSON.stringify(world)).digest('hex');
 // Spawn mode (--spawn=random|saved|largest|town|village|x,z, default random): see dev-spawn.mjs.
 const spawnMode=spawnSpec()||'random',randomMode=spawnMode==='random';
-const devSpawn=findSpawn(world,spawnMode),spawnPoint=devSpawn||world.spawn;
+const devSpawn=visitMode?null:findSpawn(world,spawnMode),spawnPoint=devSpawn||world.spawn;
 const nextSpawn=()=>randomMode?randomSpawn(world):spawnPoint;
 // Ground station of each player's current flight: the ground point below where it spawned.
 const stations=new Map(),stationAt=s=>({x:s.x,z:s.z,y:elevation(world,s.x,s.z)});
@@ -88,6 +89,14 @@ routes['/settlement-catalog.mjs']=['public/settlement-catalog.mjs','text/javascr
 routes['/building-proxy.mjs']=['public/building-proxy.mjs','text/javascript; charset=utf-8'];
 routes['/village-life.mjs']=['public/village-life.mjs','text/javascript; charset=utf-8'];
 routes['/life-textures.mjs']=['public/life-textures.mjs','text/javascript; charset=utf-8'];
+if(visitMode){
+ routes['/']=['public/visit.html','text/html; charset=utf-8'];
+ routes['/visit']=routes['/'];
+ routes['/visit.html']=routes['/'];
+ routes['/visit.mjs']=['public/visit.mjs','text/javascript; charset=utf-8'];
+ routes['/visit-motion.mjs']=['public/visit-motion.mjs','text/javascript; charset=utf-8'];
+ routes['/visit.css']=['public/visit.css','text/css; charset=utf-8'];
+}
 routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
 routes['/vehicle-check.html']=['public/vehicle-check.html','text/html; charset=utf-8'];
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
@@ -119,11 +128,14 @@ function tickFlights(){
   }).catch(e=>{if(!stopping)endFlight(id,entry,e.message)}).finally(()=>{entry.busy=false});
  }
 }
-const flightTimer=setInterval(tickFlights,50);flightTimer.unref();
+const flightTimer=visitMode?null:setInterval(tickFlights,50);flightTimer?.unref();
+// Bounded, ephemeral pedestrian presence only for the shared traffic service.
+const visitors=new Map(),VISITOR_TTL=10000;
 const ambientTimer=setInterval(()=>{
  if(stopping)return;
  try{const now=performance.now(),players=[];
   for(const entry of flights.values())if(!entry.ended&&!entry.initializing&&entry.state&&now-entry.contact<15000)players.push(entry.state);
+  for(const [id,v] of visitors){if(now-v.at>VISITOR_TTL)visitors.delete(id);else players.push(v);}
   ambient.advance(players,now);
  }catch(e){console.warn('Ambient scenery:',e.message);}
 },AMBIENT_TICK_MS);ambientTimer.unref();
@@ -135,6 +147,16 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
+ if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
+  const b=await readBody(req),now=performance.now();
+  if(typeof b?.id!=='string'||!(/^[a-f0-9]{32}$/).test(b.id)||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!contains(world,b.x,b.z))return json(res,400,{error:'Invalid visitor position'});
+  for(const [id,v] of visitors)if(now-v.at>VISITOR_TTL)visitors.delete(id);
+  const old=visitors.get(b.id);
+  if(!old&&visitors.size>=32)return json(res,429,{error:'Visitor capacity'});
+  if(!old||now-old.at>=150)visitors.set(b.id,{x:b.x,z:b.z,at:now});
+  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1)});
+ }
+ if(visitMode&&(path==='/api/join'||path.startsWith('/api/civilian/')||path==='/api/state'||path==='/api/leave'))return json(res,404,{error:'Flight sessions disabled in scenery test mode'});
  if(req.method==='POST'&&path==='/api/join'){
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);p=lookup.get(token);}
@@ -182,5 +204,5 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&routes[path]){const [rel,type]=routes[path],f=resolve(root,rel);if(!existsSync(f))return json(res,path.startsWith('/assets/')?404:503,{error:path.startsWith('/assets/')?'Optional art not installed':'Run npm install first'});res.writeHead(200,{'Content-Type':type,'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  json(res,404,{error:'not found'});
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
-const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(`Sky Arcade: http://${host}:${port}`));
+const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(`Sky Arcade${visitMode?' [scenery test]':''}: http://${host}:${port}`));
 function stop(){stopping=true;clearInterval(flightTimer);clearInterval(ambientTimer);fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
