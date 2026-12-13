@@ -135,6 +135,7 @@ export function createTakeoffMedia(video,{now=()=>performance.now(),wait=ms=>new
 /* Original, short two-source screen transition. No pixel readback or changes
    to either source; compose horizontally fragmented images on a temporary canvas. */
 export const TAKEOFF_TRANSITION_MS=520;
+export function transitionElapsed(elapsed,delta){return Math.min(TAKEOFF_TRANSITION_MS,elapsed+Math.max(0,Math.min(50,Number.isFinite(delta)?delta:0)));}
 export function transitionBands(progress){
  const t=Math.max(0,Math.min(1,progress));
  return Array.from({length:16},(_,i)=>{
@@ -170,13 +171,13 @@ export function createTakeoffTransition(canvas,film,live,{doc=document,raf=reque
   canvas.width=a.width=b.width=w;canvas.height=a.height=b.height=h;
   try{drawFitted(ca,film,w,h,true);drawFitted(cb,live,w,h,false);ctx.drawImage(a,0,0);}catch{return;}
   canvas.hidden=false;
-  const start=now();
+  let previous=now(),elapsed=0;
   await new Promise(resolve=>{
    finish=resolve;
    const tick=()=>{
-    const t=Math.min(1,(now()-start)/TAKEOFF_TRANSITION_MS);
+    const time=now();elapsed=transitionElapsed(elapsed,time-previous);previous=time;const t=elapsed/TAKEOFF_TRANSITION_MS;
     try{
-     drawFitted(ca,film,w,h,true);drawFitted(cb,live,w,h,false);
+     drawFitted(ca,film,w,h,true); // Incoming frame is held throughout the short transfer.
      ctx.globalAlpha=1;ctx.drawImage(b,0,0);
      for(const band of transitionBands(t)){
       const y=Math.floor(band.y*h),bottom=Math.floor((band.y+band.height)*h),height=bottom-y;if(height<1)continue;

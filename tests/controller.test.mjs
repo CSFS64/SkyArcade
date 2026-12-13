@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs,automaticInputMode} from '../public/controller.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs,automaticInputMode,DEFAULT_KEYS,INPUT_ACTIONS,HOLD_ACTIONS,normalizeBinding,eventBinding,actionForBinding,bindingAxis,releaseBinding,bindingLabel} from '../public/controller.mjs';
 const pad={id:'F310',connected:true,mapping:'standard',axes:[.6,.3,.8,-.9],buttons:Array.from({length:8},(_,i)=>({value:i===7?.7:0}))};
 test('default right stick pitch and roll, reversed left stick yaw',()=>{let s=normalizeSettings();assert.equal(s.roll.axis,2);assert.equal(s.pitch.axis,3);assert.equal(s.yaw.axis,0);assert.ok(readAxis(pad,s.roll,s.deadzone)>0);assert.ok(readAxis(pad,s.pitch,s.deadzone)>0);assert.ok(readAxis(pad,s.yaw,s.deadzone)<0);assert.equal(readButton(pad,s.throttleUp),.7);});
 test('remapping and inversion, dead zone, disabled and missing inputs',()=>{let s=normalizeSettings({roll:{axis:1,invert:true},deadzone:.1});assert.ok(readAxis(pad,s.roll,s.deadzone)<0);assert.equal(readAxis({axes:[.05]}, {axis:0,invert:false},.1),0);assert.equal(readAxis(pad,{axis:-1,invert:false},.1),0);assert.equal(readAxis(null,s.roll,.1),0);assert.equal(readButton(null,0),0);});
@@ -41,3 +41,38 @@ test('LWIR gamepad bindings default to disabled and round-trip',async()=>{
  const pad={buttons:[{value:0},{value:.2},{value:.6},{value:1}]};
  assert.equal(buttonDown(pad,3),true);assert.equal(buttonDown(pad,2),true);assert.equal(buttonDown(pad,1),false);assert.equal(buttonDown(pad,-1),false);assert.equal(buttonDown(null,3),false);
 });
+
+test('independent complete keymaps and settings persistence',()=>{
+ const d=normalizeSettings(),s=normalizeSettings({autoMode:false,mode:'keyboard',keyMaps:{keyboard:{rollLeft:'KeyJ'},mouse:{throttleIncrease:'Mouse0'},gamepad:{paletteNext:'Shift+KeyP'}}});
+ assert.equal(d.keyMaps.gamepad.paletteNext,'Shift+KeyT');assert.equal(d.keyMaps.gamepad.paletteAlternate,undefined);
+ assert.equal(s.keyMaps.keyboard.rollLeft,'KeyJ');assert.equal(s.keyMaps.mouse.rollLeft,'KeyA');assert.equal(s.keyMaps.mouse.throttleIncrease,'Mouse0');assert.equal(s.keyMaps.gamepad.paletteNext,'Shift+KeyP');
+ assert.equal(s.autoMode,false);assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))),s);
+ for(const mode of ['keyboard','mouse','gamepad'])assert.deepEqual(Object.keys(s.keyMaps[mode]),Object.keys(INPUT_ACTIONS));
+});
+test('exact LWIR chords do not restart or toggle the wrong mode',()=>{
+ const key=(code,shiftKey=false)=>({code,shiftKey});
+ for(const mode of ['keyboard','mouse','gamepad']){
+  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyR',true),mode)),null);
+  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyR'),mode)),'restart');
+  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyT',true),mode)),'paletteNext');
+  assert.equal(actionForBinding(DEFAULT_KEYS,eventBinding(key('KeyT'),mode)),'thermalSwitch');
+ }
+ assert.equal(eventBinding({button:3,shiftKey:true},'mouse',true),'Shift+Mouse3');assert.equal(eventBinding({button:3},'keyboard',true),null);assert.equal(bindingLabel('Shift+KeyR'),'Shift+R');
+});
+test('disabled invalid and duplicate bindings are handled deterministically',()=>{
+ const s=normalizeSettings({keyMaps:{keyboard:{rollLeft:null,rollRight:'KeyW'},gamepad:{paletteNext:'Mouse2'}}});
+ assert.equal(s.keyMaps.keyboard.rollLeft,null);assert.equal(s.keyMaps.keyboard.rollRight,'KeyW');assert.equal(s.keyMaps.keyboard.pitchUp,null);
+ assert.equal(s.keyMaps.gamepad.paletteNext,'Shift+KeyT');assert.equal(normalizeBinding('Shift+Ctrl+KeyM'),'Ctrl+Shift+KeyM');assert.equal(normalizeBinding('Shift+Shift+KeyM'),undefined);assert.equal(normalizeBinding('ShiftLeft'),undefined);
+});
+test('held keys and mouse release without stuck inputs',()=>{
+ const map={...DEFAULT_KEYS,rollRight:'Shift+KeyD',throttleIncrease:'Mouse0'},keys=new Set(['Shift+KeyD','Mouse0','KeyA']);
+ assert.equal(bindingAxis(keys,map,'rollRight','rollLeft'),0);assert.equal(bindingAxis(keys,map,'throttleIncrease','throttleDecrease'),1);
+ releaseBinding(keys,'ShiftLeft');assert.equal(bindingAxis(keys,map,'rollRight','rollLeft'),-1);releaseBinding(keys,'Mouse0');releaseBinding(keys,'KeyA');assert.equal(keys.size,0);assert.ok(!HOLD_ACTIONS.includes('restart'));
+});
+
+test('migrate old accidental Shift+R defaults without losing other custom bindings',()=>{
+ const s=normalizeSettings({keyMaps:{keyboard:{paletteNext:'Shift+KeyR',paletteAlternate:'Shift+KeyT',rollLeft:'KeyJ'},mouse:{paletteNext:'Shift+KeyP'},gamepad:{paletteNext:null}}});
+ assert.equal(s.keyMaps.keyboard.paletteNext,'Shift+KeyT');assert.equal(s.keyMaps.keyboard.paletteAlternate,undefined);assert.equal(s.keyMaps.keyboard.rollLeft,'KeyJ');assert.equal(s.keyMaps.mouse.paletteNext,'Shift+KeyP');assert.equal(s.keyMaps.gamepad.paletteNext,null);
+});
+
+test('new custom palette keys remain configurable after migration',()=>{const s=normalizeSettings({keyMaps:{keyboard:{paletteNext:'Shift+KeyR'}}});assert.equal(s.keyMaps.keyboard.paletteNext,'Shift+KeyR');assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))),s);});

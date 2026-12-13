@@ -9,7 +9,9 @@ import {THERMAL_CLASS} from './thermal.mjs';
 export function makeAmbientTraffic(scene,world){
  const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),matrix=new THREE.Matrix4(),color=new THREE.Color();
  let disposed=false,started=false,ready=false,visibleCount=0,lastSeconds=null,sequence=-1,lastSnapshotTime=null;
- const cars=new Map();
+ const cars=new Map();let loadingPaused=false,loadWaiters=[];
+ function setLoadingPaused(on){loadingPaused=on;if(!on)for(const resume of loadWaiters.splice(0))resume();}
+ async function waitLoading(){while(loadingPaused&&!disposed)await new Promise(resolve=>loadWaiters.push(resolve));}
  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t;
  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
  const near=1550,far=2250,triangleBudget=420000;
@@ -35,7 +37,7 @@ export function makeAmbientTraffic(scene,world){
   for(const a of VEHICLE_ART){
    if(disposed)return;let root=null;const ignoredMaps=new Set();
    try{
-    ({scene:root}=await loader.loadAsync(vehicleURL(a)));
+    await waitLoading();if(disposed)return;({scene:root}=await loader.loadAsync(vehicleURL(a)));await waitLoading();
     if(disposed){releaseRoot(root);return;}
     root.updateMatrixWorld(true);
     const bounds=new THREE.Box3().setFromObject(root),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3()),long=Math.max(size.x,size.z);
@@ -127,5 +129,5 @@ export function makeAmbientTraffic(scene,world){
   }
   for(const a of assets){a.fade.needsUpdate=true;for(const {mesh} of a.meshes){mesh.count=a.count;mesh.visible=a.count>0;mesh.instanceMatrix.needsUpdate=true;}}
  }
- return {start,accept,get sequence(){return sequence;},update,get count(){return visibleCount;},dispose(){disposed=true;cars.clear();for(const a of assets)for(const {mesh} of a.meshes){scene.remove(mesh);mesh.dispose();}for(const g of resources)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();assets.length=0;}};
+ return {start,accept,setLoadingPaused,get sequence(){return sequence;},update,get count(){return visibleCount;},dispose(){disposed=true;setLoadingPaused(false);cars.clear();for(const a of assets)for(const {mesh} of a.meshes){scene.remove(mesh);mesh.dispose();}for(const g of resources)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();assets.length=0;}};
 }

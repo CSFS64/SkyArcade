@@ -166,6 +166,25 @@ export function makeRollIndicator(root){
   root.setAttribute('aria-label','横滚 '+angle.toFixed(1)+'°，俯仰 '+pitchDeg.toFixed(1)+'°');
  }};
 }
+// Close only when a deliberate pointer press and release both occur on the
+// backdrop, never on a native select, scroll bar, or an inside-to-outside drag.
+export function installDialogDismiss(dialog,close){
+ let outsidePointer=null;
+ const outside=e=>{
+  if(e.target!==dialog)return false;
+  const r=dialog.getBoundingClientRect();
+  return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;
+ };
+ dialog.querySelector('[data-settings-close]').addEventListener('click',close);
+ dialog.addEventListener('pointerdown',e=>{outsidePointer=e.button===0&&outside(e)?e.pointerId:null;});
+ dialog.addEventListener('pointerup',e=>{
+  const dismiss=outsidePointer!==null&&outsidePointer===e.pointerId&&outside(e);
+  outsidePointer=null;
+  if(dismiss){e.preventDefault();close();}
+ });
+ dialog.addEventListener('pointercancel',()=>{outsidePointer=null;});
+ dialog.addEventListener('close',()=>{outsidePointer=null;});
+}
 export function installHudTextSettings(roll){
  const get=id=>document.getElementById(id),dialog=get('hudTextSettings'),key='sky.hud.text.v1';
  let saved=normalizeHudText();try{saved=normalizeHudText(JSON.parse(localStorage.getItem(key)||'null'))}catch{}
@@ -174,10 +193,12 @@ export function installHudTextSettings(roll){
  get('openHudTextMenu').onclick=()=>{fill(saved);dialog.showModal()};
  get('hudTextReset').onclick=()=>fill(hudTextDefaults);
  get('hudTextCancel').onclick=()=>dialog.close();
- get('hudTextApply').onclick=()=>{
+ const apply=()=>{
   saved=normalizeHudText({top:get('hudTextTop').value,bottom:get('hudTextBottom').value});
   roll.setText(saved);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}dialog.close();
  };
+ get('hudTextApply').onclick=apply;
+ installDialogDismiss(dialog,apply);
  return dialog;
 }
 
@@ -283,9 +304,15 @@ export function installHudLayoutEditor(roll){
  layer.addEventListener('pointerup',release);
  layer.addEventListener('pointercancel',release);
  layer.addEventListener('lostpointercapture',release);
- layer.addEventListener('pointerdown',e=>{if(e.target===layer)select(null)});
+ // The OSD editor occupies the full viewport; blank background clicks save
+ // and exit, while clicks/drags on editable frames still edit as before.
+ let blankPointer=null;
+ layer.addEventListener('pointerdown',e=>{blankPointer=e.target===layer&&e.button===0&&!drag?e.pointerId:null;});
+ layer.addEventListener('pointerup',e=>{const dismiss=blankPointer!==null&&blankPointer===e.pointerId&&e.target===layer;blankPointer=null;if(dismiss)finish(true);});
+ layer.addEventListener('pointercancel',()=>{blankPointer=null;});
  function finish(commit){
   if(!active)return;
+  blankPointer=null;
   if(drag){const pointer=drag.pointer;drag=null;if(layer.hasPointerCapture(pointer))layer.releasePointerCapture(pointer)}
   if(commit){saved=normalizeHudLayout(draft);savedElements=normalizeHudElements(draftElements);try{localStorage.setItem(key,JSON.stringify(saved));localStorage.setItem(elementKey,JSON.stringify(savedElements))}catch{}}
   draftElements=normalizeHudElements(savedElements);applyElements();
@@ -301,6 +328,7 @@ export function installHudLayoutEditor(roll){
  }
  get('openHudLayoutMenu').onclick=open;
  get('hudLayoutSave').onclick=()=>finish(true);
+ get('hudLayoutClose').onclick=()=>finish(true);
  get('hudCenterX').onclick=()=>center('x');get('hudCenterY').onclick=()=>center('y');
  get('hudLayoutCancel').onclick=()=>finish(false);
  get('hudLayoutReset').onclick=()=>{draft={};draftElements=normalizeHudElements();applyElements();select(null);apply();refresh()};
