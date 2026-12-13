@@ -45,3 +45,12 @@ test('building batching leaves partial ranges, incompatible attributes and mirro
  const parts=[{geometry:g,material:mat,matrix:new THREE.Matrix4()},{geometry:partial,material:mat,matrix:new THREE.Matrix4()},{geometry:different,material:mat,matrix:new THREE.Matrix4()},{geometry:g,material:mat,matrix:new THREE.Matrix4().makeScale(-1,1,1)}];
  const result=batchBuildingParts(parts,mergeGeometries);assert.equal(result.length,4);for(const p of parts)assert.ok(result.includes(p));g.dispose();partial.dispose();different.dispose();mat.dispose();
 });
+
+test('bakePartMatrices moves part transforms into geometry and keeps mirrored parts',async()=>{
+ const THREE=await import('three');const {bakePartMatrices}=await import('../public/building-assets.mjs');
+ const g=new THREE.BoxGeometry(1,1,1),m=new THREE.Matrix4().makeTranslation(5,0,0),identity=new THREE.Matrix4(),mirror=new THREE.Matrix4().makeScale(-1,1,1);
+ const [a,b,c]=bakePartMatrices([{geometry:g,material:1,matrix:m},{geometry:g,material:2,matrix:identity},{geometry:g,material:3,matrix:mirror}]);
+ assert.notEqual(a.geometry,g);assert.ok(a.matrix.equals(identity));a.geometry.computeBoundingBox();assert.equal(a.geometry.boundingBox.min.x,4.5);
+ assert.equal(b.geometry,g);assert.equal(c.geometry,g);assert.ok(c.matrix.equals(mirror));
+ g.computeBoundingBox();assert.equal(g.boundingBox.min.x,-.5);
+});

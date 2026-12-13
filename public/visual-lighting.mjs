@@ -1,7 +1,7 @@
 import * as THREE from '/vendor/three.module.js';
 import { CSM } from '/vendor/addons/csm/CSM.js';
 import { solarState } from './world-light.mjs';
-import { THERMAL_PARS_CLASSES, thermalSurfaceGLSL, thermalClimate, THERMAL_CLASS_COUNT } from './thermal.mjs';
+import { THERMAL_PARS_CLASSES, THERMAL_PARS_SKY, THERMAL_VERTEX_PARS, THERMAL_VERTEX_MAIN, thermalMaterialPars, thermalSurfaceGLSL, thermalClimate, THERMAL_CLASS_COUNT, THERMAL_INTERIOR_C } from './thermal.mjs';
 import { makeThermalOutput } from './thermal-output.mjs';
 export function makeVisualLighting(scene,camera,renderer){
  const hemi=new THREE.HemisphereLight(0xb9d2ed,0x77644b,.3);scene.add(hemi);
@@ -17,20 +17,25 @@ export function makeVisualLighting(scene,camera,renderer){
  updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=.12;l.shadow.radius=1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
  // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
- const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
+ const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalNight:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalInterior:{value:THERMAL_INTERIOR_C/100},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
  const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze},...thermal};
  let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null;
  // Materials may tag themselves with userData.thermalClass (see THERMAL_CLASS); untagged ones are classified by colour.
  function thermalPatch(shader,m){
   if(!shader.fragmentShader.includes('#include <opaque_fragment>'))return;
   const terrain=shader.fragmentShader.includes('float roadCore=surfaceWeights.g;')&&shader.fragmentShader.includes('float rock=');
-  shader.uniforms.thermalClass={value:m.userData?.thermalClass??-1};
-  shader.fragmentShader=THERMAL_PARS_CLASSES+'uniform float thermalClass;\n'+shader.fragmentShader.replace('#include <opaque_fragment>','#include <opaque_fragment>\n'+thermalSurfaceGLSL(terrain));
+  // Optional model frame (setThermalFrame): vehicle, building or tree profile with its bounding box.
+  const f=m.userData?.thermalFrame,framed=shader.vertexShader.includes('#include <begin_vertex>');
+  Object.assign(shader.uniforms,{thermalClass:{value:m.userData?.thermalClass??-1},thermalProfile:{value:f?.profile??0},
+   thermalBoxMin:{value:new THREE.Vector3(...(f?.min??[0,0,0]))},thermalBoxMax:{value:new THREE.Vector3(...(f?.max??[1,1,1]))},
+   thermalFront:{value:new THREE.Vector3(...(f?.front??[0,0,1]))},thermalKind:{value:f?.kind??0},thermalMetalEps:{value:f?.metalEps??m.userData?.thermalMetalEps??.35}});
+  if(framed)shader.vertexShader=THERMAL_VERTEX_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+THERMAL_VERTEX_MAIN);
+  shader.fragmentShader=THERMAL_PARS_CLASSES+THERMAL_PARS_SKY+thermalMaterialPars(framed)+shader.fragmentShader.replace('#include <opaque_fragment>','#include <opaque_fragment>\n'+thermalSurfaceGLSL(terrain));
  }
  function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
- if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v1';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
+ if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
@@ -39,7 +44,7 @@ export function makeVisualLighting(scene,camera,renderer){
   // LWIR: surfaces emit their temperature; the lit result is only used to find sun and shadow.
   // Fog and background become the air temperature (the fog chunk drops sun scattering itself).
   if(seconds-lastClimate>=.5||!climate){lastClimate=seconds;climate=thermalClimate(epochMs);
-   thermal.thermalAir.value=climate.airC/100;thermal.thermalBase.value.set(climate.base);thermal.thermalSolar.value.set(climate.solar);thermal.thermalHeat.value=climate.heat;
+   thermal.thermalAir.value=climate.airC/100;thermal.thermalBase.value.set(climate.base);thermal.thermalNight.value.set(climate.night);thermal.thermalSolar.value.set(climate.solar);thermal.thermalHeat.value=climate.heat;
    thermal.thermalSkyHorizon.value=climate.skyHorizonC/100;thermal.thermalSkyZenith.value=climate.skyZenithC/100;thermal.thermalSkyCloud.value=climate.skyCloudC/100;thermal.thermalSunHot.value=3*climate.sunVisible;}
   thermal.thermalDirect.value=s.direct;thermal.thermalSunI.value=s.sunIntensity*(sunColor.r+sunColor.g+sunColor.b)/3;
   const e=thermal.thermalAir.value;scene.fog.color.setRGB(e,e,e);scene.background.setRGB(e,e,e);

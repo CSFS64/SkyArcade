@@ -6,10 +6,10 @@ import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
 import {visualFamily,selectVisual,edgeBlend,visualSkirt} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
-import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts} from './building-assets.mjs';
+import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType, footingHeights, scenicRoadPaths } from './countryside-layout.mjs';
-import { THERMAL_CLASS } from './thermal.mjs';
+import { THERMAL_CLASS, THERMAL_PROFILE, setThermalFrame, buildingThermalClass } from './thermal.mjs';
 // Decorative scenery only. No collision, navigation or gameplay state.
 // Keep the actual source silhouette at every LOD. Decimate small static
 // primitives only when attributes and bounding extents remain valid.
@@ -49,7 +49,7 @@ export async function loadBuildingArt(renderer){
    if(!parts.length||parts.length>96||triangles>100000)throw Error('Source mesh budget exceeded: '+triangles+' triangles, '+parts.length+' parts');
    const scale=buildingScale(a,size),origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
    for(const part of parts)part.matrix.premultiply(origin);
-   const reduced=parts.map(meshLOD),batched=batchBuildingParts(parts,mergeGeometries),lodParts=batchBuildingParts(reduced,mergeGeometries),yaw=size.z>size.x?Math.PI/2:0;
+   const reduced=parts.map(meshLOD),batched=bakePartMatrices(batchBuildingParts(parts,mergeGeometries)),lodParts=bakePartMatrices(batchBuildingParts(reduced,mergeGeometries)),yaw=size.z>size.x?Math.PI/2:0;
    const retained=new Set([...batched,...lodParts].map(p=>p.geometry));
    for(const g of new Set([...parts,...reduced].map(p=>p.geometry)))if(!retained.has(g))g.dispose();
    out.push({...a,parts:batched,lodParts,size,scale,yaw});
@@ -120,11 +120,13 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
  const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
  const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces);
- // LWIR surface classes. Original village art records a surface role; imported art is classified by material name.
+ // LWIR surface classes for footings, trim and roads.
  const thermalTag=(m,c)=>{if(m&&m.userData.thermalClass===undefined)m.userData.thermalClass=c;};
  thermalTag(footingMat,THERMAL_CLASS.CONCRETE);thermalTag(trimMat,THERMAL_CLASS.WALL);
  for(const [k,m] of Object.entries(roadMats))thermalTag(m,/concrete|cracked/i.test(k)?THERMAL_CLASS.CONCRETE:k==='gravel'?THERMAL_CLASS.ROCK:k==='dirt'?THERMAL_CLASS.SOIL:THERMAL_CLASS.ASPHALT);
- for(const a of [...buildingArt,...originalArt.assets.values()])for(const p of [...a.parts,...(a.lodParts||[])]){const n=p.material?.userData.thermalRole??p.material?.name??'';thermalTag(p.material,/roof|tile|shingle/i.test(n)?THERMAL_CLASS.ROOF:n==='foundation'?THERMAL_CLASS.CONCRETE:/glass|window/i.test(n)?THERMAL_CLASS.CONCRETE:THERMAL_CLASS.WALL);}
+ // Buildings: class from the original art's surface role or the imported material's name, plus the model
+ // frame for indoor heat, glazing and base-course detail.
+ for(const a of [...buildingArt,...originalArt.assets.values()])for(const p of [...a.parts,...(a.lodParts||[])]){const m=p.material;if(!m||m.userData.thermalFrame)continue;const role=String(m.userData.thermalRole??m.name??''),t=role==='glass'?{cls:THERMAL_CLASS.GLASS,metalEps:.6}:role==='wood'?{cls:THERMAL_CLASS.WALL,metalEps:.6}:buildingThermalClass(role);if(m.userData.thermalClass===undefined)m.userData.thermalClass=t.cls;setThermalFrame(m,{profile:THERMAL_PROFILE.BUILDING,min:[-a.size.x/2,0,-a.size.z/2],max:[a.size.x/2,a.size.y,a.size.z/2],metalEps:t.metalEps});}
  const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(roadMats),...[...buildingArt,...yardArt,...originalArt.assets.values()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);

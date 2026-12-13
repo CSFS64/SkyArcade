@@ -44,3 +44,14 @@ export function batchBuildingParts(parts,mergeGeometries,{allowTransparent=false
  }
  return out;
 }
+
+// Bake each part's transform into a copy of its geometry, so every part of one model is drawn in the
+// model's own frame (the LWIR view reads that frame for local detail). Mirrored parts keep their matrix.
+export function bakePartMatrices(parts){
+ return parts.map(p=>{
+  const e=p.matrix.elements;
+  if(e.every((v,i)=>v===(i%5===0?1:0))||p.matrix.determinant()<=0)return p;
+  const g=p.geometry.clone();g.applyMatrix4(p.matrix);g.computeBoundingBox();g.computeBoundingSphere();
+  return {...p,geometry:g,matrix:p.matrix.clone().identity()};
+ });
+}

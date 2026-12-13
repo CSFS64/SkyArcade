@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {thermalClimate,THERMAL_CLASS,agcStep,encodeStat,decodeStat,equalizeCurve} from '../public/thermal.mjs';
+import {thermalClimate,THERMAL_CLASS,THERMAL_PROFILE,agcStep,encodeStat,decodeStat,equalizeCurve,buildingThermalClass,treeThermalClass,vehicleThermalFrame,setThermalFrame,thermalSurfaceGLSL,THERMAL_TREE_GLSL} from '../public/thermal.mjs';
 const day0=Math.floor(Date.UTC(2026,6,1)/86400000)*86400000-120*60000; // world clock is UTC+2
 const at=h=>thermalClimate(day0+h*3600000);
 test('clear-night LWIR ordering: water and roads warm, grass and roofs cold',()=>{
@@ -37,4 +37,36 @@ test('equalised AGC curve is monotonic and gives the empty sky-ground gap almost
  assert.ok(at(.08)-at(-.36)<.25,'gap between sky and ground is compressed');
  const w=s.map((_,i)=>i<400?.25:1),cw=equalizeCurve(s,-.45,.32,{weights:w}),aw=x=>cw[Math.min(255,Math.round((x+.45)/.77*255))];
  assert.ok(aw(.30)-aw(.10)>.65,'down-weighted sky leaves most of the range for the ground');
+});
+
+test('night cooling depends on sky view; horizontal surfaces keep the tuned temperatures',()=>{
+ const c=thermalClimate(day0+2*3600000),C=THERMAL_CLASS;
+ for(const k of [C.GRASS,C.ROOF,C.ASPHALT]){
+  const flat=(c.base[k]-c.night[k])*100+c.solar[k]*80;
+  assert.ok(Math.abs(flat-c.temps[k])<1e-3);
+  assert.ok(c.night[k]>=0);
+ }
+ assert.ok(c.night[C.ROOF]>c.night[C.WALL]&&c.night[C.GRASS]>c.night[C.CANOPY]);
+ assert.ok(c.temps[C.TRUNK]>c.temps[C.CANOPY]&&c.temps[C.CHIMNEY]>c.temps[C.WALL]);
+ assert.equal(thermalClimate(day0+14*3600000).interiorC,21);
+});
+test('model materials are classified for LWIR detail',()=>{
+ const C=THERMAL_CLASS;
+ assert.equal(buildingThermalClass('Window_glass').cls,C.GLASS);
+ assert.equal(buildingThermalClass('chimney_mortar').cls,C.CHIMNEY);
+ assert.deepEqual(buildingThermalClass('weathered_sheet_metal'),{cls:C.ROOF,metalEps:.25});
+ assert.equal(buildingThermalClass('metalRoof').metalEps,.25);
+ assert.equal(buildingThermalClass('Roof-7').cls,C.ROOF);
+ assert.equal(buildingThermalClass('Material.007').cls,C.WALL);
+ assert.equal(treeThermalClass('pine_tree_01_bark'),C.TRUNK);
+ assert.equal(treeThermalClass('tree_small_02_branches'),C.TRUNK);
+ assert.equal(treeThermalClass('pine_tree_01_dead_branches'),C.CANOPY);
+ assert.equal(treeThermalClass('tree_small_02_leaves'),C.CANOPY);
+ const car=vehicleThermalFrame({x:1.8,y:1.4,z:4.5},'car'),truck=vehicleThermalFrame({x:6,y:3,z:2.4},'truck');
+ assert.deepEqual(car.front,[0,0,1]);assert.deepEqual(truck.front,[-1,0,0]);assert.equal(truck.kind,1);
+ assert.deepEqual(car.min,[-.9,0,-2.25]);assert.deepEqual(car.max,[.9,1.4,2.25]);
+ const m={userData:{}};setThermalFrame(m,{profile:THERMAL_PROFILE.BUILDING,min:[0,0,0],max:[1,2,3]});assert.equal(m.userData.thermalFrame.profile,THERMAL_PROFILE.BUILDING);
+});
+test('thermal GLSL avoids reversed smoothstep edges (undefined behaviour on some GPUs)',()=>{
+ for(const src of [thermalSurfaceGLSL(false),thermalSurfaceGLSL(true),THERMAL_TREE_GLSL])for(const m of src.matchAll(/smoothstep\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,/g))assert.ok(Number(m[1])<Number(m[2]),m[0]);
 });

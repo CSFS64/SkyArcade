@@ -1,10 +1,10 @@
 import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
-import {batchBuildingParts} from './building-assets.mjs';
+import {batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,VEHICLE_PART_LIMIT,VEHICLE_BATCH_LIMIT,prepareVehicleMaterial} from './vehicle-art.mjs';
 import {nearGroundHeight} from './countryside-layout.mjs';
-import {THERMAL_CLASS} from './thermal.mjs';
+import {THERMAL_CLASS,setThermalFrame,vehicleThermalFrame} from './thermal.mjs';
 // Render-only presentation of server-owned decorative scenery.
 export function makeAmbientTraffic(scene,world){
  const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),matrix=new THREE.Matrix4(),color=new THREE.Color();
@@ -56,7 +56,7 @@ export function makeAmbientTraffic(scene,world){
      const list=materialParts.get(p.material)||[];list.push(p.geometry);materialParts.set(p.material,list);
     }
     for(const [material,geometries] of materialParts){
-     material.userData.thermalClass=THERMAL_CLASS.VEHICLE;
+     material.userData.thermalClass=THERMAL_CLASS.VEHICLE;setThermalFrame(material,vehicleThermalFrame(size,a.kind));
      for(const ignored of prepareVehicleMaterial(material,geometries)){
       ignoredMaps.add(ignored.texture);
       console.info('Vehicle material compatibility:',a.id,material.name,'optional AO UV'+ignored.channel+' omitted');
@@ -64,7 +64,8 @@ export function makeAmbientTraffic(scene,world){
     }
     // These are instanced decorative meshes, not individually sorted glass.
     // Exact-material transparent batches can therefore share the static mesh.
-    const batched=batchBuildingParts(parts,mergeGeometries,{allowTransparent:true});
+    // Every part in the vehicle's own frame, so the LWIR view can place engine, tyres and exhaust.
+    const batched=bakePartMatrices(batchBuildingParts(parts,mergeGeometries,{allowTransparent:true}));
     if(batched.length>VEHICLE_BATCH_LIMIT){for(const p of batched)if(!parts.some(q=>q.geometry===p.geometry))p.geometry.dispose();throw Error('Too many material batches: '+batched.length);}
     // An omitted texture can still be shared by another material.
     const usedTextures=new Set(parts.flatMap(p=>Object.values(p.material).filter(v=>v?.isTexture)));
