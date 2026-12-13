@@ -8,21 +8,19 @@ import {isHomestead,SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
 import {BUILDING_ASSETS} from './building-assets.mjs';
 
 const linear=hex=>[(hex>>16)&255,(hex>>8)&255,hex&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
-export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire']);
+export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp']);
 // Texture tile sizes in metres (u along, v up) used by the materials' maps.
 export const LIFE_TILES=Object.freeze({picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
 const PICKET_PAINT=[0x4f7a45,0x3f6a96,0x8a5a36,0xb9b3a4,0x9a4535,0xe0dccd,0x5c8f8a,0xc2b07a];
 const SHEET_PAINT=[0x6e4330,0x35603f,0x35577f,0x7c3128,0xa3a8a6,0x5b5d5f];
 const GAS=0xd8b21e;
 
-export function villageLife(world,v,opts={}){
- const seed=world.seed,B={},props=[],ground=(x,z)=>nearGroundHeight(world,x,z,0);
- // Weeds near the camera: [x,y,z,rotation,scale,type] (0 nettle, 1 weed, 2 dandelion, 3 tall shrub).
- const weeds=[];const weed=(x,z,r,type,scale)=>weeds.push(x,ground(x,z)-.03,z,r*6.283,scale,type);
+// Geometry kit shared by the worker (street life) and the main thread (house connections).
+export function makeKit(world){
+ const B={},ground=(x,z)=>nearGroundHeight(world,x,z,0);
  // Growable typed arrays per material (plain array pushes were the main cost).
  const batch=k=>B[k]??={n:0,cap:0,position:null,normal:null,uv:null,color:null};
  function reserve(t,add){if(t.n+add<=t.cap)return;const cap=Math.max(1024,(t.n+add)*2),grow=(a,w)=>{const b=new Float32Array(cap*w);if(a)b.set(a.subarray(0,t.n*w));return b;};t.position=grow(t.position,3);t.normal=grow(t.normal,3);t.uv=grow(t.uv,2);t.color=grow(t.color,3);t.cap=cap;}
- const H=(a,b,k)=>hash(Math.round(a*7.31),Math.round(b*3.17),seed+k);
  function tri(k,a,b,c,n,ua,ub,uc,col){
   const t=batch(k);reserve(t,3);const i=t.n,P=t.position,N=t.normal,U=t.uv,C=t.color;t.n+=3;
   let o=i*3;P[o]=a[0];P[o+1]=a[1];P[o+2]=a[2];P[o+3]=b[0];P[o+4]=b[1];P[o+5]=b[2];P[o+6]=c[0];P[o+7]=c[1];P[o+8]=c[2];
@@ -67,12 +65,23 @@ export function villageLife(world,v,opts={}){
    px=x;pz=z;py=y;u+=du;}
   return u;
  }
+ function finish(){for(const t of Object.values(B)){t.position=t.position.slice(0,t.n*3);t.normal=t.normal.slice(0,t.n*3);t.uv=t.uv.slice(0,t.n*2);t.color=t.color.slice(0,t.n*3);delete t.cap;}return B;}
+ return {B,ground,tile,tri,quad,box,tube,cable,panel,finish};
+}
+
+export function villageLife(world,v,opts={}){
+ const seed=world.seed,props=[],K=makeKit(world),{ground,tile,tri,quad,box,tube,cable,panel}=K;
+ const H=(a,b,k)=>hash(Math.round(a*7.31),Math.round(b*3.17),seed+k);
+ // Weeds near the camera: [x,y,z,rotation,scale,type] (0 nettle, 1 weed, 2 dandelion, 3 tall shrub).
+ const weeds=[];const weed=(x,z,r,type,scale)=>weeds.push(x,ground(x,z)-.03,z,r*6.283,scale,type);
  const at=(row,u,d,side)=>v.point(u,v.rowAt(row,u)+side*(row.width/2+d));
  const rowYaw=(row,u)=>{const a=v.point(u-1,v.rowAt(row,u-1)),b=v.point(u+1,v.rowAt(row,u+1));return -Math.atan2(b.z-a.z,b.x-a.x);};
  const houseOf=new Map();for(const h of v.homes)if(h.kind==='house'||h.kind==='villa')houseOf.set(Math.round(h.u*10)+':'+Math.round(h.v*10),h);
  const homeFor=lot=>houseOf.get(Math.round(lot.u*10)+':'+Math.round(lot.v*10));
  const occupied=(u,vv,r)=>v.homes.some(h=>Math.abs(h.u-u)<h.w/2+r&&Math.abs(h.v-vv)<h.d/2+r);
  const gasified=hash(Math.round(v.x),Math.round(v.z),seed+701)<.82,town=v.type==='town';
+ // Per-lot connection data for the main thread: {lot index, pole service point, gas main}.
+ const links=new Map(),link=lot=>{let l=links.get(lot);if(!l){l={lot:v.lots.indexOf(lot),pole:null,gas:null};links.set(lot,l);}return l;};
 
  // ---- Fences and gates of each homestead ----
  const gates=[];
@@ -160,49 +169,69 @@ export function villageLife(world,v,opts={}){
    tube('metal',arm(-.8),arm(.8),.04,0x5a5c5e,4);
    const attach=[];for(const k of [-.7,-.25,.25,.7]){const p0=arm(k);tube('concrete',p0,[p0[0],p0[1]+.14,p0[2]],.035,0xe6e3dc,5);attach.push([p0[0],p0[1]+.14,p0[2]]);}
    const lamp=town?true:i%3===1;
-   if(lamp){const dir=-sideA,base=[q.x,top-1.3,q.z],outer=[q.x+dir*-ax*0,base[1]+.35,q.z],pt=at(row,u,d-1.6,sideA);const end=[pt.x,base[1]+.45,pt.z];tube('metal',base,end,.03,0x4a4c4e,4);box('metal',end[0],end[1]-.12,end[2],.55,.14,.24,yaw,0x6a6d70);props.push({kind:'lamp',x:end[0],y:end[1]-.12,z:end[2]});void outer;}
+   if(lamp){const base=[q.x,top-1.3,q.z],pt=at(row,u,d-1.6,sideA),end=[pt.x,base[1]+.45,pt.z];tube('metal',base,end,.03,0x4a4c4e,4);
+    box('metal',end[0],end[1]-.12,end[2],.55,.14,.24,yaw,0x6a6d70);box('lamp',end[0],end[1]-.15,end[2],.42,.03,.17,yaw,0xffffff);props.push({kind:'lamp',x:end[0],y:end[1]-.15,z:end[2]});}
    poles.push({u,attach,q,y,top});
    for(let k=0;k<4;k++){const a=k*1.57+H(u,k,47),rr=.25+.3*H(u,k,48);weed(q.x+Math.cos(a)*rr,q.z+Math.sin(a)*rr,H(u,k,49),H(u,k,50)<.5?0:1,.8+.5*H(u,k,51));}
   }
   for(let i=1;i<poles.length;i++){const a=poles[i-1],b=poles[i],span=Math.hypot(a.q.x-b.q.x,a.q.z-b.q.z);if(span>70)continue;for(let k=0;k<4;k++)cable(a.attach[k],b.attach[k],.012*span+.2);}
-  // Service drops from the nearest pole to each house's street-side eave (crossing the street when needed).
+  // Each pole carries a service bracket below the cross-arm; house drops start there (main thread,
+  // which knows the real wall of each house model). The nearest pole within reach serves a lot.
+  for(const p of poles){const yaw=rowYaw(row,p.u),ax=Math.sin(yaw),az=Math.cos(yaw),h=p.top-1.35;
+   tube('metal',[p.q.x-ax*.32,h,p.q.z-az*.32],[p.q.x+ax*.32,h,p.q.z+az*.32],.025,0x55575a,4);
+   p.service=[[p.q.x-ax*.3,h+.1,p.q.z-az*.3],[p.q.x+ax*.3,h+.1,p.q.z+az*.3]];
+   for(const e of p.service)tube('concrete',[e[0],h,e[2]],[e[0],h+.1,e[2]],.03,0xe6e3dc,5);}
   for(const s of [-1,1])for(const lot of groupsOf(s)){
    if(!isHomestead(lot.kind)||!poles.length)continue;
-   const home=lot.home||homeFor(lot);if(!home)continue;
-   const pole=poles.reduce((best,p)=>Math.abs(p.u-lot.u)<Math.abs(best.u-lot.u)?p:best,poles[0]);if(Math.abs(pole.u-lot.u)>30)continue;
-   const front=v.rowAt(row,home.u)+s*(row.width/2+lot.setback+.2),eu=home.u+(H(lot.u,lot.v,90)-.5)*home.w*.6,q=v.point(eu,front),y=ground(q.x,q.z)+3.1;
-   const from=pole.attach[s===sideA?(s>0?3:0):(s>0?2:1)];
-   cable(from,[q.x,y,q.z],.25+.004*Math.hypot(from[0]-q.x,from[2]-q.z),.014,0x1d1c1b,6);
-   box('metal',q.x,y-.1,q.z,.08,.2,.08,0,0x3a3a3a);
+   const pole=poles.reduce((best,p)=>Math.abs(p.u-lot.u)<Math.abs(best.u-lot.u)?p:best,poles[0]);if(Math.abs(pole.u-lot.u)>32)continue;
+   const end=pole.service[0],other=pole.service[1],near=at(row,pole.u,2,s),pick=Math.hypot(end[0]-near.x,end[2]-near.z)<Math.hypot(other[0]-near.x,other[2]-near.z)?end:other;
+   link(lot).pole=pick;
   }
-  // Gas: a pipe on supports along each side's fences, arching over every gate, with a branch and riser
-  // to each house; occasional high crossings of the street join both sides.
+  // Gas: continuous mains along each side (one run per stretch of neighbouring homesteads). A run rises from
+  // underground at a concrete base with a valve, is carried on posts every ~5 m, arches over every gate and
+  // cross street, and ends in a cap on a post. High crossings join both sides. Branches to the houses are
+  // added on the main thread (real wall positions).
   if(gasified&&row.role==='street'){
+   const runs={};
    for(const s of [-1,1]){
-    const g=groupsOf(s).filter(l=>isHomestead(l.kind)&&l.fence!=null);if(g.length<2)continue;
-    const pd=l=>l.fence-.35,ph=2.15;
-    let prev=null;
-    const node=(u,d,h)=>{const q=at(row,u,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
-    for(const lot of g){
-     const gate=gates.find(x=>x.lot===lot),d=pd(lot),a=lot.u-lot.width/2,b=lot.u+lot.width/2;
-     const pts=[node(a,d,ph)];
-     if(gate){const g0=Math.min(gate.gateA,gate.gateB)-.6,g1=Math.max(gate.gateA,gate.gateB)+.6;pts.push(node(g0,d,ph),node(g0,d,4.3),node(g1,d,4.3),node(g1,d,ph));}
-     pts.push(node(b,d,ph));
-     if(prev&&Math.hypot(prev[0]-pts[0][0],prev[2]-pts[0][2])<4)tube('metal',prev,pts[0],.032,GAS,5);
-     for(let i=1;i<pts.length;i++)tube('metal',pts[i-1],pts[i],.032,GAS,5);
-     prev=pts.at(-1);
-     // Supports every ~6 m, never inside the gate opening.
-     for(let u=a+1;u<b-.5;u+=6){if(gate&&u>Math.min(gate.gateA,gate.gateB)-1&&u<Math.max(gate.gateA,gate.gateB)+1)continue;const p=node(u,d,0);box('metal',p[0],p[1],p[2],.05,ph,.05,rowYaw(row,u),0x4c4e50);}
-     // Branch into the yard and down the house wall to the meter.
-     const home=lot.home||homeFor(lot);
-     if(home){const bu=lot.u+(gate?Math.sign(home.u-gate.u||1)*(gate.gateB-gate.u+1.4):2),p0=node(bu,d,ph),wallD=lot.setback-.15,p1=node(bu,wallD,ph),p2=node(bu,wallD,1.2);
-      tube('metal',p0,p1,.025,GAS,5);tube('metal',p1,p2,.025,GAS,5);box('metal',p2[0],p2[1]-.25,p2[2],.32,.4,.2,rowYaw(row,bu),0xc9a61c);}
+    const g=groupsOf(s).filter(l=>isHomestead(l.kind)&&l.fence!=null).sort((a,b)=>a.u-b.u),out=[];let cur=null;
+    for(const lot of g){const a=lot.u-lot.width/2,b=lot.u+lot.width/2;
+     const crossing=cur&&v.crossSpans.find(c=>c.u>cur.end-1&&c.u<a+1&&c.lo<=row.offset+1&&c.hi>=row.offset-1);
+     if(cur&&a-cur.end<(crossing?28:12)){cur.lots.push(lot);cur.end=b;if(crossing)cur.crossings.push(crossing.u);}
+     else{cur={lots:[lot],start:a,end:b,crossings:[]};out.push(cur);}}
+    runs[s]=out.filter(r=>r.lots.length>=2);
+    for(const r of runs[s]){
+     const d=Math.max(.9,Math.min(...r.lots.map(l=>l.fence))-.45),ph=2.15,node=(u,h)=>{const q=at(row,u,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
+     r.d=d;const u0=r.start+.6,u1=r.end-.6;
+     // Arches: gates (with the wicket) and cross streets.
+     const arches=[];for(const lot of r.lots){const gt=gates.find(x=>x.lot===lot);if(gt)arches.push([Math.min(gt.gateA,gt.gateB)-.5,Math.max(gt.gateA,gt.gateB)+.5,4.3]);}
+     for(const cu of r.crossings)arches.push([cu-5,cu+5,5.6]);arches.sort((a,b)=>a[0]-b[0]);
+     const pts=[node(u0,0),node(u0,ph)];
+     for(const [a0,a1,ah] of arches){if(a0<u0+.5||a1>u1-.5)continue;pts.push(node(a0,ph),node(a0,ah),node(a1,ah),node(a1,ph));}
+     pts.push(node(u1,ph));
+     for(let i=1;i<pts.length;i++)tube('metal',pts[i-1],pts[i],.033,GAS,6);
+     // Underground riser: concrete base and a valve; an end cap.
+     {const q=at(row,u0,d,s),y=ground(q.x,q.z);box('concrete',q.x,y-.1,q.z,.55,.28,.55,rowYaw(row,u0),0xa9a59b);box('metal',q.x,y+.9,q.z,.12,.16,.12,rowYaw(row,u0),0xb02a22);
+      const e=node(u1,ph);box('metal',e[0],e[1]-.05,e[2],.09,.09,.09,0,0x8a7a20);}
+     // Posts: every ~5 m outside the arches, and one at each arch foot.
+     const inArch=u=>arches.some(([a0,a1])=>u>a0-.35&&u<a1+.35);
+     const post=u=>{const q=at(row,u,d,s),y=ground(q.x,q.z);tube('metal',[q.x,y,q.z],[q.x,y+ph-.04,q.z],.022,0x4c4e50,5);box('concrete',q.x,y-.15,q.z,.22,.2,.22,0,0x9f9b91);box('metal',q.x,y+ph-.06,q.z,.14,.05,.1,rowYaw(row,u),0x4c4e50);};
+     for(let u=u0+2.5;u<u1-1;u+=5)if(!inArch(u))post(u);
+     for(const [a0,a1] of arches)if(a0>=u0+.5&&a1<=u1-.5){post(a0-.3);post(a1+.3);}
+     for(const lot of r.lots)link(lot).gas={d,h:ph,row:v.rows.indexOf(row),side:s,forbid:[lot.u-3.4,lot.u+3.4]};
     }
    }
-   for(let u=row.start+60;u<row.end-60;u+=150+hash(Math.round(u),Math.round(row.offset),seed+704)*60){
-    const a=at(row,u,2.5,-1),b=at(row,u,2.5,1),ya=ground(a.x,a.z),yb=ground(b.x,b.z);
-    const A=[a.x,ya+2.15,a.z],Bq=[b.x,yb+2.15,b.z],A2=[a.x,ya+5.6,a.z],B2=[b.x,yb+5.6,b.z];
-    tube('metal',A,A2,.035,GAS,5);tube('metal',A2,B2,.035,GAS,5);tube('metal',B2,Bq,.035,GAS,5);
+   // High crossings where both sides have a run.
+   for(const ra of runs[-1]||[])for(const rb of runs[1]||[]){
+    const lo=Math.max(ra.start,rb.start)+8,hi=Math.min(ra.end,rb.end)-8;if(hi<=lo)continue;
+    for(let u=lo+(hi-lo)/2;u<=hi;u+=160){
+     const clear=uu=>!gates.some(gt=>gt.row===row&&uu>Math.min(gt.gateA,gt.gateB)-2&&uu<Math.max(gt.gateA,gt.gateB)+2);
+     let cu=u;for(let k=0;k<12&&!clear(cu);k++)cu+=1.5;if(!clear(cu))continue;
+     const a=at(row,cu,ra.d,-1),b=at(row,cu,rb.d,1),ya=ground(a.x,a.z),yb=ground(b.x,b.z);
+     const A=[a.x,ya+2.15,a.z],B2=[b.x,yb+2.15,b.z],A2=[a.x,ya+5.8,a.z],Bt=[b.x,yb+5.8,b.z];
+     tube('metal',A,A2,.033,GAS,6);tube('metal',A2,Bt,.033,GAS,6);tube('metal',Bt,B2,.033,GAS,6);
+     for(const [q,y] of [[a,ya],[b,yb]]){tube('metal',[q.x,y,q.z],[q.x,y+5.8,q.z],.03,0x4c4e50,5);box('concrete',q.x,y-.15,q.z,.3,.25,.3,0,0x9f9b91);}
+    }
    }
   }
   pairs.push(poles.length);
@@ -282,6 +311,42 @@ export function villageLife(world,v,opts={}){
  }
  // Scattered weeds and dandelions across the verges.
  for(const row of v.rows){if(row.role!=='street')continue;for(let u=row.start;u<row.end;u+=1.7)for(const s of [-1,1]){const r=H(u,s,52);if(r>.45)continue;const q=at(row,u+(H(u,s,53)-.5)*1.5,.6+2.6*H(u,s,54),s);weed(q.x,q.z,H(u,s,55),r<.3?2:1,.6+.6*H(u,s,56));}}
- for(const t of Object.values(B)){t.position=t.position.slice(0,t.n*3);t.normal=t.normal.slice(0,t.n*3);t.uv=t.uv.slice(0,t.n*2);t.color=t.color.slice(0,t.n*3);delete t.cap;}
- return {weeds:new Float32Array(weeds),batches:B,props,poles:pairs.reduce((a,b)=>a+b,0),gasified};
+ return {links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified};
+}
+
+
+// Connections of each house (main thread): the service drop from the pole bracket to a bracket on the
+// street-facing wall, and the gas branch from the main to the wall with its riser and meter. walls:
+// per link, the wall's ends in world space (a, b at ground level), outward normal and the eave height.
+export function houseLinks(world,v,links,walls){
+ const K=makeKit(world),{ground,box,tube,cable}=K;
+ const frame=(x,z)=>{const lx=x-v.x,lz=z-v.z,u=lx*v.co+lz*v.si;return {u,w:-lx*v.si+lz*v.co-v.curve(u)};};
+ for(let i=0;i<links.length;i++){
+  const l=links[i],wall=walls[i];if(!wall)continue;const lot=v.lots[l.lot];if(!lot)continue;
+  const {a,b,out,eave,y}=wall,len=Math.hypot(b[0]-a[0],b[2]-a[2]);if(len<2)continue;
+  const along=[(b[0]-a[0])/len,(b[2]-a[2])/len],onWall=t=>[a[0]+along[0]*t,y,a[2]+along[1]*t],yaw=-Math.atan2(along[1],along[0]);
+  if(l.pole){
+   // Anchor on the wall nearest to the pole, kept off the corners, just under the eave.
+   const p=l.pole,t=Math.max(.7,Math.min(len-.7,(p[0]-a[0])*along[0]+(p[2]-a[2])*along[1])),q=onWall(t),hy=y+eave-.35;
+   const A=[q[0]+out[0]*.32,hy,q[2]+out[1]*.32];
+   box('metal',q[0]+out[0]*.16,hy-.04,q[2]+out[1]*.16,.05,.05,.32,yaw,0x3a3a3a);tube('concrete',[A[0],hy-.06,A[2]],[A[0],hy+.06,A[2]],.03,0xe6e3dc,5);
+   cable(p,A,.18+.004*Math.hypot(p[0]-A[0],p[2]-A[2]),.014,0x1d1c1b,7);
+  }
+  if(l.gas){
+   const row=v.rows[l.gas.row],side=l.gas.side,[f0,f1]=l.gas.forbid;
+   // Pick a point on the wall whose street position is clear of the gate and wicket.
+   const ua=frame(a[0],a[2]).u,ub=frame(b[0],b[2]).u,cands=[.9,len-.9,len*.5,1.6,len-1.6].map(t=>({t,u:ua+(ub-ua)*t/len})).filter(c=>c.u<f0||c.u>f1);
+   if(!cands.length)continue;const c=cands[0],W=onWall(c.t),h=l.gas.h,wu=frame(W[0],W[2]).u;
+   const m=v.point(wu,v.rowAt(row,wu)+side*(row.width/2+l.gas.d)),my=ground(m.x,m.z);
+   const P0=[m.x,my+h,m.z],P1=[W[0]+out[0]*.14,y+Math.max(h,1.6),W[2]+out[1]*.14],P2=[P1[0],y+1.35,P1[2]];
+   const run=Math.hypot(P1[0]-P0[0],P1[2]-P0[2]);if(run<.5||run>40)continue;
+   // Horizontal at the main's height (above the fence), then down the wall to the meter and into the wall.
+   const Pm=[P1[0],P0[1],P1[2]];tube('metal',P0,Pm,.026,0xd8b21e,6);if(Math.abs(Pm[1]-P2[1])>.05)tube('metal',Pm,P2,.026,0xd8b21e,6);
+   tube('metal',P2,[W[0],P2[1],W[2]],.026,0xd8b21e,6);box('metal',P2[0]+out[0]*.06,P2[1]-.42,P2[2]+out[1]*.06,.34,.4,.2,yaw,0xc9a61c);
+   box('metal',P0[0],P0[1]-.05,P0[2],.1,.1,.1,yaw,0xb59318);
+   // Posts under the branch about every 3 m (not under the fence line).
+   for(let t=2.4;t<run-1.2;t+=3){const x=P0[0]+(Pm[0]-P0[0])*t/run,z=P0[2]+(Pm[2]-P0[2])*t/run,gy=ground(x,z);if(Math.abs(t-(lot.fence-l.gas.d))<.8)continue;tube('metal',[x,gy,z],[x,P0[1]-.03,z],.02,0x4c4e50,5);}
+  }
+ }
+ return K.finish();
 }

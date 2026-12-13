@@ -53,3 +53,17 @@ test('vegetable textures: opaque leaves and corn with colour bled into transpare
  for(const t of [leafyPixels(),cornPixels()]){let solid=0,darkClear=0;for(let i=0;i<t.data.length;i+=4){if(t.data[i+3])solid++;else if(t.data[i]+t.data[i+1]+t.data[i+2]<60)darkClear++;}
   assert.ok(solid>t.data.length/4*.08);assert.equal(darkClear,0,'transparent texels carry leaf colour for mipmaps');}
 });
+
+test('house connections: wires end on wall brackets, gas branches reach the wall with a meter',async()=>{
+ const {houseLinks}=await import('../public/village-life.mjs');let checked=0;
+ for(const {p,v} of villages(4)){const life=villageLife(p,v);if(!life.links.length)continue;
+  for(const l of life.links){assert.ok(l.lot>=0&&v.lots[l.lot]);if(l.pole)assert.equal(l.pole.length,3);if(l.gas)assert.ok(l.gas.d>.5&&l.gas.forbid[0]<l.gas.forbid[1]);}
+  // A synthetic wall 4 m behind each lot's fence.
+  const walls=life.links.map(l=>{const lot=v.lots[l.lot],row=v.rows[lot.rowIndex],d=lot.setback+.1,pa=v.point(lot.u-4,v.rowAt(row,lot.u-4)+lot.side*(row.width/2+d)),pb=v.point(lot.u+4,v.rowAt(row,lot.u+4)+lot.side*(row.width/2+d));
+   const n=v.point(lot.u,v.rowAt(row,lot.u)+lot.side*(row.width/2+d-1)),c=v.point(lot.u,v.rowAt(row,lot.u)+lot.side*(row.width/2+d)),ol=Math.hypot(n.x-c.x,n.z-c.z);
+   return {a:[pa.x,100,pa.z],b:[pb.x,100,pb.z],out:[(n.x-c.x)/ol,(n.z-c.z)/ol],eave:3,y:100};});
+  const b=houseLinks(p,v,life.links,walls);
+  for(const t of Object.values(b)){for(const arr of [t.position,t.normal,t.uv,t.color])assert.ok(arr.every(Number.isFinite));}
+  assert.ok(b.wire?.position.length>0);checked++;}
+ assert.ok(checked>0);
+});

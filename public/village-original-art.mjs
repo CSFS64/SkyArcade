@@ -17,7 +17,7 @@ export function makeOriginalVillageArt(surfaces){
  const keyFor=(f,i,c)=>'original-'+f+'-'+i+'-'+Number(c);
  function build(spec){
   const f=FAMILIES[spec.family],w=spec.compound?24:11,d=spec.compound?19:8,h=spec.compound?6:5.3;
-  const groups=new Map(),farGroups=new Map(),baseRects=[];
+  const groups=new Map(),farGroups=new Map(),baseRects=[];let front=null;
   const wall=mat(f.wall,f.color),roof=mat(f.roof,f.roofColor),trim=mat('',f.trim),base=mat('foundation',0xa9a398),eave=mat('wood',0x8a7b6c);
   function add(g,m,detail=false,shadeHeight=0){const a=groups.get(m)||[],geometry=g.index?g.toNonIndexed():g;if(g.index)g.dispose();const pos=geometry.attributes.position,colors=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){const tone=m===wall?spec.facadeTone:m===roof?spec.roofTone:1,c=tone*(shadeHeight?facadeAmbient(pos.getY(i)-.2,shadeHeight):1);colors.set([c,c,c],i*3);}geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));a.push(geometry);groups.set(m,a);if(!detail){const b=farGroups.get(m)||[];b.push(geometry);farGroups.set(m,b);}}
   function box(m,x,y,z,ww,hh,dd,rot=0,detail=false,shadeHeight=0){
@@ -45,6 +45,7 @@ export function makeOriginalVillageArt(surfaces){
   function house(x,z,ww,dd,hh,rr,hip,windows,main){
    const y=spec.plinth??.20,top=y+hh,peak=top+rr,e=spec.overhang;
    baseRects.push({x,z,w:ww*.99,d:dd*.99});
+   if(main)front={x0:x-ww/2,x1:x+ww/2,z:z-dd/2,eave:top};
    box(base,x,y/2,z,ww+.06,y,dd+.06);box(wall,x,y+hh/2,z,ww,hh,dd,0,false,hh);
    const l=x-ww/2-e,r=x+ww/2+e,a=z-dd/2-e,b=z+dd/2+e,sh=hip?Math.min(dd*.35,ww*.25):0;
    const L=[l,top,a],R=[r,top,a],B=[r,top,b],A=[l,top,b],P=[l+sh,peak,z],Q=[r-sh,peak,z];
@@ -84,7 +85,8 @@ export function makeOriginalVillageArt(surfaces){
     box(trim,vx,vt-.04,vz,vw+.04,.1,vd+.04);
     const rl=vx-vw/2-.2,rr2=vx+vw/2+.2;polygon(roof,[[rl,vt+.02,vz+vd/2+.3],[rr2,vt+.02,vz+vd/2+.3],[rr2,Math.min(top-.1,vt+.75),z+dd/2],[rl,Math.min(top-.1,vt+.75),z+dd/2]],[1,0,0]);
     box(dark,vx-vw*.25,y+.95,vz+vd/2+.02,.95,1.95,.06);box(door,vx-vw*.25,y+.95,vz+vd/2+.06,.82,1.85,.05);box(base,vx-vw*.25,y/2,vz+vd/2+.35,1.3,y,.7);
-   }else if(main){box(dark,x,y+hh*.34,z+dd/2+.02,1.08,hh*.68,.08);box(door,x,y+hh*.34,z+dd/2+.075,.87,hh*.64,.06);box(base,x,y/2,z+dd/2+.32,1.55,y,.66);
+    if(y>.3)box(base,vx-vw*.25,y/4,vz+vd/2+.92,1.1,y/2,.45);baseRects.push({x:vx,z:vz,w:vw,d:vd},{x:vx-vw*.25,z:vz+vd/2+.35,w:1.3,d:.7});
+   }else if(main){box(dark,x,y+hh*.34,z+dd/2+.02,1.08,hh*.68,.08);box(door,x,y+hh*.34,z+dd/2+.075,.87,hh*.64,.06);box(base,x,y/2,z+dd/2+.32,1.55,y,.66);if(y>.3)box(base,x,y/4,z+dd/2+.87,1.3,y/2,.45);baseRects.push({x,z:z+dd/2+.32,w:1.55,d:.66});
     // Door canopy on two brackets.
     box(eave,x,y+hh*.72,z+dd/2+.42,1.7,.07,.9,0,true);for(const s of [-1,1])box(trim,x+s*.75,y+hh*.62,z+dd/2+.35,.06,.22,.7,0,true);}
    if(main&&spec.chimney){const cm=mat('brick',0xaaa096),xx=x+ww*.24;box(cm,xx,peak-.18,z-.30,.54,1.03,.55);box(base,xx,peak+.36,z-.30,.68,.12,.69);}
@@ -102,7 +104,7 @@ export function makeOriginalVillageArt(surfaces){
   const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
   const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
   for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
-  return {id:keyFor(spec.family,spec.index,spec.compound),parts,lodParts,size,scale:1,yaw:0,baseRects:baseRects.map(r=>({...r,x:r.x-mid.x,z:r.z-mid.z}))};
+  return {id:keyFor(spec.family,spec.index,spec.compound),parts,lodParts,size,scale:1,yaw:0,anchors:{front:{x0:front.x0-mid.x,x1:front.x1-mid.x,z:front.z-mid.z,eave:front.eave-bounds.min.y}},baseRects:baseRects.map(r=>({...r,x:r.x-mid.x,z:r.z-mid.z}))};
  }
  for(let f=0;f<FAMILIES.length;f++)for(let i=0;i<6;i++)for(const c of [false,true]){const a=build(originalVariant(f,i,c));result.set(a.id,a);}
  return {assets:result,get(spec){return result.get(keyFor(spec.family,spec.index,spec.compound));}};

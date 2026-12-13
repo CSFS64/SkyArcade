@@ -23,9 +23,9 @@ test('authored geometry builds with actual Three.js and has finite bounds and UV
  const geometries=new Set(),materials=new Set();
  try{
   for(const a of library.assets.values()){
-   assert.ok(a.parts.length>2&&a.parts.length<12);assert.ok(a.baseRects.length>=1&&a.baseRects.length<=2);
+   assert.ok(a.parts.length>2&&a.parts.length<12);assert.ok(a.baseRects.length>=1&&a.baseRects.length<=5);
    assert.ok([a.size.x,a.size.y,a.size.z].every(n=>Number.isFinite(n)&&n>0));
-   assert.ok(a.size.x<26&&a.size.z<21&&a.size.y<8);
+   assert.ok(a.size.x<26&&a.size.z<21&&a.size.y<10);
    const triangles=parts=>parts.reduce((n,p)=>n+(p.geometry.index?.count??p.geometry.attributes.position.count)/3,0);
    assert.ok(triangles(a.lodParts)<triangles(a.parts));
    for(const p of [...a.parts,...a.lodParts]){

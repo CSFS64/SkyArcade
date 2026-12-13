@@ -7,7 +7,7 @@ import {nearGroundHeight} from './countryside-layout.mjs';
 import {THERMAL_CLASS,setThermalFrame,vehicleThermalFrame} from './thermal.mjs';
 // Render-only presentation of server-owned decorative scenery.
 export function makeAmbientTraffic(scene,world,light=null){
- const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),matrix=new THREE.Matrix4(),color=new THREE.Color();
+ const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),tiltF=new THREE.Vector3(),tiltR=new THREE.Vector3(),tiltU=new THREE.Vector3(),tiltM=new THREE.Matrix4(),tiltQ=new THREE.Quaternion(),tiltY=new THREE.Vector3(0,1,0),matrix=new THREE.Matrix4(),color=new THREE.Color();
  let disposed=false,started=false,ready=false,visibleCount=0,lastSeconds=null,sequence=-1,lastSnapshotTime=null;
  const cars=new Map();let loadingPaused=false,loadWaiters=[];
  const MAX_QUADS=TYRE_TRAIL.maxCars*2*Math.ceil(TYRE_TRAIL.keepS*20/TYRE_TRAIL.stepM),trailGeometry=new THREE.BufferGeometry();
@@ -137,8 +137,13 @@ export function makeAmbientTraffic(scene,world,light=null){
    budget-=a.tris;visibleCount++;c.drawn=true;const i=a.count++;
    const tx=Math.floor(p.x/world.tileSize),tz=Math.floor(p.z/world.tileSize),cx=Math.floor(camera.position.x/world.tileSize),cz=Math.floor(camera.position.z/world.tileSize);
    const lod=Math.max(Math.abs(tx-cx),Math.abs(tz-cz))<=1?0:1;
-   dummy.position.set(p.x,nearGroundHeight(world,p.x,p.z,lod)+.045,p.z);
-   dummy.rotation.set(0,p.yaw+a.yaw,0);dummy.scale.setScalar(a.scale);dummy.updateMatrix();
+   // Follow the road: pitch and roll from the ground under the four wheels, height from their mean.
+   const fx=Math.sin(p.yaw),fz=Math.cos(p.yaw),rx=fz,rz=-fx,hl=(a.length||4.2)*.31,hw=a.kind==='truck'?1.0:.78,g=(x,z)=>nearGroundHeight(world,x,z,lod);
+   const hFL=g(p.x+fx*hl-rx*hw,p.z+fz*hl-rz*hw),hFR=g(p.x+fx*hl+rx*hw,p.z+fz*hl+rz*hw),hBL=g(p.x-fx*hl-rx*hw,p.z-fz*hl-rz*hw),hBR=g(p.x-fx*hl+rx*hw,p.z-fz*hl+rz*hw);
+   tiltF.set(fx*2*hl,(hFL+hFR-hBL-hBR)/2,fz*2*hl).normalize();tiltR.set(rx*2*hw,(hFR+hBR-hFL-hBL)/2,rz*2*hw).normalize();
+   tiltU.crossVectors(tiltF,tiltR).normalize();tiltR.crossVectors(tiltU,tiltF).normalize();
+   tiltM.makeBasis(tiltR,tiltU,tiltF);dummy.quaternion.setFromRotationMatrix(tiltM).multiply(tiltQ.setFromAxisAngle(tiltY,a.yaw));
+   dummy.position.set(p.x,(hFL+hFR+hBL+hBR)/4+.045,p.z);dummy.scale.setScalar(a.scale);dummy.updateMatrix();
    a.fade.setX(i,c.fade);
    // Tyre track history (seconds on the trail clock).
    const tn=now/1000,last=c.trail?.[c.trail.length-1];c.trail??=[];c.kind=a.kind;
