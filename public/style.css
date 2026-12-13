@@ -264,14 +264,14 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
 #overlay .menu-name input[readonly]{cursor:default}
 @media(min-height:620px){#overlay[data-page="account"] .menu-shell{margin-top:clamp(72px,19vh,180px);max-height:calc(100dvh - clamp(72px,19vh,180px) - 84px)}}
 /* Unboxed scoreboard: no container fill, border, radius or shadow. */
-#leaderboard{position:absolute;right:clamp(20px,7vw,100px);top:clamp(70px,25vh,240px);width:min(300px,30vw);max-height:calc(100dvh - clamp(70px,25vh,240px) - 48px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent;background:none;border:0;border-radius:0;box-shadow:none;padding:0;color:var(--ui-text);font:13px/1.4 system-ui;text-shadow:0 1px 3px #000,0 0 6px #000}
+#leaderboard{position:absolute;right:clamp(20px,7vw,100px);top:var(--flight-menu-top,clamp(40px,16vh,150px));width:min(300px,30vw);max-height:calc(100dvh - var(--flight-menu-top,clamp(40px,16vh,150px)) - 84px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent;background:none;border:0;border-radius:0;box-shadow:none;padding:0;color:var(--ui-text);font:13px/1.4 system-ui;text-shadow:0 1px 3px #000,0 0 6px #000}
 #leaderboard[hidden],#missionNotice[hidden]{display:none!important}
 .rank-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 #leaderboard h2{margin:0;color:var(--ui-red);font:650 clamp(17px,1.6vw,22px)/1.2 system-ui;letter-spacing:.1em}
 .rank-heading>span{font:10px monospace;color:var(--ui-cyan);letter-spacing:.07em;white-space:nowrap}
 .rank-rule{height:1px;background:var(--ui-red);opacity:.8;margin:11px 0 10px;position:relative}
 .rank-rule::before{content:'';position:absolute;left:0;top:-1px;width:28px;height:3px;background:var(--ui-red)}
-.rank-columns,.rank-row,.rank-own{display:grid;grid-template-columns:36px minmax(0,1fr) minmax(46px,auto);align-items:baseline;gap:9px}
+.rank-columns,.rank-row,.rank-own{display:grid;grid-template-columns:4ch minmax(0,1fr) minmax(46px,auto);align-items:baseline;gap:9px}
 .rank-columns{font:10px system-ui;color:var(--ui-cyan);letter-spacing:.08em;margin-bottom:5px}
 .rank-columns span:last-child,.rank-row span:last-child,.rank-own span:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .rank-row{padding:5px 0;border:0;background:none;font-size:13px}
@@ -283,8 +283,25 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
 #rankEmpty{font-size:12px;color:var(--ui-text);padding:9px 0}
 #overlay.menu-enter #leaderboard{animation:terminal-in .38s var(--ui-ease) both}
 #overlay.menu-leaving #leaderboard{animation:terminal-out .24s var(--ui-ease) both;pointer-events:none}
-@media(max-width:760px){#overlay[data-page="flight"] .menu-shell{width:54vw;margin-left:12px}#leaderboard{right:12px;width:36vw;top:clamp(65px,20vh,150px);max-height:calc(100dvh - 105px);font-size:11px}.rank-heading>span{display:none}.rank-columns,.rank-row,.rank-own{grid-template-columns:24px minmax(0,1fr) minmax(28px,auto);gap:4px}.rank-row{font-size:11px;padding:4px 0}.rank-row span:first-child,.rank-row span:last-child{font-size:11px}}
-@media(max-height:540px){#leaderboard{top:36px;max-height:calc(100dvh - 85px)}.rank-row{padding:3px 0}.rank-rule{margin:6px 0}.rank-own{margin-top:5px;padding-top:5px}}
+@media(max-width:760px){#overlay[data-page="flight"] .menu-shell{width:54vw;margin-left:12px}#leaderboard{right:12px;width:36vw;font-size:11px}.rank-heading>span{display:none}.rank-columns,.rank-row,.rank-own{grid-template-columns:4ch minmax(0,1fr) minmax(28px,auto);gap:4px}.rank-row{font-size:11px;padding:4px 0}.rank-row span:first-child,.rank-row span:last-child{font-size:11px}}
+@media(max-height:540px){.rank-row{padding:3px 0}.rank-rule{margin:6px 0}.rank-own{margin-top:5px;padding-top:5px}}
 #missionNotice{position:fixed;z-index:10;top:clamp(60px,11vh,110px);left:50%;transform:translateX(-50%);width:min(460px,90vw);display:grid;grid-template-columns:62px 1fr;gap:12px;align-items:center;padding:8px 12px;background:#090d13ec;border:1px solid var(--ui-line);border-left:3px solid var(--ui-red);border-top:1px solid var(--ui-red);pointer-events:none;box-shadow:0 4px 22px #0008}
 #missionPortrait{width:62px;height:62px;object-fit:cover;border:1px solid var(--ui-red)}#missionSpeaker{color:var(--ui-cyan);font:600 13px system-ui;letter-spacing:.06em}#missionText{font:14px/1.45 system-ui;color:var(--ui-text);margin:4px 0 0;overflow-wrap:anywhere}
 
+
+/* Flight menu and scoreboard share one top edge and reserve the audio footer.
+   Keep a scroll fallback for exceptionally short windows, but never draw a scrollbar. */
+#overlay[data-page="flight"]{--flight-menu-top:clamp(40px,16vh,150px)}
+#overlay[data-page="flight"] .menu-shell{align-self:flex-start;margin-top:var(--flight-menu-top);max-height:calc(100dvh - var(--flight-menu-top) - 84px);padding-top:0;overflow-y:auto;scrollbar-width:none}
+#overlay[data-page="flight"] .menu-shell::-webkit-scrollbar{display:none;width:0;height:0}
+#overlay[data-page="flight"] .menu-title-lockup{padding-top:0;margin-bottom:clamp(18px,3.2vh,32px)}
+#overlay[data-page="flight"] #leaderboard{top:var(--flight-menu-top);max-height:calc(100dvh - var(--flight-menu-top) - 84px)}
+#leaderboard .rank-row span:first-child,#leaderboard .rank-own span:first-child{white-space:nowrap;font-variant-numeric:tabular-nums;font-family:monospace}
+@media(max-height:680px){
+ #overlay[data-page="flight"]{--flight-menu-top:clamp(20px,9vh,56px)}
+ #overlay[data-page="flight"] .menu-title-lockup{margin-bottom:16px}
+ #overlay[data-page="flight"] .menu-context{margin-bottom:10px}
+ #overlay[data-page="flight"] .menu-name{margin-bottom:9px}
+ #overlay[data-page="flight"] .menu-primary,#overlay[data-page="flight"] .menu-secondary{min-height:32px;padding-top:3px;padding-bottom:3px;margin:1px 0}
+ #overlay[data-page="flight"] #padDiagnostic{margin-top:8px}
+}
