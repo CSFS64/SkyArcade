@@ -40,7 +40,7 @@ export function groundGrants(){
   }
  };
 }
-export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={}}){
+export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readSites=()=>[]}){
  const grants=groundGrants();let listening=false;
  // Validate configuration before serving requests.
  groundCookie('',cookieOptions);
@@ -51,7 +51,8 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'");
   try{
    const url=new URL(req.url,'http://local'),path=url.pathname;
-   if(req.method==='GET'&&path==='/api/world')return send(res,200,{world});
+   if(req.method==='GET'&&path==='/api/world')return send(res,200,{world,sites:readSites()});
+   if(req.method==='GET'&&path==='/api/missions')return send(res,200,{round:readMissions()});
    if(req.method==='POST'&&path==='/api/pair'){
     if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'JSON required'});
     let body='';for await(const b of req){body+=b;if(body.length>1024)throw Error('body too large');}
