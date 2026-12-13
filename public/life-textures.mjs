@@ -25,3 +25,21 @@ export function chainPixels(W=128,H=128){
  }
  return {data:px,width:W,height:H};
 }
+// Vegetable plants for garden rows: a low leafy clump (potato/beet) and a corn stalk with arching leaves.
+export function leafyPixels(W=64,H=64,seed=1){
+ const px=new Uint8Array(W*H*4);
+ for(let k=0;k<26;k++){const cx=W*(.18+.64*rnd(k,seed)),cy=H*(.12+.62*rnd(k,seed+1)*rnd(k,seed+5)),rx=W*(.07+.06*rnd(k,seed+2)),ry=H*(.05+.05*rnd(k,seed+3)),g=.65+.35*rnd(k,seed+4);
+  for(let y=Math.max(0,Math.floor(cy-ry));y<Math.min(H,cy+ry);y++)for(let x=Math.max(0,Math.floor(cx-rx));x<Math.min(W,cx+rx);x++){const d=((x-cx)/rx)**2+((y-cy)/ry)**2;if(d>1)continue;const i=(y*W+x)*4,shade=g*(.82+.18*(1-d));
+   px[i]=Math.round(66*shade);px[i+1]=Math.round(112*shade);px[i+2]=Math.round(46*shade);px[i+3]=255;}}
+ for(let i=0;i<px.length;i+=4)if(!px[i+3]){px[i]=64;px[i+1]=118;px[i+2]=48;}
+ return {data:px,width:W,height:H};
+}
+export function cornPixels(W=64,H=128){
+ const px=new Uint8Array(W*H*4),put=(x,y,c)=>{x=Math.round(x);y=Math.round(y);if(x<0||y<0||x>=W||y>=H)return;const i=(y*W+x)*4;px[i]=c[0];px[i+1]=c[1];px[i+2]=c[2];px[i+3]=255;};
+ for(let y=0;y<H*.92;y++)for(let dx=-1.5;dx<=1.5;dx+=.5)put(W/2+dx,y,[96,128,58]);
+ for(let k=0;k<9;k++){const y0=H*(.15+.08*k),dir=k%2?1:-1,len=W*(.32+.12*rnd(k,9));
+  for(let t=0;t<1;t+=.01){const x=W/2+dir*len*t,y=y0+H*.18*t-H*.26*t*t,w=2.4*(1-t)+.6;for(let dy=-w;dy<=w;dy+=.5)put(x,y+dy,[88+20*t,140-10*t,56]);}}
+ for(let y=H*.9;y<H;y++)for(let dx=-2;dx<=2;dx+=.5)put(W/2+dx,y,[190,160,70]);
+ for(let i=0;i<px.length;i+=4)if(!px[i+3]){px[i]=90;px[i+1]=128;px[i+2]=56;}
+ return {data:px,width:W,height:H};
+}

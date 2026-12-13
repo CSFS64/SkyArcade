@@ -10,7 +10,7 @@ import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
 import {makeProxyBuffers,appendProxy,boundsProxy} from './building-proxy.mjs';
 import {villageLife,LIFE_TILES} from './village-life.mjs';
-import {picketPixels,chainPixels} from './life-textures.mjs';
+import {picketPixels,chainPixels,leafyPixels,cornPixels} from './life-textures.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType, footingHeights, scenicRoadPaths } from './countryside-layout.mjs';
@@ -217,10 +217,47 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  function makeNearSets(){nearSets=NEAR.map(cfg=>cfg.ids.map((id,i)=>{const asset=yardArt.find(a=>a.id===id)||parkedArt.find(a=>a.id===id);if(!asset)return null;
   const meshes=asset.parts.map(p=>{const m=new THREE.InstancedMesh(p.geometry,p.material,cfg.caps[i]);m.count=0;m.frustumCulled=false;m.castShadow=cfg.shadow;m.receiveShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return m;});
   return {asset,meshes};}));}
+ // Vegetable gardens behind the yards, generated around the camera from the plot layout: rows of
+ // potatoes and beets, some plots of corn. Cheap cards (two crossed quads, both windings, normals up).
+ const GARDEN_RANGE=32,gardenCaps=[7000,1800];let gardenSets=null;
+ function card(w,h){const pts=[],idx=[],uv=[],nor=[];for(let i=0;i<2;i++){const a=i*Math.PI/2+.4,co=Math.cos(a)*w/2,si=Math.sin(a)*w/2,k=pts.length/3;pts.push(-co,0,-si,co,0,si,co,h,si,-co,h,-si);uv.push(0,0,1,0,1,1,0,1);nor.push(0,1,0,0,1,0,0,1,0,0,1,0);idx.push(k,k+1,k+2,k,k+2,k+3,k+2,k+1,k,k+3,k+2,k);}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setIndex(idx);return g;}
+ const gardenTint=new THREE.Color();
+ function makeGardenSets(){gardenSets=[[leafyPixels(),.62,.48],[cornPixels(),.9,1.9]].map(([tex,w,h],i)=>{
+  const m=new THREE.MeshStandardMaterial({color:0xffffff,map:dataTex(tex),alphaTest:.5,roughness:.95});m.userData.thermalClass=THERMAL_CLASS.CANOPY;applySceneryCloud(m,weather);
+  const mesh=new THREE.InstancedMesh(card(w,h),m,gardenCaps[i]);mesh.count=0;mesh.frustumCulled=false;mesh.castShadow=i===1;mesh.receiveShadow=true;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);return mesh;});}
+ function updateGardens(p,high){
+  if(!gardenSets)makeGardenSets();const counts=[0,0],s=world.tileSize;
+  // Tiles overlapped by the circle (at most 2x2).
+  if(!high)for(let tz=Math.floor((p.z-GARDEN_RANGE)/s);tz<=Math.floor((p.z+GARDEN_RANGE)/s);tz++)for(let tx=Math.floor((p.x-GARDEN_RANGE)/s);tx<=Math.floor((p.x+GARDEN_RANGE)/s);tx++){
+   const v=villageForTile(world,tx,tz);if(!v)continue;
+   const lx=p.x-v.x,lz=p.z-v.z,cu=lx*v.co+lz*v.si;
+   // Nearest plots first, so the caps never leave the plot you stand in empty.
+   const near=v.lots.filter(lot=>isHomestead(lot.kind)&&lot.style>.12&&Math.abs(lot.u-cu)<=lot.width/2+GARDEN_RANGE).map(lot=>{const c=v.point(lot.u,lot.front+lot.side*lot.depth*.75);return [Math.hypot(c.x-p.x,c.z-p.z),lot];}).sort((a,b)=>a[0]-b[0]);
+   for(const [,lot] of near){
+    const row=v.rows[lot.rowIndex],start=lot.setback+lot.houseDepth+(lot.depth>60?29:3),end=lot.depth-1.5;if(end-start<4)continue;
+    const corn=hash(Math.round(lot.u),Math.round(lot.v),world.seed+640)<.25,k=corn?1:0,rowStep=corn?.8:.72,step=corn?.35:.45;
+    for(let u=lot.u-lot.width/2+1;u<lot.u+lot.width/2-.8;u+=rowStep){
+     const base=v.rowAt(row,u)+lot.side*(row.width/2);
+     const a=v.point(u,base+lot.side*start),b=v.point(u,base+lot.side*end);
+     // Only the stretch of this row inside the range.
+     const dxr=b.x-a.x,dzr=b.z-a.z,len=Math.hypot(dxr,dzr)||1,tc=((p.x-a.x)*dxr+(p.z-a.z)*dzr)/len,dist=Math.abs((p.x-a.x)*dzr-(p.z-a.z)*dxr)/len;
+     if(dist>GARDEN_RANGE)continue;const half=Math.sqrt(GARDEN_RANGE*GARDEN_RANGE-dist*dist),t0=Math.max(0,tc-half),t1=Math.min(len,tc+half);
+     for(let t=Math.ceil(t0/step)*step;t<t1&&counts[k]<gardenCaps[k];t+=step){
+      const x=a.x+dxr*t/len,z=a.z+dzr*t/len,r=hash(Math.round(x*5),Math.round(z*5),world.seed+641);if(r<.07)continue;
+      dummy.position.set(x+(r-.5)*.12,nearGroundHeight(world,x,z)-.02,z);dummy.rotation.set(0,r*6.28,0);dummy.scale.setScalar(.75+.5*r);dummy.updateMatrix();
+      gardenSets[k].setColorAt(counts[k],gardenTint.setRGB(.78+.3*r,.82+.22*r,.7+.2*(1-r)));gardenSets[k].setMatrixAt(counts[k]++,dummy.matrix);
+     }
+    }
+   }
+  }
+  for(let k=0;k<2;k++){gardenSets[k].count=counts[k];gardenSets[k].instanceMatrix.needsUpdate=true;if(gardenSets[k].instanceColor)gardenSets[k].instanceColor.needsUpdate=true;}
+ }
  function updateNear(camera,seconds){
   const p=camera.position;if(!nearDirty&&nearAt&&seconds-nearTime<.4&&Math.hypot(p.x-nearAt.x,p.z-nearAt.z)<3)return;
   if(!nearSets)makeNearSets();nearAt={x:p.x,z:p.z};nearTime=seconds;nearDirty=false;
   const high=p.y-nearGroundHeight(world,p.x,p.z)>60;
+  updateGardens(p,high);
   for(let n=0;n<NEAR.length;n++){const cfg=NEAR[n],sets=nearSets[n],picks=cfg.ids.map(()=>[]),r2=cfg.range*cfg.range;
    if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2)picks[arr[i+5]]?.push(d,i,arr);}
    for(let t=0;t<cfg.ids.length;t++){const set=sets[t];if(!set)continue;const list=picks[t],count=Math.min(list.length/3,cfg.caps[t]),order=Array.from({length:list.length/3},(_,k)=>k);
@@ -350,7 +387,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   };
   batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);decorations.set(key,{group,run:decorate});
  },dispose(){
-  for(const k of [...chunks.keys()])drop(k);for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of [...Object.values(proxyMats),...Object.values(lifeMats)]){for(const t of [m.map,m.normalMap,m.roughnessMap])t?.dispose();m.dispose();}for(const m of Object.values(roadMats))m.dispose();
+  for(const k of [...chunks.keys()])drop(k);for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}for(const m of gardenSets||[]){scene.remove(m);m.geometry.dispose();m.material.map?.dispose();m.material.dispose();m.dispose();}unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of [...Object.values(proxyMats),...Object.values(lifeMats)]){for(const t of [m.map,m.normalMap,m.roughnessMap])t?.dispose();m.dispose();}for(const m of Object.values(roadMats))m.dispose();
   const geometries=new Set(),materials=new Set(),textures=new Set();
   for(const a of [...buildingArt,...yardArt,...generatedArt()])for(const p of [...a.parts,...(a.lodParts||[])]){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}
   for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();

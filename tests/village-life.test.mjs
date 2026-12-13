@@ -47,3 +47,9 @@ test('fence textures: picket boards with gaps, chain-link wires',()=>{
 test('every triangle is real: no unused buffer tail at the origin',()=>{
  for(const {p,v} of villages(4)){const a=villageLife(p,v);for(const [k,t] of Object.entries(a.batches)){let zeros=0;for(let i=0;i<t.position.length;i+=3)if(t.position[i]===0&&t.position[i+2]===0)zeros++;assert.equal(zeros,0,k);}}
 });
+
+test('vegetable textures: opaque leaves and corn with colour bled into transparent texels',async()=>{
+ const {leafyPixels,cornPixels}=await import('../public/life-textures.mjs');
+ for(const t of [leafyPixels(),cornPixels()]){let solid=0,darkClear=0;for(let i=0;i<t.data.length;i+=4){if(t.data[i+3])solid++;else if(t.data[i]+t.data[i+1]+t.data[i+2]<60)darkClear++;}
+  assert.ok(solid>t.data.length/4*.08);assert.equal(darkClear,0,'transparent texels carry leaf colour for mipmaps');}
+});
