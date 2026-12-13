@@ -253,15 +253,38 @@ html,body{background:#000}
 /* Shared close affordance stays visible while long settings pages scroll. */
 dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-items:flex-start;gap:12px;background:var(--ui-panel);padding:4px 0 0;margin:0 0 12px}dialog .settings-heading h2{flex:1;min-width:0;margin:0 0 10px;padding-right:6px}dialog .settings-close,#hudEditToolbar .settings-close{flex:0 0 auto;width:32px;height:32px;min-height:32px;padding:0;margin:0;display:grid;place-items:center;border:1px solid var(--ui-line);background:var(--ui-ink);color:var(--ui-cyan);border-radius:0;font:400 25px/1 system-ui;clip-path:none;cursor:pointer}dialog .settings-close:hover,#hudEditToolbar .settings-close:hover{border-color:var(--ui-yellow);color:var(--ui-yellow)}#hudEditToolbar{padding-right:52px}#hudEditToolbar .settings-close{position:absolute;right:9px;top:8px}dialog[open]{animation:settings-fade-in .18s var(--ui-ease) both}@keyframes settings-fade-in{from{opacity:0}to{opacity:1}}
 
-/* Account and leaderboard share the original terminal menu palette. */
-#accountPanel{margin:8px 0 12px;border-left:2px solid var(--ui-line);padding-left:8px}
-#accountStatus{color:var(--ui-cyan);font:12px/1.4 system-ui;margin:4px 0 6px}
-#accountInputs input{display:block;width:100%;margin:4px 0;padding:6px 8px;background:#10151ee8;border:1px solid var(--ui-line);color:var(--ui-text);font:13px system-ui;border-radius:0}
-#accountInputs .menu-secondary,#accountLogout{min-height:28px!important;padding:4px 8px!important;font-size:12px!important}
-#leaderboard{position:absolute;right:clamp(16px,7vw,100px);top:clamp(80px,24vh,230px);width:min(280px,30vw);max-height:calc(100dvh - 105px);overflow:auto;background:#090d13db;border-top:2px solid var(--ui-red);border-bottom:1px solid var(--ui-line);padding:12px;color:var(--ui-text);font:13px/1.5 system-ui}
-#leaderboard[hidden],#accountInputs[hidden],#accountLogout[hidden],#missionNotice[hidden]{display:none!important}
-#leaderboard h2{font:600 17px system-ui;color:var(--ui-red);margin:0 0 9px}#leaderboard h2 small{color:var(--ui-cyan);font:10px monospace;float:right}
-.rank-row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:6px;padding:5px 0;border-bottom:1px solid #74333c66}.rank-row span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rank-row span:last-child{font-variant-numeric:tabular-nums;color:var(--ui-cyan)}.rank-row.own{color:var(--ui-yellow)}#ownRank{margin-top:10px;color:var(--ui-yellow);font-size:12px}
+
+/* Separate account page: use the exact same baseline fields and text actions as the original menu. */
+#accountPage form{margin:0;padding:0;background:none;border:0}
+#accountPage #accountStatus{font:12px/1.5 system-ui;color:var(--ui-cyan);text-shadow:0 1px 4px #000;min-height:18px;margin:8px 0 0}
+#accountPage #accountHint{font:11px/1.5 system-ui;color:var(--ui-text);margin:0 0 7px;text-shadow:0 1px 4px #000}
+#accountPage #accountGuest{font-size:13px;color:var(--ui-cyan);min-height:32px;margin-top:7px}
+#accountSavedName{padding:5px 2px 7px;font:550 16px/1.4 system-ui;overflow-wrap:anywhere}
+#overlay .menu-name input:autofill{box-shadow:0 0 0 100px #11151e inset;-webkit-text-fill-color:var(--ui-cyan)}
+#overlay .menu-name input[readonly]{cursor:default}
+@media(min-height:620px){#overlay[data-page="account"] .menu-shell{margin-top:clamp(72px,19vh,180px);max-height:calc(100dvh - clamp(72px,19vh,180px) - 84px)}}
+/* Unboxed scoreboard: no container fill, border, radius or shadow. */
+#leaderboard{position:absolute;right:clamp(20px,7vw,100px);top:clamp(70px,25vh,240px);width:min(300px,30vw);max-height:calc(100dvh - clamp(70px,25vh,240px) - 48px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent;background:none;border:0;border-radius:0;box-shadow:none;padding:0;color:var(--ui-text);font:13px/1.4 system-ui;text-shadow:0 1px 3px #000,0 0 6px #000}
+#leaderboard[hidden],#missionNotice[hidden]{display:none!important}
+.rank-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+#leaderboard h2{margin:0;color:var(--ui-red);font:650 clamp(17px,1.6vw,22px)/1.2 system-ui;letter-spacing:.1em}
+.rank-heading>span{font:10px monospace;color:var(--ui-cyan);letter-spacing:.07em;white-space:nowrap}
+.rank-rule{height:1px;background:var(--ui-red);opacity:.8;margin:11px 0 10px;position:relative}
+.rank-rule::before{content:'';position:absolute;left:0;top:-1px;width:28px;height:3px;background:var(--ui-red)}
+.rank-columns,.rank-row,.rank-own{display:grid;grid-template-columns:36px minmax(0,1fr) minmax(46px,auto);align-items:baseline;gap:9px}
+.rank-columns{font:10px system-ui;color:var(--ui-cyan);letter-spacing:.08em;margin-bottom:5px}
+.rank-columns span:last-child,.rank-row span:last-child,.rank-own span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.rank-row{padding:5px 0;border:0;background:none;font-size:13px}
+.rank-row span:first-child{color:var(--ui-cyan);font:600 13px monospace}
+.rank-row span:nth-child(2),.rank-own span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-row span:last-child{color:var(--ui-cyan);font:600 13px monospace}
+.rank-row[data-rank="1"] span:first-child,.rank-row[data-rank="1"] span:last-child,.rank-row.own,.rank-row.own span{color:var(--ui-yellow)}
+.rank-own{margin-top:10px;padding-top:9px;border-top:1px solid var(--ui-red);color:var(--ui-yellow);font-size:12px}
+#rankEmpty{font-size:12px;color:var(--ui-text);padding:9px 0}
+#overlay.menu-enter #leaderboard{animation:terminal-in .38s var(--ui-ease) both}
+#overlay.menu-leaving #leaderboard{animation:terminal-out .24s var(--ui-ease) both;pointer-events:none}
+@media(max-width:760px){#overlay[data-page="flight"] .menu-shell{width:54vw;margin-left:12px}#leaderboard{right:12px;width:36vw;top:clamp(65px,20vh,150px);max-height:calc(100dvh - 105px);font-size:11px}.rank-heading>span{display:none}.rank-columns,.rank-row,.rank-own{grid-template-columns:24px minmax(0,1fr) minmax(28px,auto);gap:4px}.rank-row{font-size:11px;padding:4px 0}.rank-row span:first-child,.rank-row span:last-child{font-size:11px}}
+@media(max-height:540px){#leaderboard{top:36px;max-height:calc(100dvh - 85px)}.rank-row{padding:3px 0}.rank-rule{margin:6px 0}.rank-own{margin-top:5px;padding-top:5px}}
 #missionNotice{position:fixed;z-index:10;top:clamp(60px,11vh,110px);left:50%;transform:translateX(-50%);width:min(460px,90vw);display:grid;grid-template-columns:62px 1fr;gap:12px;align-items:center;padding:8px 12px;background:#090d13ec;border:1px solid var(--ui-line);border-left:3px solid var(--ui-red);border-top:1px solid var(--ui-red);pointer-events:none;box-shadow:0 4px 22px #0008}
 #missionPortrait{width:62px;height:62px;object-fit:cover;border:1px solid var(--ui-red)}#missionSpeaker{color:var(--ui-cyan);font:600 13px system-ui;letter-spacing:.06em}#missionText{font:14px/1.45 system-ui;color:var(--ui-text);margin:4px 0 0;overflow-wrap:anywhere}
-@media(max-width:760px){#leaderboard{top:auto;bottom:48px;right:12px;width:min(175px,36vw);max-height:33vh;font-size:11px;padding:7px}#overlay .menu-shell{max-width:58vw;margin-left:12px}}
+

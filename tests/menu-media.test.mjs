@@ -47,7 +47,7 @@ test('welcome waits for a real entry click before music or game initialization',
  assert.equal(entered,false);assert.equal(m.values.menuMusic.plays,0);assert.equal(m.values.menuBackground.paused,false);
  m.windowHandlers.focus();await Promise.resolve();assert.equal(m.values.menuMusic.plays,0);
  m.values.startGame.events.click();assert.equal(m.values.menuMusic.plays,1);await c.waitForEntry();
- assert.equal(entered,true);assert.equal(m.values.menuMusic.volume,1);assert.equal(m.values.startGame.hidden,true);assert.equal(m.values.menuShell.hidden,false);assert.equal(m.values.menuFooter.hidden,false);assert.equal(m.values.overlay.dataset.page,'check');
+ assert.equal(entered,true);assert.equal(m.values.menuMusic.volume,1);assert.equal(m.values.startGame.hidden,true);assert.equal(m.values.menuShell.hidden,false);assert.equal(m.values.menuFooter.hidden,false);assert.equal(m.values.overlay.dataset.page,'account');
  assert.equal(installMenuMedia(m.doc,m.storage),c);m.values.startGame.events.click();assert.equal(m.values.menuMusic.plays,1);
  c.setVisible(false);assert.equal(m.values.menuMusic.paused,true);assert.equal(m.values.menuBackground.paused,true);
  c.setVisible(true);await Promise.resolve();assert.equal(m.values.menuMusic.paused,false);

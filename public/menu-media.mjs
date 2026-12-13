@@ -43,7 +43,7 @@ export function installMenuMedia(doc=document,store=null){
  entry?.addEventListener('click',()=>{
   if(entered)return;entered=true;
   sync(true); // play() is invoked synchronously, within the browser's user activation.
-  entry.hidden=true;overlay.dataset.page='check';shell.hidden=false;footer.hidden=false;
+  entry.hidden=true;overlay.dataset.page='account';shell.hidden=false;footer.hidden=false;
   overlay.classList.add('menu-enter');resolveEntry?.();
  });
  // Click/keyboard activation is a browser-approved opportunity to start sound.
