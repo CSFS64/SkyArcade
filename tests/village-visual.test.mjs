@@ -23,9 +23,9 @@ test('authored geometry builds with actual Three.js and has finite bounds and UV
  const geometries=new Set(),materials=new Set();
  try{
   for(const a of library.assets.values()){
-   assert.ok(a.parts.length>2&&a.parts.length<12);assert.ok(a.baseRects.length>=1&&a.baseRects.length<=2);
+   assert.ok(a.parts.length>2&&a.parts.length<12);assert.ok(a.baseRects.length>=1&&a.baseRects.length<=5);
    assert.ok([a.size.x,a.size.y,a.size.z].every(n=>Number.isFinite(n)&&n>0));
-   assert.ok(a.size.x<26&&a.size.z<21&&a.size.y<8);
+   assert.ok(a.size.x<26&&a.size.z<21&&a.size.y<10);
    const triangles=parts=>parts.reduce((n,p)=>n+(p.geometry.index?.count??p.geometry.attributes.position.count)/3,0);
    assert.ok(triangles(a.lodParts)<triangles(a.parts));
    for(const p of [...a.parts,...a.lodParts]){
@@ -58,4 +58,69 @@ test('supplied color maps use linear reference luminance and restrained material
  assert.ok(mapReference('asphalt')<mapReference('concrete'));assert.ok(mapReference('wood')<mapReference('plaster'));
  assert.deepEqual(mappedTint(0xffffff,true),[1,1,1]);assert.deepEqual(mappedTint(0x000000,false),[0,0,0]);
  assert.ok(mappedTint(0x998877,true).every(v=>v>=.72&&v<=1));
+});
+
+test('Blender village kit: every variant loads from the glb with real geometry, anchors and footprints',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const THREE=await import('three'),{GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js'),{MeshoptDecoder}=await import('three/addons/libs/meshopt_decoder.module.js');
+ await MeshoptDecoder.ready;
+ const file=readFileSync(new URL('../public/assets/models/village-kit/village-kit.glb',import.meta.url));
+ const gltf=await new Promise((ok,fail)=>new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength),'',ok,fail));
+ gltf.scene.updateMatrixWorld(true);
+ const source=readFileSync(new URL('../public/village-original-art.mjs',import.meta.url),'utf8')
+  .replace("'/vendor/three.module.js'",JSON.stringify(import.meta.resolve('three')))
+  .replace("'/vendor/addons/utils/BufferGeometryUtils.js'",JSON.stringify(import.meta.resolve('three/addons/utils/BufferGeometryUtils.js')))
+  .replace("'./village-visual.mjs'",JSON.stringify(new URL('../public/village-visual.mjs',import.meta.url).href));
+ const {makeOriginalVillageArt}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const library=makeOriginalVillageArt({},gltf.scene);assert.equal(library.assets.size,48);
+ const tris=parts=>parts.reduce((n,p)=>n+p.geometry.index.count/3,0);
+ for(const a of library.assets.values()){
+  assert.equal(a.kit,true,a.id+' from the kit');
+  assert.ok(a.size.x>8&&a.size.x<27&&a.size.z>6&&a.size.z<22&&a.size.y>3&&a.size.y<11,a.id+' size '+a.size.toArray());
+  assert.ok(tris(a.parts)>2500&&tris(a.parts)<26000,a.id+' near budget');assert.ok(tris(a.lodParts)<400,a.id+' far budget');
+  assert.ok(a.baseRects.length>=1&&a.baseRects.length<=6);assert.ok(a.parts.length<=9,a.id+' draw calls '+a.parts.length);
+  for(const r of a.baseRects)assert.ok([r.x,r.z,r.w,r.d].every(Number.isFinite)&&r.w>0&&r.d>0&&Math.abs(r.x)<a.size.x/2+.5&&Math.abs(r.z)<a.size.z/2+.5);
+  const f=a.anchors.front;assert.ok(f.x1>f.x0&&f.eave>2&&f.eave<a.size.y&&f.z<0,a.id+' front anchor');
+  for(const p of [...a.parts,...a.lodParts]){
+   const g=p.geometry;assert.ok(g.attributes.position.array.every(Number.isFinite)&&g.attributes.uv.array.every(Number.isFinite));
+   assert.ok(g.attributes.color.array.every(v=>v>.005&&v<=1.0001),'baked occlusion × detail colour in range');
+   g.computeBoundingBox();assert.ok(g.boundingBox.min.y>=-1e-3);
+  }
+ }
+ // Without the kit, the procedural houses remain.
+ assert.equal([...makeOriginalVillageArt({}).assets.values()].some(a=>a.kit),false);
+});
+
+test('Blender kit settlement buildings: catalogue sizes, footprints, per-asset materials, draw budget',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js'),{MeshoptDecoder}=await import('three/addons/libs/meshopt_decoder.module.js');
+ const {SETTLEMENT_ASSETS}=await import('../public/settlement-catalog.mjs');
+ await MeshoptDecoder.ready;
+ const file=readFileSync(new URL('../public/assets/models/village-kit/village-kit.glb',import.meta.url));
+ const gltf=await new Promise((ok,fail)=>new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength),'',ok,fail));
+ gltf.scene.updateMatrixWorld(true);
+ const source=readFileSync(new URL('../public/settlement-art.mjs',import.meta.url),'utf8')
+  .replace("'/vendor/three.module.js'",JSON.stringify(import.meta.resolve('three')))
+  .replace("'/vendor/addons/utils/BufferGeometryUtils.js'",JSON.stringify(import.meta.resolve('three/addons/utils/BufferGeometryUtils.js')))
+  .replace("'./settlement-catalog.mjs'",JSON.stringify(new URL('../public/settlement-catalog.mjs',import.meta.url).href))
+  .replace("'./village-visual.mjs'",JSON.stringify(new URL('../public/village-visual.mjs',import.meta.url).href));
+ const {makeSettlementArt}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const lib=makeSettlementArt({},gltf.scene),kitIds=SETTLEMENT_ASSETS.map(a=>a.id); // every settlement building is Blender-built now
+ const owned=new Set();
+ for(const spec of SETTLEMENT_ASSETS){
+  const a=lib.get(spec.id);assert.ok(a,spec.id);assert.equal(!!a.kit,kitIds.includes(spec.id),spec.id+' source');
+  if(!a.kit)continue;
+  assert.ok(Math.abs(a.size.x-spec.width)<Math.max(2.5,spec.width*.1),spec.id+' width '+a.size.x);
+  assert.ok(a.size.z<spec.depth*1.35+2&&a.size.z>spec.depth*.6,spec.id+' depth '+a.size.z);
+  assert.ok(Math.abs(a.size.y-spec.height)<spec.height*.25+1.6,spec.id+' height '+a.size.y);
+  assert.ok(a.parts.length<=9&&a.lodParts.length>0&&a.baseRects.length>0,spec.id+' parts '+a.parts.length);
+  assert.ok(a.anchors?.front&&a.anchors.front.x1>a.anchors.front.x0,spec.id+' front anchor');
+  for(const r of a.baseRects)assert.ok([r.x,r.z,r.w,r.d].every(Number.isFinite)&&r.w>0&&r.d>0);
+  for(const p of [...a.parts,...a.lodParts]){
+   for(const k of ['position','normal','uv','color'])assert.ok(p.geometry.attributes[k].array.every(Number.isFinite),spec.id+' '+k);
+   assert.ok(typeof p.material.userData.thermalRole==='string');
+  }
+  const min=Math.min(...a.parts.map(p=>(p.geometry.computeBoundingBox(),p.geometry.boundingBox.min.y)));assert.ok(min>-.01&&min<.05,spec.id+' ground '+min);
+  for(const m of new Set([...a.parts,...a.lodParts].map(p=>p.material))){assert.ok(!owned.has(m),'materials are per asset');owned.add(m);}
+ }
 });

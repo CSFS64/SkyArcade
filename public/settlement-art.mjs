@@ -1,7 +1,7 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {SETTLEMENT_ASSETS} from './settlement-catalog.mjs';
-import {mappedTint,materialRepeat} from './village-visual.mjs';
+import {mappedTint,materialRepeat,kitParts,kitColor,weatherMaterial,interiorGlass} from './village-visual.mjs';
 // Original procedural artwork for the larger settlement buildings: post-war panel blocks, public
 // buildings of a village centre, collective-farm structures, a grain elevator, a steel water tower,
 // a newer brick house and homestead outbuildings. Generic designs; no real building is reproduced.
@@ -61,7 +61,16 @@ function dataTexture(data,w,h,srgb){
 }
 const linear=hex=>{const c=new THREE.Color(hex);return [c.r,c.g,c.b];};
 
-export function makeSettlementArt(surfaces={}){
+// Street-facing wall of buildings that get service drops and gas branches (model space, front at -z).
+const ANCHORS={'sa-villa':{front:{x0:-6,x1:6,z:-5,eave:6.6}}};
+// Blender-built versions (scripts/blender/settlement-kit.py, node 'sk-<id>' in village-kit.glb) of the
+// buildings people walk past; the rest (church, farm, elevator, tower) stay procedural. Wall and roof
+// paint per asset; untextured parts share the vertex-coloured detail material.
+const KIT_WALL={'sa-panel5':['panel',0xd8d4ca],'sa-panel5s':['panel',0xd4d0c4],'sa-panel9':['panel',0xe0dcd2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
+ 'sa-club':['plaster',0xe5cf98],'sa-shop':['plaster',0xd9dfe0],'sa-church':['plaster',0xf1efe8],'sa-barn':['plaster',0xc9c6bb],'sa-hangar':['metalRoof',0xb7b9b3],'sa-store':['plaster',0xb3afa4],'sa-elevator':['panel',0xcac5b9],'sa-tower':['plaster',0xd8d4c8],'sa-council':['brick',0xc9b8a5],'sa-villa':['brick',0xc9b8a5],'sa-kitchen':['plaster',0xe9e6da],'sa-shed':['wood',0x8f7f69]};
+const KIT_ROOF={'sa-church':0x6c8a74,'sa-barn':0xaaa89f,'sa-hangar':0xb7b9b3,'sa-store':0xa3a59e,'sa-school':0x7d9480,'sa-council':0x8a4d3c,'sa-villa':0x6f3b2e,'sa-club':0x9b9d97,'sa-kitchen':0xa8a59b,'sa-shed':0x8c705d,'sa-panel5s':0xaeaca4};
+const KIT_PLAIN={trim:0xeeebe2,frame:0xe8e6df,sill:0x9aa0a2,metal:0x8d9295,door:0x5a4836,dark:0x3d3a36,seam:0x8e8b82,sign:0x2f5aa8,flag:0x2d62b4,balcA:0xd2d0c8,balcB:0xb7c4c8,balcC:0xc8c3a8};
+export function makeSettlementArt(surfaces={},kit=null){
  const materials=new Map(),result=new Map();
  function mat(key,color,role=key,extra={}){
   const id=key+':'+color+':'+role;if(materials.has(id))return materials.get(id);
@@ -170,7 +179,7 @@ export function makeSettlementArt(surfaces={}){
   for(const list of groups.values())for(const g of list)g.dispose();
   const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
   const size=bounds.getSize(new THREE.Vector3());
-  return {id:asset.id,parts,lodParts,size,scale:1,yaw:0,footprint:{x:asset.width,z:asset.depth},baseRects};
+  return {id:asset.id,parts,lodParts,size,scale:1,yaw:0,footprint:{x:asset.width,z:asset.depth},baseRects,anchors:ANCHORS[asset.id]};
  }
 
  // Panel block: plinth, facade, end walls, entrance canopies and stair windows, loggias, roof.
@@ -188,7 +197,7 @@ export function makeSettlementArt(surfaces={}){
     const x=-W/2+(k+.5)*W/sections;
     box(detail,x,base+.02,-D/2-.05,1.5,2.25,.12,{color:0x4b4540});
     box(detail,x,base+2.5,-D/2-.8,2.6,.16,1.6,{color:0xa9a598});
-    box(detail,x,.0,-D/2-.9,2.4,base,1.8,{color:0x9e998d,isDetail:true});
+    box(detail,x,.0,-D/2-.9,2.4,base,1.8,{color:0x9e998d});box(detail,x,0,-D/2-2.05,1.8,base/2,.5,{color:0x96918a,isDetail:true});baseRects.push({x,z:-D/2-.9,w:2.4,d:1.8});
     for(let f=1;f<floors;f++)box(glass,x,base+f*fh-.45,-D/2-.04,1.1,.9,.08,{color:0x4a5560,isDetail:true});
     box(detail,x,base,-D/2-.02,1.6,floors*fh,.05,{color:end,isDetail:true});
     if(!pitched)box(detail,x+(k%2?1.2:-1.2),H+.3,0,2.2,1.8,2.6,{color:0xb0ab9e,isDetail:true});
@@ -218,8 +227,8 @@ export function makeSettlementArt(surfaces={}){
    baseRects.push({x:0,z:-8,w:54,d:14},{x:0,z:7,w:20,d:16});
    box(plinth,0,0,-8,54.1,.6,14.1);box(F,0,.6,-8,54,10.8,14,{y0:.6});hip(roof,0,-8,54,14,H,2.6,{over:.6});
    box(plinth,0,0,7,20.1,.6,16.1);box(F,0,.6,7,20,7.2,16,{y0:.6});gable(roof,mat('plaster',0xe2d2a6),0,7,20,16,7.8,2.2,{axis:'z',over:.4});
-   box(detail,0,0,-15.6,9,.45,3.2,{color:0xa4a093});
-   for(const s of [-2,-.67,.67,2])box(detail,s*1.9,.45,-16.6,.5,3.6,.5,{color:0xeeebe2,isDetail:true});
+   box(detail,0,0,-15.6,9,.6,3.2,{color:0xa4a093});box(detail,0,0,-17.45,7,.3,.5,{color:0x9b978b});baseRects.push({x:0,z:-15.6,w:9,d:3.2});
+   for(const s of [-2,-.67,.67,2])box(detail,s*1.9,.6,-16.6,.5,3.45,.5,{color:0xeeebe2,isDetail:true});
    box(detail,0,4.05,-15.8,9,.45,3.4,{color:0xe9e6dc});box(detail,0,.6,-15.03,2.2,2.6,.1,{color:0x5a4c3e});
    box(detail,-12,0,-18.4,.12,10,.12,{color:0xd8d8d8,isDetail:true});
   },
@@ -227,7 +236,7 @@ export function makeSettlementArt(surfaces={}){
    const F=facadeMat('clinic');baseRects.push({x:0,z:0,w:36,d:13});
    box(plinth,0,0,0,36.1,.6,13.1);box(F,0,.6,0,36,7.2,13,{y0:.6});flat(0,0,36,13,7.8,.7,0xd8d8d2);
    box(detail,5,3.3,-7.4,5,.25,2.2,{color:0xe4e4e0});for(const s of [-1,1])box(detail,5+s*2.2,.0,-8.3,.3,3.3,.3,{color:0xe8e8e4,isDetail:true});
-   box(glass,5,.62,-6.55,2.2,2.4,.1,{color:0x3d4a52});box(detail,5,0,-7.6,5.4,.5,2.4,{color:0xa29e92});
+   box(glass,5,.62,-6.55,2.2,2.4,.1,{color:0x3d4a52});box(detail,5,0,-7.7,5.4,.6,2.4,{color:0xa29e92});box(detail,5,0,-9.15,4.2,.3,.5,{color:0x9b978b});baseRects.push({x:5,z:-7.7,w:5.4,d:2.4});
    box(detail,-14,7.8,-2,1.6,1.4,2,{color:0xc9c9c2,isDetail:true});
   },
   'sa-club':({box,polygon,gable,cylinder,flat,baseRects})=>{
@@ -237,7 +246,7 @@ export function makeSettlementArt(surfaces={}){
    polygon(wall,[[-10,9.7,-10],[10,9.7,-10],[0,13.1,-10]],[0,0,-1]);polygon(wall,[[-10,9.7,12],[10,9.7,12],[0,13.1,12]],[0,0,1]);
    for(const s of [-1,1]){box(wall,s*12.5,.0,3,5,5.6,14);flat(s*12.5,3,5,14,5.6,.5,trim);
     for(let k=0;k<4;k++)box(glass,s*10.04,1.8,-6+k*5,.08,5.2,1.5,{color:0x46525a,isDetail:true});}
-   box(detail,0,0,-12,15,.7,4.5,{color:0xb4afa3});
+   box(detail,0,0,-12,15,.7,4.5,{color:0xb4afa3});box(detail,0,0,-14.5,12,.45,.55,{color:0xa8a397});box(detail,0,0,-14.95,11,.22,.45,{color:0xa8a397});baseRects.push({x:0,z:-12,w:15,d:4.5});
    for(let k=0;k<6;k++)cylinder(detail,-6.25+k*2.5,.7,-13.2,.38,6.6,{color:trim,isDetail:k%5!==0,segments:12});
    box(detail,0,7.3,-12.1,15,.9,4.3,{color:trim});
    polygon(detail,[[-7.5,8.2,-14.25],[7.5,8.2,-14.25],[0,10.6,-14.25]],[0,0,-1],{color:trim});
@@ -249,14 +258,14 @@ export function makeSettlementArt(surfaces={}){
    box(plinth,0,0,0,16.1,.5,10.1);box(wall,0,.5,0,16,3.7,10);flat(0,0,16,10,4.2,.55,0xd2d7d6);
    for(const x of [-5.2,0,5.2])box(glass,x,1.0,-5.04,3.2,2.1,.1,{color:0x3e4a50});
    box(detail,2.6,.5,-5.06,1.2,2.4,.1,{color:0x705c48});box(detail,0,3.35,-5.15,13,.75,.18,{color:0x2f5aa8});
-   box(detail,0,0,-5.8,7,.5,1.4,{color:0x9e9a8f});box(detail,0,3.0,-5.9,7,.12,1.6,{color:0x8d9093,isDetail:true});
+   box(detail,0,0,-5.8,7,.5,1.4,{color:0x9e9a8f});box(detail,0,0,-6.75,5,.25,.5,{color:0x96928a});baseRects.push({x:0,z:-5.8,w:7,d:1.4});box(detail,0,3.0,-5.9,7,.12,1.6,{color:0x8d9093,isDetail:true});
    box(detail,7,.5,5.6,1.2,1.2,1.2,{color:0x8a7454,isDetail:true});
   },
   'sa-council':({box,hip,baseRects})=>{
    const F=facadeMat('brick',0xffffff),roof=mat('metalRoof',0x8a4d3c,'metalRoof');baseRects.push({x:0,z:0,w:20,d:12});
-   box(plinth,0,0,0,20.1,.6,12.1);box(F,0,.6,0,21,6,12,{y0:.6});hip(roof,0,0,21,12,6.6,2.4,{over:.6});
+   box(plinth,0,0,0,20.2,.6,12.2);box(F,0,.6,0,20,6,12,{y0:.6});hip(roof,0,0,20,12,6.6,2.4,{over:.6});
    for(const s of [-1,1])box(detail,s*1.6,.5,-7.2,.35,3.1,.35,{color:0xe2ded2,isDetail:true});
-   box(detail,0,3.6,-6.6,4,.25,1.8,{color:0xdedad0});box(detail,0,0,-6.8,4,.5,1.8,{color:0xa29e92});box(detail,0,.6,-6.04,1.5,2.4,.1,{color:0x5a4836});
+   box(detail,0,3.6,-6.6,4,.25,1.8,{color:0xdedad0});box(detail,0,0,-6.9,4,.6,1.8,{color:0xa29e92});box(detail,0,0,-8.05,3.2,.3,.5,{color:0x9b978b});baseRects.push({x:0,z:-6.9,w:4,d:1.8});box(detail,0,.6,-6.04,1.5,2.4,.1,{color:0x5a4836});
    box(detail,6,0,-8.5,.12,9,.12,{color:0xcfcfcf,isDetail:true});box(detail,6.7,7.6,-8.5,1.3,.8,.04,{color:0x2d62b4,isDetail:true});
   },
   'sa-church':({box,polygon,gable,lathe,cylinder,baseRects})=>{
@@ -318,7 +327,7 @@ export function makeSettlementArt(surfaces={}){
    const F=facadeMat('brick'),roof=mat('metalRoof',0x6f3b2e,'metalRoof'),H=.6+6;
    baseRects.push({x:0,z:.5,w:12,d:11});
    box(plinth,0,0,.5,12.1,.6,11.1);box(F,0,.6,.5,12,6,11,{y0:.6});hip(roof,0,.5,12,11,H,2.7,{over:.55,soffit:0xdedad0});
-   box(detail,0,0,-5.6,4.4,.6,1.6,{color:0xb6b0a3});for(const s of [-1,1])box(detail,s*1.9,.6,-5.6,.3,2.9,.3,{color:0xf0ede4,isDetail:true});
+   box(detail,0,0,-5.6,4.4,.6,1.6,{color:0xb6b0a3});box(detail,0,0,-6.65,3.4,.3,.5,{color:0xaaa497});baseRects.push({x:0,z:-5.6,w:4.4,d:1.6});for(const s of [-1,1])box(detail,s*1.9,.6,-5.6,.3,2.9,.3,{color:0xf0ede4,isDetail:true});
    box(detail,0,3.5,-5.6,4.4,.2,1.6,{color:0xe8e4da});for(const s of [-1,1])box(detail,s*2.15,3.7,-5.6,.06,1,1.6,{color:0x353535,isDetail:true});box(detail,0,3.7,-6.38,4.4,1,.06,{color:0x353535,isDetail:true});
    box(detail,0,.6,-5.03,1.3,2.4,.08,{color:0x4e3a2a});box(detail,3.6,6.5,2.5,.7,2.4,.7,{color:0x8e4a38});
   },
@@ -333,10 +342,24 @@ export function makeSettlementArt(surfaces={}){
    box(detail,-1.2,.2,-2.53,2.4,2.1,.06,{color:0x5a4a3a});box(detail,2.6,1.4,-2.53,.6,.5,.06,{color:0x2e2e2e,isDetail:true});
   }
  };
+ function kitAsset(asset){
+  const name='sk-'+asset.id;if(!kit?.getObjectByName(name))return null;
+  // Per-asset material instances, as for the procedural assets (thermal building frames are per material).
+  const own=new Map(),local=m=>{if(!own.has(m)){const c=m.clone();c.userData={...m.userData};own.set(m,c);}return own.get(m);};
+  const [wk,wc]=KIT_WALL[asset.id]||['plaster',0xd8d4c8],wall=mat(wk,wc,wk==='panel'?'plaster':wk),roof=mat('metalRoof',KIT_ROOF[asset.id]??0xa3a59e,'metalRoof'),eave=mat('wood',0x8a7b6c,'wood');
+  const tex={wall,roof,ridge:roof,base:plinth,concrete,bitumen,boards:wk==='wood'?wall:eave,fascia:eave,soffit:eave,chimney:mat('brick',0xb07a66,'brick'),glass,gold,steel};
+  // First-person shading on the per-asset clones (no-ops in the flight view).
+  const shade={wall:m=>weatherMaterial(m),roof:m=>weatherMaterial(m,{kind:1,strength:.8}),ridge:m=>weatherMaterial(m,{kind:1,strength:.8}),base:m=>weatherMaterial(m,{kind:2,strength:.7}),
+   concrete:m=>weatherMaterial(m,{kind:2,strength:.7}),boards:m=>weatherMaterial(m,{strength:.7}),chimney:m=>weatherMaterial(m,{kind:2,strength:.8}),glass:m=>interiorGlass(m)};
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:(shade[role]||(m=>m))(local(tex[role]))}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
+  if(!k)return null;
+  return {id:asset.id,kit:true,scale:1,yaw:0,footprint:{x:asset.width,z:asset.depth},...k,anchors:k.anchors||ANCHORS[asset.id]};
+ }
  // Raw geometry helper for the few shapes built outside box/polygon (apse, cone, hangar shell).
  let ctx_push=null;
  for(const asset of SETTLEMENT_ASSETS){
   const draw=draws[asset.id];if(!draw)throw Error('No settlement art for '+asset.id);
+  const fromKit=kitAsset(asset);if(fromKit){result.set(asset.id,fromKit);continue;}
   const built=build(asset,ctx=>{ctx_push=(g,m,isDetail=false,color=null)=>ctx.raw(g,m,isDetail,color);draw(ctx);});
   result.set(asset.id,built);
  }

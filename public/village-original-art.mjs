@@ -1,9 +1,11 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
-import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint} from './village-visual.mjs';
+import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint,kitParts,kitColor,weatherMaterial,interiorGlass} from './village-visual.mjs';
 // A compact library of original architectural artwork: wall, gable/hip roof,
 // glazed inset surrounds, sills and connected wings in shared material batches.
-export function makeOriginalVillageArt(surfaces){
+// kit: the Blender-built house library (scripts/blender/village-kit.py → village-kit.glb), already
+// loaded and parsed. Without it (art inspector, tests, missing file) the procedural houses are used.
+export function makeOriginalVillageArt(surfaces,kit=null){
  const result=new Map(),materials=new Map();
  function mat(key,color){
   const id=key+':'+color;if(materials.has(id))return materials.get(id);
@@ -15,9 +17,35 @@ export function makeOriginalVillageArt(surfaces){
  const dark=new THREE.MeshStandardMaterial({color:0x514b43,roughness:1,vertexColors:true});
  glass.userData.thermalRole='glass';door.userData.thermalRole=dark.userData.thermalRole='wood';
  const keyFor=(f,i,c)=>'original-'+f+'-'+i+'-'+Number(c);
+ // Blender kit: per-role materials share the procedural ones (same textures, paint and LWIR roles).
+ // Geometry is dequantised to float, UVs unpacked from [0,1] to metres / texture repeat,
+ // and the baked AO in the vertex colour is multiplied by the variant's facade/roof tone.
+ // Untextured kit parts (frames, trim, sills, doors, pipes) share one material; their colour is in the vertex colour.
+ const detail=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.78,vertexColors:true,envMapIntensity:.6});detail.userData.thermalRole='wood';
+ // Natural (unpainted) logs: the plank photo is dark brown; weathered pine logs are a warm grey-honey.
+ let logs=null;
+ function logMat(){
+  if(logs)return logs;
+  logs=new THREE.MeshStandardMaterial({color:new THREE.Color().setRGB(...(surfaces.wood?[1.85,1.55,1.22]:[.42,.33,.24])),map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.9,vertexColors:true,normalScale:new THREE.Vector2(.6,.6),envMapIntensity:.6});
+  logs.userData.repeat=materialRepeat('wood');logs.userData.thermalRole='wood';logs.userData.noPaint=true;return logs;
+ }
+ function kitAsset(spec){
+  const name='kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound),f=FAMILIES[spec.family];
+  const roofMat=mat(f.roof,f.roofColor),eave=mat('wood',0x8a7b6c),tex={wall:mat(f.wall,f.color),log:logMat(),roof:roofMat,ridge:roofMat,base:mat('foundation',0xa9a398),fascia:eave,soffit:eave,boards:eave,chimney:mat('brick',0xaaa096),roofsheet:mat('metalRoof',0xaaa9a2),glass};
+  // First-person: weathered facades and roofs, rooms behind the windows (no-ops in the flight view).
+  for(const [r,o] of [['wall',{}],['log',{strength:.6}],['base',{kind:2,strength:.7}],['roof',{kind:1,strength:.8}],['chimney',{kind:2,strength:.8}],['boards',{strength:.7}]])weatherMaterial(tex[r],o);
+  interiorGlass(glass);
+  const plain={trim:f.trim,frame:0xe2e0d8,sill:0x9aa0a2,metal:0x8d9295,shutter:0x5f7f96,logend:0xc4ab88,door:0x665c4e,dark:0x514b43};
+  const tone={wall:spec.facadeTone,log:spec.facadeTone,roof:spec.roofTone,ridge:spec.roofTone};
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:tex[role]}:plain[role]!==undefined?{material:detail,color:kitColor(plain[role])}:null,role=>tone[role]??1);
+  if(!k)return null;
+  return {id:keyFor(spec.family,spec.index,spec.compound),kit:true,scale:1,yaw:0,...k};
+ }
+
  function build(spec){
   const f=FAMILIES[spec.family],w=spec.compound?24:11,d=spec.compound?19:8,h=spec.compound?6:5.3;
-  const groups=new Map(),farGroups=new Map(),baseRects=[];
+  const groups=new Map(),farGroups=new Map(),baseRects=[];let front=null;
+  const fromKit=kitAsset(spec);if(fromKit)return fromKit;
   const wall=mat(f.wall,f.color),roof=mat(f.roof,f.roofColor),trim=mat('',f.trim),base=mat('foundation',0xa9a398),eave=mat('wood',0x8a7b6c);
   function add(g,m,detail=false,shadeHeight=0){const a=groups.get(m)||[],geometry=g.index?g.toNonIndexed():g;if(g.index)g.dispose();const pos=geometry.attributes.position,colors=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){const tone=m===wall?spec.facadeTone:m===roof?spec.roofTone:1,c=tone*(shadeHeight?facadeAmbient(pos.getY(i)-.2,shadeHeight):1);colors.set([c,c,c],i*3);}geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));a.push(geometry);groups.set(m,a);if(!detail){const b=farGroups.get(m)||[];b.push(geometry);farGroups.set(m,b);}}
   function box(m,x,y,z,ww,hh,dd,rot=0,detail=false,shadeHeight=0){
@@ -45,6 +73,7 @@ export function makeOriginalVillageArt(surfaces){
   function house(x,z,ww,dd,hh,rr,hip,windows,main){
    const y=spec.plinth??.20,top=y+hh,peak=top+rr,e=spec.overhang;
    baseRects.push({x,z,w:ww*.99,d:dd*.99});
+   if(main)front={x0:x-ww/2,x1:x+ww/2,z:z-dd/2,eave:top};
    box(base,x,y/2,z,ww+.06,y,dd+.06);box(wall,x,y+hh/2,z,ww,hh,dd,0,false,hh);
    const l=x-ww/2-e,r=x+ww/2+e,a=z-dd/2-e,b=z+dd/2+e,sh=hip?Math.min(dd*.35,ww*.25):0;
    const L=[l,top,a],R=[r,top,a],B=[r,top,b],A=[l,top,b],P=[l+sh,peak,z],Q=[r-sh,peak,z];
@@ -84,7 +113,8 @@ export function makeOriginalVillageArt(surfaces){
     box(trim,vx,vt-.04,vz,vw+.04,.1,vd+.04);
     const rl=vx-vw/2-.2,rr2=vx+vw/2+.2;polygon(roof,[[rl,vt+.02,vz+vd/2+.3],[rr2,vt+.02,vz+vd/2+.3],[rr2,Math.min(top-.1,vt+.75),z+dd/2],[rl,Math.min(top-.1,vt+.75),z+dd/2]],[1,0,0]);
     box(dark,vx-vw*.25,y+.95,vz+vd/2+.02,.95,1.95,.06);box(door,vx-vw*.25,y+.95,vz+vd/2+.06,.82,1.85,.05);box(base,vx-vw*.25,y/2,vz+vd/2+.35,1.3,y,.7);
-   }else if(main){box(dark,x,y+hh*.34,z+dd/2+.02,1.08,hh*.68,.08);box(door,x,y+hh*.34,z+dd/2+.075,.87,hh*.64,.06);box(base,x,y/2,z+dd/2+.32,1.55,y,.66);
+    if(y>.3)box(base,vx-vw*.25,y/4,vz+vd/2+.92,1.1,y/2,.45);baseRects.push({x:vx,z:vz,w:vw,d:vd},{x:vx-vw*.25,z:vz+vd/2+.35,w:1.3,d:.7});
+   }else if(main){box(dark,x,y+hh*.34,z+dd/2+.02,1.08,hh*.68,.08);box(door,x,y+hh*.34,z+dd/2+.075,.87,hh*.64,.06);box(base,x,y/2,z+dd/2+.32,1.55,y,.66);if(y>.3)box(base,x,y/4,z+dd/2+.87,1.3,y/2,.45);baseRects.push({x,z:z+dd/2+.32,w:1.55,d:.66});
     // Door canopy on two brackets.
     box(eave,x,y+hh*.72,z+dd/2+.42,1.7,.07,.9,0,true);for(const s of [-1,1])box(trim,x+s*.75,y+hh*.62,z+dd/2+.35,.06,.22,.7,0,true);}
    if(main&&spec.chimney){const cm=mat('brick',0xaaa096),xx=x+ww*.24;box(cm,xx,peak-.18,z-.30,.54,1.03,.55);box(base,xx,peak+.36,z-.30,.68,.12,.69);}
@@ -102,7 +132,7 @@ export function makeOriginalVillageArt(surfaces){
   const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
   const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
   for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
-  return {id:keyFor(spec.family,spec.index,spec.compound),parts,lodParts,size,scale:1,yaw:0,baseRects:baseRects.map(r=>({...r,x:r.x-mid.x,z:r.z-mid.z}))};
+  return {id:keyFor(spec.family,spec.index,spec.compound),parts,lodParts,size,scale:1,yaw:0,anchors:{front:{x0:front.x0-mid.x,x1:front.x1-mid.x,z:front.z-mid.z,eave:front.eave-bounds.min.y}},baseRects:baseRects.map(r=>({...r,x:r.x-mid.x,z:r.z-mid.z}))};
  }
  for(let f=0;f<FAMILIES.length;f++)for(let i=0;i<6;i++)for(const c of [false,true]){const a=build(originalVariant(f,i,c));result.set(a.id,a);}
  return {assets:result,get(spec){return result.get(keyFor(spec.family,spec.index,spec.compound));}};

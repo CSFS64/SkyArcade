@@ -41,7 +41,7 @@ async function roads(){
  return failures;
 }
 async function grounded(){
- const items={asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',forest:'forest_floor',rock:'rocky_terrain'};let failures=0;
+ const items={asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',forest:'forest_floor',rock:'rocky_terrain',lawn:'grass_ground',mud:'brown_mud',earth:'park_dirt'};let failures=0;
  for(const [name,id] of Object.entries(items)){try{const info=await files(id),f=choose(info,['Diffuse','diff','BaseColor'],['jpg','jpeg'],['2k','1k','4k','8k']);if(!f)throw Error('No supported diffuse channel');await download(f,join(base,'surfaces',name+'.jpg'));}catch(e){console.error(id+': '+e.message);failures++;}}
  for(const [name,id] of Object.entries({asphalt:'worn_asphalt',concrete:'gravel_concrete',gravel:'gravel_road',dirt:'grass_path_2',wood:'weathered_planks',foundation:'old_stone_wall',...FACADE_TEXTURES})){try{const info=await files(id);for(const [keys,suffix] of [[['nor_gl'],'-normal'],[['Rough','roughness'],'-rough'],...(['wood','foundation',...Object.keys(FACADE_TEXTURES)].includes(name)?[[['Diffuse','diff','BaseColor'],'']]:[])]){const f=choose(info,keys,['jpg','jpeg'],['1k','2k']);if(f)await download(f,join(base,'surfaces',name+suffix+'.jpg'));else console.warn('Optional PBR channel unavailable:',name+suffix);}}catch(e){console.warn('Optional PBR material '+id+': '+e.message);}}
  try{await model('grass_medium_01');}catch(e){console.error('grass_medium_01: '+e.message);failures++;}

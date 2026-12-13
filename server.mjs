@@ -16,6 +16,7 @@ import { mkdirSync, existsSync, createReadStream, statSync, readFileSync } from 
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root=dirname(fileURLToPath(import.meta.url));
+const visitMode=process.argv.includes('--visit');
 const pack=activePack(root);
 const dbPath=resolve(process.env.SKY_DB || resolve(root,'data','sky.sqlite'));
 mkdirSync(dirname(dbPath),{recursive:true});
@@ -88,6 +89,20 @@ routes['/settlement-catalog.mjs']=['public/settlement-catalog.mjs','text/javascr
 routes['/building-proxy.mjs']=['public/building-proxy.mjs','text/javascript; charset=utf-8'];
 routes['/village-life.mjs']=['public/village-life.mjs','text/javascript; charset=utf-8'];
 routes['/life-textures.mjs']=['public/life-textures.mjs','text/javascript; charset=utf-8'];
+routes['/avatars.mjs']=['public/avatars.mjs','text/javascript; charset=utf-8'];
+routes['/walk-output.mjs']=['public/walk-output.mjs','text/javascript; charset=utf-8'];
+routes['/walk-sky.mjs']=['public/walk-sky.mjs','text/javascript; charset=utf-8'];
+// --visit: the first-person walk opens at / (the flight menu moves to /fly). Both run in the same
+// authoritative world: walkers and aircraft see each other.
+if(visitMode){
+ routes['/fly']=routes['/'];
+ routes['/']=['public/visit.html','text/html; charset=utf-8'];
+ routes['/visit']=routes['/'];
+ routes['/visit.html']=routes['/'];
+ routes['/visit.mjs']=['public/visit.mjs','text/javascript; charset=utf-8'];
+ routes['/visit-motion.mjs']=['public/visit-motion.mjs','text/javascript; charset=utf-8'];
+ routes['/visit.css']=['public/visit.css','text/css; charset=utf-8'];
+}
 routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
 routes['/vehicle-check.html']=['public/vehicle-check.html','text/html; charset=utf-8'];
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
@@ -120,10 +135,15 @@ function tickFlights(){
  }
 }
 const flightTimer=setInterval(tickFlights,50);flightTimer.unref();
+// Bounded, ephemeral pedestrian presence: shared traffic, and visible to aircraft and other walkers.
+// The secret id authenticates a walker's updates; others only ever see its public id.
+const visitors=new Map(),VISITOR_TTL=10000;
+const walkersPublic=(except=null)=>{const now=performance.now(),out=[];for(const [id,v] of visitors){if(now-v.at>VISITOR_TTL){visitors.delete(id);continue;}if(id!==except)out.push({id:'w-'+v.pub,x:v.x,y:v.y,z:v.z,yaw:v.yaw,speed:v.speed,color:v.color});}return out;};
 const ambientTimer=setInterval(()=>{
  if(stopping)return;
  try{const now=performance.now(),players=[];
   for(const entry of flights.values())if(!entry.ended&&!entry.initializing&&entry.state&&now-entry.contact<15000)players.push(entry.state);
+  for(const [id,v] of visitors){if(now-v.at>VISITOR_TTL)visitors.delete(id);else players.push(v);}
   ambient.advance(players,now);
  }catch(e){console.warn('Ambient scenery:',e.message);}
 },AMBIENT_TICK_MS);ambientTimer.unref();
@@ -135,11 +155,24 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
+ if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
+  const b=await readBody(req),now=performance.now();
+  if(typeof b?.id!=='string'||!(/^[a-f0-9]{32}$/).test(b.id)||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!contains(world,b.x,b.z))return json(res,400,{error:'Invalid visitor position'});
+  for(const [id,v] of visitors)if(now-v.at>VISITOR_TTL)visitors.delete(id);
+  const old=visitors.get(b.id);
+  if(!old&&visitors.size>=32)return json(res,429,{error:'Visitor capacity'});
+  // Feet stay within a few metres of the ground; speed and heading are presentation only.
+  const ground=elevation(world,b.x,b.z),y=Number.isFinite(b.y)?Math.max(ground-1,Math.min(ground+12,b.y)):ground;
+  const yaw=Number.isFinite(b.yaw)?b.yaw:0,speed=Number.isFinite(b.speed)?Math.max(0,Math.min(8,b.speed)):0;
+  if(!old)visitors.set(b.id,{pub:randomBytes(4).toString('hex'),color:colorList[randomBytes(1)[0]%colorList.length],x:b.x,y,z:b.z,yaw,speed,at:now});
+  else if(now-old.at>=100)Object.assign(old,{x:b.x,y,z:b.z,yaw,speed,at:now});
+  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id)});
+ }
  if(req.method==='POST'&&path==='/api/join'){
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);p=lookup.get(token);}
   if(randomMode&&!flights.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
-  mark(p);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),weather:currentWeather()});
+  mark(p);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather()});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
   let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
@@ -149,21 +182,21 @@ const server=createServer(async(req,res)=>{try{
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
    const entry={busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{const reset=b.reset||!contains(world,p.x,p.z);const s=reset?nextSpawn():p,x=s.x,z=s.z;if(reset||!stations.has(p.id))stations.set(p.id,stationAt(reset?s:spawnPoint));const y=Math.max(s.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
    if(entry.held){entry.held=false;entry.last=now;}
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
-   return json(res,200,{state:entry.state,peers:active(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1)});
+   return json(res,200,{state:entry.state,peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1)});
   }
   return json(res,404,{error:'unknown civilian route'});
  }
  if(path==='/api/state' &&['GET','POST'].includes(req.method)){
   let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
   if(req.method==='POST'){if(flights.has(p.id))return json(res,409,{error:'Civilian simulation owns position'});const b=await readBody(req);if(!valid(b))return json(res,400,{error:'invalid avatar state'});db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?').run(b.x,b.y,b.z,b.qx,b.qy,b.qz,b.qw,p.id);p=lookup.get(p.token);}
-  const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),world,weather:currentWeather()});
+  const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),walkers:walkersPublic(),world,weather:currentWeather()});
  }
  if(req.method==='POST'&&path==='/api/leave'){let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});}
  if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){
@@ -182,5 +215,5 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&routes[path]){const [rel,type]=routes[path],f=resolve(root,rel);if(!existsSync(f))return json(res,path.startsWith('/assets/')?404:503,{error:path.startsWith('/assets/')?'Optional art not installed':'Run npm install first'});res.writeHead(200,{'Content-Type':type,'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  json(res,404,{error:'not found'});
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
-const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(`Sky Arcade: http://${host}:${port}`));
+const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(visitMode?`Sky Arcade: first-person walk http://${host}:${port}  ·  flight http://${host}:${port}/fly`:`Sky Arcade: http://${host}:${port}`));
 function stop(){stopping=true;clearInterval(flightTimer);clearInterval(ambientTimer);fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);

@@ -17,10 +17,11 @@ export function originalVariant(family,index,compound=false){
   plinth:.34+.3*r(13),veranda:!compound&&r(14)>.4,aerial:r(15)>.5,gutters:r(16)>.3,boards:r(17)>.25};
 }
 // Assign style coherently in each decorative scene, retaining imported art as a mix.
-export function selectVisual(family,home,seed){
+// all: the Blender kit is loaded, so every house uses an original variant (no licensed low-poly houses).
+export function selectVisual(family,home,seed,all=false){
  if(home.kind!=='house')return null;
  const r=artNoise(seed,Math.round(home.roof*100000)+31);
- if(r<.32)return null;
+ if(r<.32&&!all)return null;
  const index=Math.min(5,Math.floor(artNoise(seed,Math.round(home.roof*100000)+53)*6));
  // Two wall materials per village: most houses follow the tile's family, the rest another one.
  const other=artNoise(seed,Math.round(home.roof*100000)+71)<.4,f=other?(family+1+Math.floor(artNoise(seed,Math.round(home.roof*100000)+73)*3))%FAMILIES.length:family;
@@ -34,7 +35,7 @@ export function surfaceUV(p,origin,u,v,repeatU=2,repeatV=2){
  return [d.reduce((sum,n,i)=>sum+n*u[i],0)/repeatU,d.reduce((sum,n,i)=>sum+n*v[i],0)/repeatV];
 }
 export function materialRepeat(key){
- return key==='tileRoof'?[1.5,1.5]:key==='metalRoof'?[2,2]:key==='wood'?[2,1.5]:key==='brick'?[2,2]:[2,2];
+ return key==='panel'?[3.6,3.6]:key==='slab'?[2.2,2.2]:key==='paver'?[3,3]:key==='tileRoof'?[1.5,1.5]:key==='metalRoof'?[2,2]:key==='wood'?[2,1.5]:key==='brick'?[2,2]:[2,2];
 }
 
 // Subtle material-local ambient darkening. No directional or gameplay data.
@@ -86,4 +87,156 @@ export function mappedTint(rgb,hasMap){
 export function mapReference(key){
  const c=ART_MAP_MEDIANS[key]||[128,128,128];
  return c.map(v=>srgbToLinear(v/255)).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+}
+
+// Blender kit (scripts/blender/village-kit.py): one kit node with '<name>-near' and '<name>-far' children.
+// Geometry is dequantised to float and merged per material; UVs are unpacked from [0,1] to metres / repeat;
+// the baked AO in the vertex colour is multiplied by toneFor(role) and, for untextured detail roles, by the
+// role's linear colour (so many small parts share one vertex-coloured material).
+// roleFor(role) → {material, color:[r,g,b]|null}. THREE and mergeGeometries are passed in (pure module).
+export const KIT_UV_SPAN=64;
+export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
+ const node=root?.getObjectByName(name),near=node?.getObjectByName(name+'-near'),far=node?.getObjectByName(name+'-far');
+ if(!node||!near||!far)return null;
+ const info=typeof node.userData.kit==='string'?JSON.parse(node.userData.kit):node.userData.kit||{};
+ const v=new THREE.Vector3(),nm=new THREE.Matrix3();
+ function collect(obj){
+  const out=new Map();
+  obj.traverse(o=>{
+   if(!o.isMesh)return;
+   const role=String(o.material?.name||'').replace(/\.\d+$/,''),r=roleFor(role);if(!r)throw Error('Unknown kit material '+role+' in '+name);
+   const m=r.material,src=o.geometry.attributes,n=src.position.count,p=new Float32Array(n*3),nn=new Float32Array(n*3),uv=new Float32Array(n*2),c=new Float32Array(n*3);
+   const rep=m.userData.repeat||[2,2],t=toneFor(role),rgb=r.color||[1,1,1];
+   nm.getNormalMatrix(o.matrixWorld);
+   for(let i=0;i<n;i++){
+    v.fromBufferAttribute(src.position,i).applyMatrix4(o.matrixWorld);p[i*3]=v.x;p[i*3+1]=v.y;p[i*3+2]=v.z;
+    v.fromBufferAttribute(src.normal,i).applyMatrix3(nm).normalize();nn[i*3]=v.x;nn[i*3+1]=v.y;nn[i*3+2]=v.z;
+    uv[i*2]=(src.uv.getX(i)-.5)*KIT_UV_SPAN/rep[0];uv[i*2+1]=(src.uv.getY(i)-.5)*KIT_UV_SPAN/rep[1];
+    const a=(src.color?src.color.getX(i):1)*t;c[i*3]=a*rgb[0];c[i*3+1]=a*rgb[1];c[i*3+2]=a*rgb[2];
+   }
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('normal',new THREE.BufferAttribute(nn,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(c,3));
+   const index=o.geometry.index?Uint32Array.from(o.geometry.index.array):Uint32Array.from({length:n},(_,i)=>i);g.setIndex(new THREE.BufferAttribute(index,1));
+   (out.get(m)||out.set(m,[]).get(m)).push(g);
+  });
+  return out;
+ }
+ const merge=source=>{const out=[];for(const [material,list] of source){const geometry=mergeGeometries(list,false);for(const g of list)g.dispose();if(!geometry)throw Error('Kit merge failed '+name);out.push({geometry,material,matrix:new THREE.Matrix4()});}return out;};
+ const parts=merge(collect(near)),lodParts=merge(collect(far));
+ const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
+ const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
+ for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
+ const shift=r=>({x:r.x-mid.x,z:r.z-mid.z,w:r.w,d:r.d}),fr=info.front;
+ return {parts,lodParts,size,baseRects:(info.baseRects||[]).map(shift),
+  anchors:fr?{front:{x0:fr.x0-mid.x,x1:fr.x1-mid.x,z:fr.z-mid.z,eave:fr.eave-bounds.min.y}}:undefined};
+}
+// Linear colour of an sRGB hex, for kit detail roles.
+export function kitColor(hex){return [(hex>>16)&255,(hex>>8)&255,hex&255].map(v=>srgbToLinear(v/255));}
+
+// ---- First-person building shading (walk profile only; the flight view keeps its look) ----
+// SCENE_PROFILE.walk is set by the first-person page before the scenery is built.
+export const SCENE_PROFILE={walk:false};
+// Shared with countryside-props setNight: 0 by day, 1 at night (rooms light up).
+export const INTERIOR_NIGHT={value:0};
+const WEATHER_VS_PARS='varying vec3 vWeatherPos;varying float vWeatherY;\n';
+const WEATHER_VS=`
+ {vec4 wp=vec4(transformed,1.0);
+ #ifdef USE_INSTANCING
+  wp=instanceMatrix*wp;
+ #endif
+  vWeatherPos=(modelMatrix*wp).xyz;vWeatherY=transformed.y;}`;
+const WEATHER_FS_PARS=`varying vec3 vWeatherPos;varying float vWeatherY;uniform float weatherStrength;uniform float weatherKind;
+float wHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float wNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(wHash(i),wHash(i+vec2(1,0)),f.x),mix(wHash(i+vec2(0,1)),wHash(i+vec2(1,1)),f.x),f.y);}
+`;
+const WEATHER_FS=`
+ {vec3 p=vWeatherPos;float h=p.x+p.z,luma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+  float blotch=wNoise(p.xz*.09+p.y*.05)*.6+wNoise(vec2(h*.37,p.y*.29))*.4;
+  float amount;vec3 dirt;
+  if(weatherKind<.5){ // walls: rain streaks, splash zone, stains; paint a little faded
+   float streak=wNoise(vec2(h*2.6,p.y*.16))*wNoise(vec2(h*.83+4.1,p.y*.055));
+   streak=smoothstep(.18,.62,streak);
+   float splash=1.0-smoothstep(.05,1.25,vWeatherY);
+   amount=streak*.30+splash*.40+(blotch-.5)*.34;
+   dirt=vec3(.46,.42,.35)*luma*1.05;
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(luma),.16);
+  }else{ // roofs and concrete: moss, rust or soot patches
+   float patchy=smoothstep(.5,.85,wNoise(p.xz*.42)*.7+wNoise(p.xz*1.7)*.3);
+   amount=patchy*.45+(blotch-.5)*.25;
+   dirt=weatherKind<1.5?vec3(.34,.22,.13)*luma*1.7:vec3(.30,.33,.22)*luma*1.4;
+  }
+  diffuseColor.rgb=mix(diffuseColor.rgb,dirt,clamp(amount,0.0,.72)*weatherStrength);
+  diffuseColor.rgb*=.93+.14*blotch;}
+`;
+// kind: 0 wall, 1 metal roof (rust), 2 concrete/stone (moss and soot).
+export function weatherMaterial(m,{strength=1,kind=0}={}){
+ if(!SCENE_PROFILE.walk||m.userData.weathered)return m;m.userData.weathered=true;
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);
+  shader.uniforms.weatherStrength={value:strength};shader.uniforms.weatherKind={value:kind};
+  shader.vertexShader=WEATHER_VS_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>'+WEATHER_VS);
+  shader.fragmentShader=WEATHER_FS_PARS+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>'+WEATHER_FS);};
+ m.customProgramCacheKey=()=>key+'|weather-v1-'+kind+'-'+strength;
+ return m;
+}
+// Interior mapping (fake rooms behind windows): rooms on a grid in the building's own coordinates, a
+// ray from the eye through the glass finds the side wall, floor, ceiling or back wall; curtains just
+// behind the pane; dim by day, some rooms lit warm at night. The real reflection stays on top.
+const INTERIOR_VS_PARS='varying vec3 vRoomPos;varying vec3 vRoomEye;varying vec3 vRoomNormal;\n';
+const INTERIOR_VS=`
+ {mat4 im=modelMatrix;
+ #ifdef USE_INSTANCING
+  im=modelMatrix*instanceMatrix;
+ #endif
+  vRoomPos=transformed;vRoomEye=(inverse(im)*vec4(cameraPosition,1.0)).xyz;vRoomNormal=objectNormal;}`;
+const INTERIOR_FS_PARS=`varying vec3 vRoomPos;varying vec3 vRoomEye;varying vec3 vRoomNormal;uniform float interiorNight;
+float rHash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+vec3 roomColor(vec3 pos,vec3 n){
+ // Facade frame: a = along the wall, y = up, d = into the building.
+ vec3 N=normalize(n);bool zFacing=abs(N.z)>abs(N.x);
+ vec3 dirIn=normalize(pos-vRoomEye);
+ vec3 P=zFacing?vec3(pos.x,pos.y,-pos.z*sign(N.z)):vec3(pos.z,pos.y,-pos.x*sign(N.x));
+ vec3 D=zFacing?vec3(dirIn.x,dirIn.y,-dirIn.z*sign(N.z)):vec3(dirIn.z,dirIn.y,-dirIn.x*sign(N.x));
+ if(D.z<=.001)return vec3(0.0);
+ vec3 size=vec3(3.1,2.8,4.2);
+ vec3 start=P+D*.002;
+ vec3 cell=floor(vec3(start.x,start.y-.4,0.0)/vec3(size.x,size.y,1.0));
+ float face=P.z;
+ // Distances to the next side wall, floor/ceiling and back wall.
+ float tx=((cell.x+step(0.0,D.x))*size.x-start.x)/D.x;
+ float ty=((cell.y+step(0.0,D.y))*size.y+.4-start.y)/D.y;
+ float tz=(face+size.z-start.z)/D.z;
+ float t=min(min(tx,ty),tz);vec3 hit=start+D*t;
+ float id=rHash(cell+vec3(face,0.0,7.0));
+ vec3 wall=mix(vec3(.62,.58,.50),mix(vec3(.55,.62,.58),vec3(.68,.55,.46),fract(id*7.3)),.6);
+ vec3 c;float shade;
+ if(t==tz){c=wall*.92;shade=1.0;}
+ else if(t==tx){c=wall*.78;shade=.85;}
+ else if(D.y<0.0){c=mix(vec3(.30,.20,.12),vec3(.42,.36,.30),fract(id*3.1));shade=.75;}
+ else{c=vec3(.80,.79,.76);shade=.9;}
+ // Furniture silhouette near the back wall, darker toward the depth of the room.
+ float depth=clamp((hit.z-face)/size.z,0.0,1.0);
+ c*=mix(1.0,.55,depth);
+ float lit=step(id,.38)*interiorNight;
+ float day=1.0-interiorNight;
+ vec3 light=vec3(.16)*day+vec3(1.0,.72,.42)*lit*.9+vec3(.012)*interiorNight;
+ // Curtains: a band at the sides of each bay, 12 cm behind the glass.
+ float tc=(face+.12-start.z)/D.z;vec2 cp=(start+D*tc).xy;
+ float ax=fract(cp.x/size.x),cov=.12+.22*fract(id*11.7);
+ if(ax<cov||ax>1.0-cov*.7){vec3 cc=mix(vec3(.72,.70,.62),mix(vec3(.55,.30,.25),vec3(.40,.48,.55),fract(id*5.9)),.5);return cc*(vec3(.14)*day+vec3(1.0,.75,.48)*lit*.55+vec3(.01));}
+ return c*shade*light;
+}
+`;
+export function interiorGlass(m){
+ if(!SCENE_PROFILE.walk||m.userData.interior)return m;m.userData.interior=true;
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);
+  shader.uniforms.interiorNight=INTERIOR_NIGHT;
+  shader.vertexShader=INTERIOR_VS_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>'+INTERIOR_VS);
+  shader.fragmentShader=INTERIOR_FS_PARS+shader.fragmentShader
+   .replace('#include <color_fragment>','#include <color_fragment>\n diffuseColor.rgb*=.06;')
+   .replace('#include <opaque_fragment>',`{vec3 vd=normalize(vViewPosition);float cosT=abs(dot(normalize(normal),vd));float fres=.04+.96*pow(1.0-cosT,5.0);
+     outgoingLight=outgoingLight+roomColor(vRoomPos,vRoomNormal)*(1.0-fres);}
+ #include <opaque_fragment>`);};
+ m.customProgramCacheKey=()=>key+'|interior-v1';
+ return m;
 }
