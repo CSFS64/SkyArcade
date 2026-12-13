@@ -252,3 +252,16 @@ html,body{background:#000}
 
 /* Shared close affordance stays visible while long settings pages scroll. */
 dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-items:flex-start;gap:12px;background:var(--ui-panel);padding:4px 0 0;margin:0 0 12px}dialog .settings-heading h2{flex:1;min-width:0;margin:0 0 10px;padding-right:6px}dialog .settings-close,#hudEditToolbar .settings-close{flex:0 0 auto;width:32px;height:32px;min-height:32px;padding:0;margin:0;display:grid;place-items:center;border:1px solid var(--ui-line);background:var(--ui-ink);color:var(--ui-cyan);border-radius:0;font:400 25px/1 system-ui;clip-path:none;cursor:pointer}dialog .settings-close:hover,#hudEditToolbar .settings-close:hover{border-color:var(--ui-yellow);color:var(--ui-yellow)}#hudEditToolbar{padding-right:52px}#hudEditToolbar .settings-close{position:absolute;right:9px;top:8px}dialog[open]{animation:settings-fade-in .18s var(--ui-ease) both}@keyframes settings-fade-in{from{opacity:0}to{opacity:1}}
+
+/* Account and leaderboard share the original terminal menu palette. */
+#accountPanel{margin:8px 0 12px;border-left:2px solid var(--ui-line);padding-left:8px}
+#accountStatus{color:var(--ui-cyan);font:12px/1.4 system-ui;margin:4px 0 6px}
+#accountInputs input{display:block;width:100%;margin:4px 0;padding:6px 8px;background:#10151ee8;border:1px solid var(--ui-line);color:var(--ui-text);font:13px system-ui;border-radius:0}
+#accountInputs .menu-secondary,#accountLogout{min-height:28px!important;padding:4px 8px!important;font-size:12px!important}
+#leaderboard{position:absolute;right:clamp(16px,7vw,100px);top:clamp(80px,24vh,230px);width:min(280px,30vw);max-height:calc(100dvh - 105px);overflow:auto;background:#090d13db;border-top:2px solid var(--ui-red);border-bottom:1px solid var(--ui-line);padding:12px;color:var(--ui-text);font:13px/1.5 system-ui}
+#leaderboard[hidden],#accountInputs[hidden],#accountLogout[hidden],#missionNotice[hidden]{display:none!important}
+#leaderboard h2{font:600 17px system-ui;color:var(--ui-red);margin:0 0 9px}#leaderboard h2 small{color:var(--ui-cyan);font:10px monospace;float:right}
+.rank-row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:6px;padding:5px 0;border-bottom:1px solid #74333c66}.rank-row span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rank-row span:last-child{font-variant-numeric:tabular-nums;color:var(--ui-cyan)}.rank-row.own{color:var(--ui-yellow)}#ownRank{margin-top:10px;color:var(--ui-yellow);font-size:12px}
+#missionNotice{position:fixed;z-index:10;top:clamp(60px,11vh,110px);left:50%;transform:translateX(-50%);width:min(460px,90vw);display:grid;grid-template-columns:62px 1fr;gap:12px;align-items:center;padding:8px 12px;background:#090d13ec;border:1px solid var(--ui-line);border-left:3px solid var(--ui-red);border-top:1px solid var(--ui-red);pointer-events:none;box-shadow:0 4px 22px #0008}
+#missionPortrait{width:62px;height:62px;object-fit:cover;border:1px solid var(--ui-red)}#missionSpeaker{color:var(--ui-cyan);font:600 13px system-ui;letter-spacing:.06em}#missionText{font:14px/1.45 system-ui;color:var(--ui-text);margin:4px 0 0;overflow-wrap:anywhere}
+@media(max-width:760px){#leaderboard{top:auto;bottom:48px;right:12px;width:min(175px,36vw);max-height:33vh;font-size:11px;padding:7px}#overlay .menu-shell{max-width:58vw;margin-left:12px}}
