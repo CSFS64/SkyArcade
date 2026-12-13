@@ -12,4 +12,5 @@ export function solarState(epochMs){
 }
 export function worldTimeLabel(hour){const m=Math.floor(hour*60);return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;}
 // Midpoint compensation for round-trip latency; use monotonic elapsed time.
-export function clockFromSample(serverMs,start,end){if(![serverMs,start,end].every(Number.isFinite)||end<start)throw Error('Invalid clock sample');const anchor=serverMs+(end-start)/2;return now=>anchor+now-end;}
+// rate: game milliseconds per real millisecond, from the server (1 real time, 48 = a day in 30 minutes).
+export function clockFromSample(serverMs,start,end,rate=1){if(![serverMs,start,end,rate].every(Number.isFinite)||end<start||rate<0)throw Error('Invalid clock sample');const anchor=serverMs+(end-start)/2*rate;return now=>anchor+(now-end)*rate;}

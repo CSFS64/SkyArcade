@@ -1,4 +1,4 @@
-import {readClock,clockEpoch} from './world-clock-store.mjs';
+import {readClock,clockEpoch,clockRate,defaultClock} from './world-clock-store.mjs';
 import {makeSharedAmbient,AMBIENT_TICK_MS} from './shared-ambient.mjs';
 import {VEHICLE_ART} from './public/vehicle-art.mjs';
 import { CivilianFDM } from './fdm.mjs';
@@ -20,7 +20,7 @@ const pack=activePack(root);
 const dbPath=resolve(process.env.SKY_DB || resolve(root,'data','sky.sqlite'));
 mkdirSync(dirname(dbPath),{recursive:true});
 const clockPath=resolve(process.env.SKY_CLOCK||resolve(dirname(dbPath),'world-clock.json'));
-let clockConfig={mode:'real'};
+let clockConfig=defaultClock();
 const presentationPath=resolve(process.env.SKY_PRESENTATION||resolve(root,'presentation.json'));
 let presentation=normalizePresentation();
 function readPresentation(){try{presentation=normalizePresentation(JSON.parse(readFileSync(presentationPath,'utf8')))}catch(e){if(e.code!=='ENOENT')console.warn('Presentation: '+e.message)}return presentation;}
@@ -56,6 +56,8 @@ world.revision=createHash('sha256').update(JSON.stringify(world)).digest('hex');
 const spawnMode=spawnSpec()||'random',randomMode=spawnMode==='random';
 const devSpawn=findSpawn(world,spawnMode),spawnPoint=devSpawn||world.spawn;
 const nextSpawn=()=>randomMode?randomSpawn(world):spawnPoint;
+// Ground station of each player's current flight: the ground point below where it spawned.
+const stations=new Map(),stationAt=s=>({x:s.x,z:s.z,y:elevation(world,s.x,s.z)});
 console.log('Spawn mode: '+spawnMode);
 if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').run(devSpawn.x,devSpawn.y,devSpawn.z);console.log(`Test spawn: ${devSpawn.label} -> x=${devSpawn.x.toFixed(0)} z=${devSpawn.z.toFixed(0)}`);}
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
@@ -128,13 +130,13 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
  if(path.startsWith('/api/')&&path!=='/api/health'&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
- if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),mode:clockConfig.mode});}
+ if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
  if(req.method==='POST'&&path==='/api/join'){
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);p=lookup.get(token);}
-  if(randomMode&&!flights.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);}
+  if(randomMode&&!flights.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
   mark(p);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),weather:currentWeather()});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
@@ -144,8 +146,8 @@ const server=createServer(async(req,res)=>{try{
    if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
    const entry={busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
-   try{const reset=b.reset||!contains(world,p.x,p.z);const s=reset?nextSpawn():p,x=s.x,z=s.z,y=Math.max(s.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
+   try{const reset=b.reset||!contains(world,p.x,p.z);const s=reset?nextSpawn():p,x=s.x,z=s.z;if(reset||!stations.has(p.id))stations.set(p.id,stationAt(reset?s:spawnPoint));const y=Math.max(s.y,elevation(world,x,z)+100,350);
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});

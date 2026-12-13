@@ -27,3 +27,11 @@ test('motion modifies encoding budget rather than block probability',()=>{
  const b=createGameVideoQuality(world,()=>0).sample(0,far,{speed:50},base);
  assert.ok(b.bitrate<a.bitrate);assert.equal(b.blocks,a.blocks);
 });
+
+test('ground station follows the spawn of each flight',async()=>{
+ const {createGameVideoQuality:make}=await import('../public/game-video-quality.mjs');
+ const q=make({tileSize:2000,spawn:{x:0,z:900}},(x,z)=>x/100);
+ assert.deepEqual({...q.station},{x:0,z:900,y:0});
+ q.setStation({x:5000,z:-300,y:999});assert.deepEqual({...q.station},{x:5000,z:-300,y:50});
+ q.setStation(null);q.setStation({x:NaN,z:1});assert.equal(q.station.x,5000);
+});

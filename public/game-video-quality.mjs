@@ -26,9 +26,11 @@ function videoParameters(base,q,motion){
  return {bitrate:Math.max(.25,base.bitrate*(1-.78*stress)*(1-.12*motion*damage)),delay:Math.round(Math.min(400,base.delay+300*stress)),freeze:Math.round(mix(0,Math.min(100,base.freeze+90),stress)),blocks:Math.round(mix(0,Math.min(100,base.blocks*2),damage)),burst:Math.round(mix(200,Math.min(4000,base.burst*2),damage)),heal:Math.round(mix(100,Math.max(0,base.heal-30),damage)),quality:q};
 }
 export function createGameVideoQuality(world,groundAt){
- const station=Object.freeze({x:world.spawn.x,z:world.spawn.z,y:groundAt(world.spawn.x,world.spawn.z)});
- let last=null,q=1,inputs=null;
- return {station,reset(){last=null;q=1;inputs=null},sample(now,p,flight,base){
+ // Ground station: the ground point below where the current flight spawned (sent by the server at
+ // every takeoff); the map's spawn until the first flight starts.
+ const at=(x,z)=>Object.freeze({x,z,y:groundAt(x,z)});
+ let station=at(world.spawn.x,world.spawn.z),last=null,q=1,inputs=null;
+ return {get station(){return station;},setStation(s){if(Number.isFinite(s?.x)&&Number.isFinite(s?.z)){station=at(s.x,s.z);last=null;}},reset(){last=null;q=1;inputs=null},sample(now,p,flight,base){
   if(last===null||now-last>=200){
    const current=sceneInputs(world,groundAt,station,p,flight),target=qualityTarget(current);
    if(last===null)q=target;else q+=(target-q)*(1-Math.exp(-Math.min(500,Math.max(0,now-last))/(target<q?600:1100)));

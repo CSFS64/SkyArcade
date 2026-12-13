@@ -23,7 +23,7 @@ test('atmosphere module is actually served over HTTP with JavaScript MIME', asyn
   assert.equal(await res.text(),readFileSync('public/atmosphere.mjs','utf8'));
   assert.equal((await fetch(base+'/not-a-module.mjs')).status,404);
   for(const path of ['/world-light.mjs','/visual-lighting.mjs']){const r=await fetch(base+path);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/^text\/javascript/);assert.equal(await r.text(),readFileSync('public'+path,'utf8'));}
-  const a=Date.now(),clock=await fetch(base+'/api/clock');assert.equal(clock.status,200);const t=(await clock.json()).epochMs;assert.ok(t>=a-1000&&t<=Date.now()+1000);
+  const {clockEpoch,defaultClock}=await import('../world-clock-store.mjs');const a=Date.now(),clock=await fetch(base+'/api/clock');assert.equal(clock.status,200);const c=await clock.json();assert.equal(c.rate,48);assert.equal(c.mode,'running');assert.ok(c.epochMs>=clockEpoch(defaultClock(),a)-48000&&c.epochMs<=clockEpoch(defaultClock(),Date.now())+48000);
  } finally {
   if(child.exitCode===null&&child.signalCode===null){const ended=once(child,'exit');child.kill('SIGTERM');await ended;}
   rmSync(dir,{recursive:true,force:true});
