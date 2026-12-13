@@ -105,3 +105,22 @@ test('test spawn finds the largest town and accepts coordinates',async()=>{
  const s=findSpawn(p,'largest');assert.match(s.label,/^town /);assert.ok(s.y>0);
  assert.deepEqual(findSpawn(p,'100,-200').x,100);assert.throws(()=>findSpawn(p,'nowhere'));
 });
+
+test('far proxies: closed, outward-facing walls and roofs for every authored and generic building',async()=>{
+ const {makeProxyBuffers,appendProxy,boundsProxy}=await import('../public/building-proxy.mjs');
+ const {SETTLEMENT_PROXIES}=await import('../public/settlement-catalog.mjs');
+ const cases=[...Object.values(SETTLEMENT_PROXIES).map(p=>p.boxes),boundsProxy({x:12,y:6,z:9},1,false),boundsProxy({x:8,y:6,z:14},1,false),boundsProxy({x:30,y:12,z:14},1,true)];
+ for(const boxes of cases)for(const angle of [0,.7,2.4]){
+  const out=makeProxyBuffers();appendProxy(out,boxes,{x:5,y:10,z:-3,angle,bottom:8},0xbdb9ad,0x56534f,.95);
+  for(const b of [out.wall,out.roof]){
+   assert.equal(b.position.length,b.normal.length);assert.equal(b.position.length,b.color.length);
+   for(let i=0;i<b.position.length;i+=9){
+    const p=b.position.slice(i,i+9),n=b.normal.slice(i,i+3),u=[p[3]-p[0],p[4]-p[1],p[5]-p[2]],v=[p[6]-p[0],p[7]-p[1],p[8]-p[2]];
+    const c=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+    assert.ok(c[0]*n[0]+c[1]*n[1]+c[2]*n[2]>0,'winding matches normal');
+   }
+  }
+  assert.ok(out.roof.position.length>0&&Math.min(...out.wall.position.filter((_,i)=>i%3===1))<=8);
+ }
+ for(const id of Object.keys(SETTLEMENT_PROXIES))assert.ok(SETTLEMENT_ASSETS.some(a=>a.id===id));
+});

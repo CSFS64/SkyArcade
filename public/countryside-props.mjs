@@ -4,10 +4,11 @@ import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
-import {visualFamily,selectVisual,edgeBlend,visualSkirt} from './village-visual.mjs';
+import {visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
-import {isPaved,isHomestead} from './settlement-catalog.mjs';
+import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
+import {makeProxyBuffers,appendProxy,boundsProxy} from './building-proxy.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType, footingHeights, scenicRoadPaths } from './countryside-layout.mjs';
@@ -131,10 +132,15 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  // Buildings: class from the original art's surface role or the imported material's name, plus the model
  // frame for indoor heat, glazing and base-course detail.
  for(const a of [...buildingArt,...generatedArt()])for(const p of [...a.parts,...(a.lodParts||[])]){const m=p.material;if(!m||m.userData.thermalFrame)continue;const role=String(m.userData.thermalRole??m.name??''),t=role==='glass'?{cls:THERMAL_CLASS.GLASS,metalEps:.6}:role==='wood'?{cls:THERMAL_CLASS.WALL,metalEps:.6}:buildingThermalClass(role);if(m.userData.thermalClass===undefined)m.userData.thermalClass=t.cls;setThermalFrame(m,{profile:THERMAL_PROFILE.BUILDING,min:[-a.size.x/2,0,-a.size.z/2],max:[a.size.x/2,a.size.y,a.size.z/2],metalEps:t.metalEps});}
- const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(roadMats),...[...buildingArt,...yardArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
+ // Far tiles (2 km and beyond): every building becomes a coloured block with its roof, two draws per tile.
+ const proxyMats={wall:new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.92}),roof:new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.8})};
+ proxyMats.wall.userData.thermalClass=THERMAL_CLASS.WALL;proxyMats.roof.userData.thermalClass=THERMAL_CLASS.ROOF;
+ for(const m of Object.values(proxyMats))setThermalFrame(m,{profile:THERMAL_PROFILE.BUILDING,min:[-1e4,-800,-1e4],max:[1e4,2000,1e4],metalEps:.5});
+ const LICENSED_PROXY={'brick-house':{wall:0x9c6e58,roof:0x6e6a66},'wood-house':{wall:0x7f6c58,roof:0x6f7a74},'farm-house':{wall:0xb0a08e,roof:0x8a5a48},'apartment-small':{wall:0xc8c0b0,roof:0x5e5c58},'apartment-block':{wall:0xb9b1a5,roof:0x5e5c58}};
+ const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(proxyMats),...Object.values(roadMats),...[...buildingArt,...yardArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
-  const {vertices,uv,indices,colors}=data,base=vertices.length/3,n=Math.max(1,Math.ceil(length/2)),cols=5;
+  const {vertices,uv,indices,colors}=data,base=vertices.length/3,n=Math.max(1,Math.ceil(length/(length>60?4:2))),cols=5;
   for(let i=0;i<=n;i++)for(let j=0;j<cols;j++){const along=-length/2+length*i/n,off=(j/(cols-1)-.5)*width,q=point(along,off);vertices.push(q.x,nearGroundHeight(world,q.x,q.z,lod)+raise,q.z);uv.push(off/3,along/3);colors.push(1,1,1,edgeBlend(off,length/2-Math.abs(along),width,Math.min(.65,width*.22)));}
   for(let i=0;i<n;i++)for(let j=0;j<cols-1;j++){const a=base+i*cols+j,b=a+cols;indices.push(a,a+1,b,a+1,b+1,b);}
  }
@@ -170,13 +176,15 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    }
   }
  }
+ const trimColors=new Map(),trimColor=hex=>{let c=trimColors.get(hex);if(!c){c=new THREE.Color(hex);trimColors.set(hex,c);}return c;};
  function batch(group,items,material=trimMat){
   if(!items.length)return;const mesh=new THREE.InstancedMesh(unit,material,items.length);
-  for(let i=0;i<items.length;i++){const a=items[i];dummy.position.set(a.x,a.y,a.z);dummy.rotation.set(0,a.angle,0);dummy.scale.set(a.w,a.h,a.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,new THREE.Color(a.color));}
+  for(let i=0;i<items.length;i++){const a=items[i];dummy.position.set(a.x,a.y,a.z);dummy.rotation.set(0,a.angle,0);dummy.scale.set(a.w,a.h,a.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,trimColor(a.color));}
   mesh.computeBoundingSphere();mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
  }
- function drop(key){const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {drop,get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ const decorations=new Map();
+ function drop(key){decorations.delete(key);const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ return {drop,decorate(key){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run();},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
@@ -191,17 +199,27 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     ribbon(ribbons,point,row.end-row.start,row.width,road,.013);
    }
    for(const {u,lo:l0,hi:h0} of v.crossSpans){const lo=l0-(l0<0?4:0),hi=h0+(h0>0?4:0),point=(along,off)=>v.point(u+off,(lo+hi)/2+along);ribbon(ribbons,point,hi-lo,5,road,.019);}
-   for(const lot of v.lots){
-    // Paved forecourts in front of blocks and public buildings, a trodden yard at farms, paths to homes.
-    const paved=isPaved(lot.kind),farm=lot.kind==='farm'||lot.kind==='industry',length=lot.setback+(farm?lot.houseDepth*.5:1),mid=lot.front+lot.side*length/2;
-    const point=(along,off)=>v.point(lot.u+off,mid+lot.side*along);
-    const width=farm?Math.min(lot.width-4,lot.houseWidth+6):paved?Math.min(14,Math.max(4,lot.houseWidth*.45)):lot.kind==='villa'?3.4:2.6;
-    ribbon(ribbons,point,length,width,roadMats[farm?'dirt':paved?(lot.kind==='apartment'?'roadWorn':'concrete'):lot.style>.55?'gravel':'dirt'],.010);
-   }
   }
   flushRibbons(group,ribbons);
+  if(t.lod>0){
+   const out=makeProxyBuffers(),ox=(t.x+.5)*world.tileSize,oz=(t.z+.5)*world.tileSize;
+   for(const a of v.homes){
+    if(a.kind==='outbuilding')continue;
+    const spec=selectVisual(family,a,world.seed),asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)continue;
+    const authored=SETTLEMENT_PROXIES[a.assetId],colors=authored||(spec?{wall:FAMILIES[spec.family].color,roof:FAMILIES[spec.family].roofColor}:LICENSED_PROXY[a.assetId]||{wall:0xb0a898,roof:0x6e6a66});
+    const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale,f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);
+    const y=a.assetId==='farm-house'||spec?.wing?f.center-.1:f.high-.07;
+    appendProxy(out,authored?.boxes||boundsProxy(asset.size,asset.scale,a.kind==='apartment'),{x:a.x-ox,y,z:a.z-oz,angle:a.angle+(authored?0:asset.yaw),bottom:f.low-.4},colors.wall,colors.roof,.91+.09*a.tint);
+   }
+   for(const [k,buf] of Object.entries(out)){
+    if(!buf.position.length)continue;
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(buf.position,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(buf.normal,3));g.setAttribute('color',new THREE.Float32BufferAttribute(buf.color,3));g.computeBoundingSphere();
+    const mesh=new THREE.Mesh(g,proxyMats[k]);mesh.position.set(ox,0,oz);mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;mesh.matrixAutoUpdate=false;mesh.updateMatrix();group.add(mesh);
+   }
+   scene.add(group);chunks.set(key,group);return;
+  }
   for(const a of v.homes){const spec=selectVisual(family,a,world.seed);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);
-   if(asset.baseRects){
+   if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
     for(const r of asset.baseRects){const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform),offset=skirts.vertices.length/3;
      for(const x of mesh.vertices)skirts.vertices.push(x);for(const x of mesh.uv)skirts.uv.push(x);for(const i of mesh.indices)skirts.indices.push(i+offset);}
@@ -223,7 +241,18 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     mesh.computeBoundingSphere();mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;group.add(mesh);
    }
   }
-  if(t.lod===0)for(const lot of v.lots){
+  // Small details (driveways, fences, yard props) are built on a later frame: decorate(key).
+  const decorate=()=>{
+  const drive=new Map();
+   for(const lot of v.lots){
+    // Paved forecourts in front of blocks and public buildings, a trodden yard at farms, paths to homes.
+    const paved=isPaved(lot.kind),farm=lot.kind==='farm'||lot.kind==='industry',length=lot.setback+(farm?lot.houseDepth*.5:1),mid=lot.front+lot.side*length/2;
+    const point=(along,off)=>v.point(lot.u+off,mid+lot.side*along);
+    const width=farm?Math.min(lot.width-4,lot.houseWidth+6):paved?Math.min(14,Math.max(4,lot.houseWidth*.45)):lot.kind==='villa'?3.4:2.6;
+    ribbon(drive,point,length,width,roadMats[farm?'dirt':paved?(lot.kind==='apartment'?'roadWorn':'concrete'):lot.style>.55?'gravel':'dirt'],.010);
+   }
+  flushRibbons(group,drive);
+  for(const lot of v.lots){
    if(!isHomestead(lot.kind)||lot.style<.12)continue;
    const left=lot.u-lot.width/2+.8,right=lot.u+lot.width/2-.8;
    const row=v.rows[lot.rowIndex],offset=(u,d)=>v.rowAt(row,u)+lot.side*(row.width/2+d);
@@ -255,7 +284,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   }
   // Decorative front-garden plants, seating, containers and planters. 
   // Keep these small details near the camera; no additional gameplay data.
-  if(t.lod===0&&yardArt.length){
+  if(yardArt.length){
    const addProp=(kind,u,w,seed)=>{
     const pool=yardArt.filter(a=>a.kind===kind);if(!pool.length)return;
     const a=pool[Math.min(pool.length-1,Math.floor(seed*pool.length))],q=v.point(u,w);
@@ -276,9 +305,11 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     mesh.computeBoundingSphere();mesh.receiveShadow=true;mesh.castShadow=false;group.add(mesh);
    }
   }
-  batch(group,footings,footingMat);batch(group,trim);scene.add(group);chunks.set(key,group);
+  batch(group,trim);
+  };
+  batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);decorations.set(key,{group,run:decorate});
  },dispose(){
-  for(const k of [...chunks.keys()])drop(k);unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of Object.values(roadMats))m.dispose();
+  for(const k of [...chunks.keys()])drop(k);unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of Object.values(proxyMats))m.dispose();for(const m of Object.values(roadMats))m.dispose();
   const geometries=new Set(),materials=new Set(),textures=new Set();
   for(const a of [...buildingArt,...yardArt,...generatedArt()])for(const p of [...a.parts,...(a.lodParts||[])]){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}
   for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();

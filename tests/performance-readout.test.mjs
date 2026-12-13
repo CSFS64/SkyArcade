@@ -15,6 +15,6 @@ test('road overlays avoid redundant passes and use near-only bounded tessellatio
  const p=read('countryside-props.mjs');
  assert.match(p,/forceSinglePass:true/);
  assert.match(p,/if\(t\.lod===0\)scenicRibbons/);
- assert.match(p,/Math\.ceil\(length\/2\)\),cols=5/);
+ assert.match(p,/Math\.ceil\(length\/\(length>60\?4:2\)\)\),cols=5/);
  assert.match(p,/if\(!indices\.length\)continue/);
 });

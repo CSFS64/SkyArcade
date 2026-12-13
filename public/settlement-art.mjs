@@ -324,12 +324,12 @@ export function makeSettlementArt(surfaces={}){
   },
   'sa-kitchen':({box,gable,baseRects})=>{
    const wall=mat('plaster',0xe9e6da,'plaster'),roof=mat('metalRoof',0xa8a59b,'metalRoof slate');baseRects.push({x:0,z:0,w:5,d:4});
-   box(plinth,0,0,0,5.1,.3,4.1);box(wall,0,.3,0,5,2.2,4);gable(roof,wall,0,0,5,4,2.5,1.1,{over:.3,soffit:0x8a7c68});
-   box(glass,-1,1.1,-2.03,.8,.8,.06,{color:0x48525a});box(detail,1.1,.3,-2.03,.8,1.9,.06,{color:0x5d6b74});box(detail,1.6,3,.6,.45,1.1,.45,{color:0x9b5a45});
+   box(detail,0,0,0,5.1,.3,4.1,{color:0x9d988d});box(wall,0,.3,0,5,2.2,4);gable(roof,wall,0,0,5,4,2.5,1.1,{over:.3,soffit:0x8a7c68});
+   box(detail,-1,1.1,-2.03,.8,.8,.06,{color:0x48525a});box(detail,1.1,.3,-2.03,.8,1.9,.06,{color:0x5d6b74});box(detail,1.6,3,.6,.45,1.1,.45,{color:0x9b5a45});
   },
   'sa-shed':({box,gable,baseRects})=>{
    const wall=mat('wood',0x8f7f69,'wood'),roof=mat('metalRoof',0x8c705d,'metalRoof');baseRects.push({x:0,z:0,w:8,d:5});
-   box(plinth,0,0,0,8.1,.2,5.1);box(wall,0,.2,0,8,2.4,5);gable(roof,wall,0,0,8,5,2.6,1.1,{over:.35,soffit:0x5f5040});
+   box(detail,0,0,0,8.1,.2,5.1,{color:0x8f897d});box(wall,0,.2,0,8,2.4,5);gable(roof,wall,0,0,8,5,2.6,1.1,{over:.35,soffit:0x5f5040});
    box(detail,-1.2,.2,-2.53,2.4,2.1,.06,{color:0x5a4a3a});box(detail,2.6,1.4,-2.53,.6,.5,.06,{color:0x2e2e2e,isDetail:true});
   }
  };

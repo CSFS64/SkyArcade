@@ -43,8 +43,18 @@ export function settlementType(p,tx,tz){
  const k=p.seed+190,r=hash(tx,tz,k+15);
  return r<.14?'farmstead':r<.60?'village':r<.83?'large':'town';
 }
+// Settlement layouts are pure functions of the world and tile; props, ground cover, forest and terrain
+// art all ask for the same tiles, so keep the recent ones.
+const villageCache=new WeakMap();
 export function villageForTile(p,tx,tz){
  if(p.generator!=='fictional-rolling-v1'||p.tiles?.[`${tx},${tz}`]?.albedo||p.tiles?.[`${tx},${tz}`]?.vegetation)return null;
+ let cache=villageCache.get(p);if(!cache){cache=new Map();villageCache.set(p,cache);}
+ const key=tx+','+tz+','+p.seed+','+p.tileSize;
+ if(cache.has(key)){const v=cache.get(key);cache.delete(key);cache.set(key,v);return v;}
+ const v=generateVillage(p,tx,tz);cache.set(key,v);if(cache.size>100)cache.delete(cache.keys().next().value);
+ return v;
+}
+function generateVillage(p,tx,tz){
  const s=p.tileSize,k=p.seed+190,R=(i,j=0)=>hash(tx*37+i*17,tz*43+j*29,k+101+i),r=hash(tx,tz,k+15);
  if(s<1000||hash(tx,tz,k)>.58)return null;
  const type=settlementType(p,tx,tz),S=TYPE_SPEC[type],lerp=(a,t)=>a[0]+(a[1]-a[0])*t;
@@ -334,12 +344,20 @@ export function surfaceAt(p,x,z,field,h,forest,village){
  return {kind,road,roadType,verge:Math.max(road,verge,scenic.verge),yard:lane.yard,garden:lane.garden||0,court:lane.court||0};
 }
 
+// Terrain mesh vertices are sampled over and over (footings, fences, skirts, trees): cache them.
+const gridCache=new WeakMap();
+function gridHeight(world,n,i,j,step){
+ let c=gridCache.get(world);if(!c){c=new Map();gridCache.set(world,c);}
+ const key=(n*8192+i+4096)*8192+j+4096;let h=c.get(key);
+ if(h===undefined){h=elevation(world,i*step,j*step);if(c.size>300000)c.clear();c.set(key,h);}
+ return h;
+}
 export function nearGroundHeight(world,x,z,lod=0){
  const n=(['gentle','uplands','countryside'].includes(world.relief)?[96,48,24]:[64,32,16])[lod],step=world.tileSize/n;
  const i=Math.floor(x/step),j=Math.floor(z/step),u=x/step-i,v=z/step-j;
- const a=elevation(world,i*step,j*step),b=elevation(world,i*step,(j+1)*step),c=elevation(world,(i+1)*step,j*step);
+ const a=gridHeight(world,n,i,j,step),b=gridHeight(world,n,i,j+1,step),c=gridHeight(world,n,i+1,j,step);
  if(u+v<=1)return a+(c-a)*u+(b-a)*v;
- const d=elevation(world,(i+1)*step,(j+1)*step);return d+(b-d)*(1-u)+(c-d)*(1-v);
+ const d=gridHeight(world,n,i+1,j+1,step);return d+(b-d)*(1-u)+(c-d)*(1-v);
 }
 
 // Render-only footing: sample the actual rotated footprint on the active
