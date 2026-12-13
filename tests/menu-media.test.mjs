@@ -27,7 +27,7 @@ test('menu pages share one media pair and entry is gated',()=>{
  assert.match(html,/id="menuMusic" loop preload="auto"/);
  assert.match(html,/src="\/menu-media\.mjs"/);
  assert.match(html,/id="menuVolume"[^>]*value="100"/);
- assert.match(server,/spawnAfterGroundContact\(reason,world\.spawn\)/);
+ assert.match(server,/spawnAfterGroundContact\(reason,spawnPoint\)/);
  assert.match(server,/if\(spawn\)save\.run\(spawn\.x,spawn\.y,spawn\.z/);
  assert.match(server,/MenuPage_Background\.mp4/);assert.match(server,/Closer \[LvUsP58IkWU\]\.mp3/);
 });

@@ -98,3 +98,10 @@ test('settlement catalogue is consistent',()=>{
  for(const a of SETTLEMENT_ASSETS){assert.equal(SETTLEMENT_BY_ID[a.id],a);assert.ok(a.width>0&&a.depth>0&&a.height>0);}
  assert.ok(SETTLEMENT_ASSETS.some(a=>a.kind==='apartment'&&a.height>25));
 });
+
+test('test spawn finds the largest town and accepts coordinates',async()=>{
+ const {findSpawn,spawnSpec}=await import('../dev-spawn.mjs'),p=pack();
+ assert.equal(spawnSpec([],{}),null);assert.equal(spawnSpec(['node','server.mjs','--spawn=Largest'],{}),'largest');assert.equal(spawnSpec([],{SKY_SPAWN:'town'}),'town');
+ const s=findSpawn(p,'largest');assert.match(s.label,/^town /);assert.ok(s.y>0);
+ assert.deepEqual(findSpawn(p,'100,-200').x,100);assert.throws(()=>findSpawn(p,'nowhere'));
+});

@@ -8,6 +8,7 @@ import {parseMediaRange} from './menu-media-http.mjs';
 import { normalizePresentation } from './public/video-preview.mjs';
 import { elevation, contains } from './public/world-pack.mjs';
 import { activePack, allowedAsset } from './world-store.mjs';
+import { spawnSpec, findSpawn } from './dev-spawn.mjs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash } from 'node:crypto';
@@ -51,6 +52,9 @@ const lookup=db.prepare('SELECT * FROM players WHERE token=?');
 const legacy=db.prepare('SELECT seed,version FROM world WHERE id=1').get();
 const world={...pack,seed:pack.generator==='legacy-island-v1'?legacy.seed:pack.seed};
 world.revision=createHash('sha256').update(JSON.stringify(world)).digest('hex');
+// Optional test spawn (--spawn=largest|town|village|x,z): everyone starts and restarts there.
+const devSpawn=findSpawn(world,spawnSpec()),spawnPoint=devSpawn||world.spawn;
+if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').run(devSpawn.x,devSpawn.y,devSpawn.z);console.log(`Test spawn: ${devSpawn.label} -> x=${devSpawn.x.toFixed(0)} z=${devSpawn.z.toFixed(0)}`);}
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
 const ambient=makeSharedAmbient(world,VEHICLE_ART.filter(a=>existsSync(resolve(root,'public/assets/models/vehicles',a.id+'.glb'))).map(a=>a.id));
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
@@ -87,7 +91,7 @@ function storePose(p,v){save.run(v.x,v.y,v.z,v.qx,v.qy,v.qz,v.qw,p.id);p=lookup.
 // Shared world time is advanced by the host, not by browser polling.
 let stopping=false;
 function endFlight(id,entry,message,reason='simulation_error'){if(flights.get(id)!==entry)return;entry.ended=message;entry.endReason=reason;
- const spawn=spawnAfterGroundContact(reason,world.spawn);
+ const spawn=spawnAfterGroundContact(reason,spawnPoint);
  if(spawn)save.run(spawn.x,spawn.y,spawn.z,spawn.qx,spawn.qy,spawn.qz,spawn.qw,id);
  live.delete(id);fdm.call({op:'drop',id}).catch(()=>{});}
 function tickFlights(){
@@ -125,7 +129,7 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
  if(req.method==='POST'&&path==='/api/join'){
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
-  if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,world.spawn.x,world.spawn.y,world.spawn.z,0,0,0,1);p=lookup.get(token);}
+  if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);p=lookup.get(token);}
   mark(p);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),weather:currentWeather()});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
@@ -135,7 +139,7 @@ const server=createServer(async(req,res)=>{try{
    if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
    const entry={busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
-   try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?world.spawn.x:p.x,z=reset?world.spawn.z:p.z,y=Math.max(reset?world.spawn.y:p.y,elevation(world,x,z)+100,350);
+   try{const reset=b.reset||!contains(world,p.x,p.z);const x=reset?spawnPoint.x:p.x,z=reset?spawnPoint.z:p.z,y=Math.max(reset?spawnPoint.y:p.y,elevation(world,x,z)+100,350);
     const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,peers:active(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
