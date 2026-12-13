@@ -27,7 +27,7 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
  }
  function pauseCommits(on){commitsPaused=on;if(!on){for(const resume of commitWaiters.splice(0))resume();}traffic.setLoadingPaused(on);}
  async function waitCommit(){while(commitsPaused&&!disposed)await new Promise(resolve=>commitWaiters.push(resolve));}
- const countryside=makeCountryside(scene,world,surfaces,buildingArt,yardArt,weather),cover=makeGroundCover(scene,world,grass),traffic=makeAmbientTraffic(scene,world);
+ const countryside=makeCountryside(scene,world,surfaces,buildingArt,yardArt,weather),cover=makeGroundCover(scene,world,grass),traffic=makeAmbientTraffic(scene,world,weather?.light);
  // A single background worker keeps texture generation off the render thread.
  let worker=null,serial=0;const jobs=new Map();
  function stopArt(reason){worker?.terminate();worker=null;for(const j of jobs.values()){clearTimeout(j.timer);j.reject(Error(reason));}jobs.clear();}

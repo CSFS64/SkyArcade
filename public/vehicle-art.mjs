@@ -54,3 +54,22 @@ export function prepareVehicleMaterial(material,geometries=[]){
 }
 export const VEHICLE_PART_LIMIT=64;
 export const VEHICLE_BATCH_LIMIT=12;
+
+// Warm tyre tracks for the LWIR view: two strips per vehicle behind its wheels, drawn additively into the
+// temperature target only while the thermal view is on, cooling exponentially.
+export const TYRE_TRAIL=Object.freeze({heatK:2.5,tauS:9,keepS:30,stepM:1.5,widthM:.26,maxCars:16,rangeM:450});
+export function trailOffset(kind){return kind==='truck'?1.0:kind==='van'?.84:.78;}
+// Two quads per segment (left and right tyre). Points are {x,y,z,yaw,t}; y is the ground under the vehicle.
+export function buildTrailQuads(points,half,width,out,start){
+ let v=start;
+ for(let i=0;i+1<points.length;i++){
+  const a=points[i],b=points[i+1];
+  for(const side of [-1,1]){
+   for(const [p,e] of [[a,-1],[a,1],[b,1],[b,-1]]){
+    const lx=Math.cos(p.yaw),lz=-Math.sin(p.yaw),off=side*half+e*width/2,x=p.x+lx*off,z=p.z+lz*off;
+    out.position[v*3]=x;out.position[v*3+1]=p.y+.07;out.position[v*3+2]=z;out.birth[v]=p.t;out.edge[v]=e;v++;
+   }
+  }
+ }
+ return v;
+}

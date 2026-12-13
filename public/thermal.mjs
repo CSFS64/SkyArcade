@@ -17,8 +17,11 @@ export const THERMAL_PALETTE_LABELS = Object.freeze({whitehot:'WHITE HOT',blackh
 // plain linear ramp mixed back in). The top skyROI of the frame counts only skyWeight in the histogram, like the
 // "sky excluded" ROI on drone thermal cameras, but stays inside the range so clouds are not clipped away. DDE adds local detail after AGC (ddeGain of the display
 // range per ddeRefK of local contrast), so field edges, tree crowns and roads stay visible in any scene.
+// hiPercentile/headroomK: the top of the range comes from per-cell maxima, so small hot things (engines,
+// exhausts, chimneys) keep the brightest levels and warm roads or woodland are not pushed to white.
+// heLinear is a straight temperature ramp from the ground's coldest few percent (groundPercentile) to the top.
 export const THERMAL_SENSOR = Object.freeze({width:640,height:360,supersample:1.5,noiseK:.22,vignette:.16,minSpanK:5,statsGrid:[64,36],
- plateau:.03,heLinear:.2,skyROI:1/3,skyWeight:.25,curveTau:.35,ddeGain:.11,ddeRefK:1.6});
+ plateau:.03,heLinear:.4,skyROI:1/3,skyWeight:.25,curveTau:.35,ddeGain:.07,ddeRefK:1.6,hiPercentile:.995,headroomK:1.5,groundPercentile:.02});
 
 // g: solar excess (degC at full sun, scaled by absorptance), r: clear-night radiative cooling (degC) of a surface
 // facing the open sky (vertical surfaces lose half of it, downward-facing ones none),
@@ -30,7 +33,7 @@ export const THERMAL_SENSOR = Object.freeze({width:640,height:360,supersample:1.
 export const CLASS_PARAMS = Object.freeze([
  {g:26,r:3.5,tau:2.0,bias:0},   // SOIL: ploughed or bare ground
  {g:6,r:6.0,tau:.6,bias:0},     // GRASS: green crops and meadow; transpire by day, coldest on a clear night
- {g:3,r:1.5,tau:1.2,bias:0},    // CANOPY: woodland stays near air temperature
+ {g:3,r:2.5,tau:1.2,bias:0},    // CANOPY: woodland stays near air temperature
  {g:34,r:.5,tau:3.5,bias:0},    // ASPHALT: stores heat, stays warm after dark
  {g:22,r:1.0,tau:3.0,bias:0},   // CONCRETE
  {g:34,r:6.5,tau:.5,bias:0},    // ROOF: thin, hot in sun, sees the cold sky at night
@@ -39,7 +42,7 @@ export const CLASS_PARAMS = Object.freeze([
  {g:22,r:2.0,tau:3.0,bias:0},   // ROCK
  {g:3,r:0,tau:.4,bias:3},       // AIRCRAFT skin
  {g:2,r:0,tau:.3,bias:22},      // ELECTRONICS: motor, battery, ESC
- {g:10,r:1.5,tau:.6,bias:5},    // VEHICLE body; engine bay, tyres and exhaust are added by the vehicle profile
+ {g:10,r:2.0,tau:.6,bias:1},    // VEHICLE body (cooler than a warm road at night); engine bay, tyres and exhaust are added by the vehicle profile
  {g:26,r:6.5,tau:.5,bias:0},    // STUBBLE: dry straw and pasture, very hot in sun, very cold at night
  {g:8,r:2.0,tau:4.0,bias:.8},   // TRUNK: bark and branches hold heat longer than foliage
  {g:10,r:3.0,tau:.6,bias:0},    // GLASS: what the camera sees is mostly reflected sky and interior heat
@@ -155,7 +158,7 @@ const PROFILE_GLSL = `
    float thWheel=(1.0-smoothstep(mix(.20,.14,thT),mix(.34,.24,thT),thH))*max(1.0-smoothstep(.035,.075,abs(thF-thFa)),1.0-smoothstep(.035,.075,abs(thF-thRa)))*smoothstep(.55,.8,thL);
    float thExh=(1.0-smoothstep(.015,.07,thF))*(1.0-smoothstep(.07,.18,thH));
    float thUnder=(1.0-smoothstep(-.7,-.3,thN.y))*(1.0-smoothstep(.15,.3,thH));
-   thE+=.22*thEng+.12*thWheel+.40*thExh+.06*thUnder;
+   thE+=.25*thEng+.15*thWheel+.40*thExh+.06*thUnder;
   }else if(thermalProfile>1.5&&thermalProfile<2.5){
    // Occupied rooms leak indoor heat, most through glazing; every room and building differs.
    thGlass=max(thGlass,(1.0-smoothstep(.10,.34,thRough)));
@@ -187,11 +190,12 @@ export function thermalSurfaceGLSL(terrain){
   // Woodland floor stays warm at night under the canopy.
   eField=mix(eField,thermalClassEV(2,thAbs,thScale,thSky*.6),smoothstep(.12,.6,surfaceWeights.a));
   eField=mix(eField,thermalClassEV(8,thAbs,thScale,thSky),rock*.8);
-  eField=mix(eField,thermalClassEV(0,thAbs,thScale,thSky),max(0.0,surfaceWeights.b-roadCore)*.6);
+  eField=mix(eField,thermalClassEV(0,thAbs,thScale,thSky),max(0.0,surfaceWeights.b-roadCore)*.3);
   float eRoad=mix(mix(thermalClassEV(3,thAbs,thScale,thSky),thermalClassEV(4,thAbs,thScale,thSky),clamp(type,0.0,1.0)),thermalClassEV(0,thAbs,thScale,thSky),clamp(type-1.0,0.0,1.0));
   // Paint and pale aggregate stay cooler than dark asphalt.
   eRoad-=max(0.0,thAlbL-.25)*.05;
-  thE=mix(eField,eRoad,roadCore*.95);
+  // A crisp road edge: the paved width, not a glow spreading into the fields.
+  thE=mix(eField,eRoad,smoothstep(.3,.7,roadCore)*.95);
   thAmount=mix(1.0,.5,roadCore);`:`
   if(thermalClass<-.5){
    float thSat=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b)-min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
@@ -245,7 +249,7 @@ export const THERMAL_TREE_GLSL = `
   float thE=mix(thermalClassEV(2,thermalAbsorb(thAlbedo),thScale,thSky),thermalClassEV(13,1.0,thScale,.55),thTrunk);
   // Crown interior holds heat, the rim sees the sky; leaf clusters differ from gaps.
   float thRim=smoothstep(.18,.46,length((treeUv-vec2(.5,.56))*vec2(1.25,1.0)));
-  thE+=thermalNight[2]*(.45-thRim)*.9+(dot(thAlbedo,vec3(.3333))-.18)*.025+(treeTint-1.0)*.25;
+  thE+=thermalNight[2]*(.45-thRim)*1.2+(dot(thAlbedo,vec3(.3333))-.18)*.06+(treeTint-1.0)*.35;
   gl_FragColor=vec4(vec3(thE),1.0);
  }`;
 // Sky dome: cold sky, warmer horizon, clouds from the shared coverage field, hot sun disc.
@@ -326,10 +330,11 @@ export const THERMAL_STATS_FRAGMENT = `
  varying vec2 screenUV;
  void main(){
   vec2 size=vec2(textureSize(sceneColor,0));
-  vec2 cell=size/grid;vec2 origin=floor(gl_FragCoord.xy)*cell;float sum=0.0;
-  for(int j=0;j<4;j++)for(int i=0;i<4;i++){vec2 p=origin+(vec2(float(i),float(j))+.5)*.25*cell;sum+=texelFetch(sceneColor,ivec2(p),0).g;}
-  float e=clamp((sum/16.0+.6)/2.0,0.0,1.0);
-  gl_FragColor=vec4(floor(e*255.0)/255.0,fract(e*255.0),0.0,1.0);
+  vec2 cell=size/grid;vec2 origin=floor(gl_FragCoord.xy)*cell;float sum=0.0,top=-1.0;
+  for(int j=0;j<6;j++)for(int i=0;i<6;i++){vec2 p=origin+(vec2(float(i),float(j))+.5)*cell/6.0;float t=texelFetch(sceneColor,ivec2(p),0).g;sum+=t;top=max(top,t);}
+  float e=clamp((sum/36.0+.6)/2.0,0.0,1.0),m=clamp((top+.6)/2.0,0.0,1.0);
+  // rg: cell mean, ba: cell maximum (16 bits each).
+  gl_FragColor=vec4(floor(e*255.0)/255.0,fract(e*255.0),floor(m*255.0)/255.0,fract(m*255.0));
  }`;
 export const encodeStat=e=>{const v=Math.max(0,Math.min(1,(e+.6)/2));return [Math.floor(v*255),Math.round((v*255-Math.floor(v*255))*255)];};
 export const decodeStat=(hi,lo)=>((hi+lo/255)/255)*2-.6; // bytes -> degC/100
@@ -337,11 +342,15 @@ export const decodeStat=(hi,lo)=>((hi+lo/255)/255)*2-.6; // bytes -> degC/100
 // ---- AGC --------------------------------------------------------------------------------------
 export function percentile(sorted,p){const i=Math.min(sorted.length-1,Math.max(0,Math.round(p*(sorted.length-1))));return sorted[i];}
 // samples in degC/100. Fast to take in a new extreme, slow to give range back, like a real AGC loop.
-export function agcStep(state,samples,dt,minSpan=THERMAL_SENSOR.minSpanK/100){
+// maxSamples (optional): per-cell maxima; the top of the range then follows small hot objects too, with
+// headroom, but never further than 40 K above the mean field (the sun disc must not darken the scene).
+export function agcStep(state,samples,dt,minSpan=THERMAL_SENSOR.minSpanK/100,maxSamples=null){
  const sorted=Float64Array.from(samples).sort();
  const p1=percentile(sorted,.01),p99=percentile(sorted,.99);
- const span=Math.max(p99-p1,minSpan),mid=(p99+p1)/2;
- const tLo=Math.min(p1-.04*span,mid-span/2),tHi=Math.max(p99+.04*span,mid+span/2);
+ let top=p99;
+ if(maxSamples){const m=Float64Array.from(maxSamples).sort();top=Math.max(p99,Math.min(percentile(m,THERMAL_SENSOR.hiPercentile),p99+.4))+THERMAL_SENSOR.headroomK/100;}
+ const span=Math.max(top-p1,minSpan),mid=(top+p1)/2;
+ const tLo=Math.min(p1-.04*span,mid-span/2),tHi=Math.max(top+(maxSamples?0:.04*span),mid+span/2);
  const k=(target,current,widening)=>current+(target-current)*(1-Math.exp(-dt/(widening?.15:.9)));
  return {lo:k(tLo,state.lo,tLo<state.lo),hi:k(tHi,state.hi,tHi>state.hi)};
 }
@@ -349,13 +358,16 @@ export function agcStep(state,samples,dt,minSpan=THERMAL_SENSOR.minSpanK/100){
 // Plateau histogram equalisation over [lo,hi]. Bins with no pixels get no grey levels, so the empty gap between a
 // cold sky and the ground costs nothing; the plateau stops one large uniform area from taking the whole range.
 // weights (optional) give each sample its share of the histogram.
-export function equalizeCurve(samples,lo,hi,{bins=256,plateau=THERMAL_SENSOR.plateau,linear=THERMAL_SENSOR.heLinear,weights=null}={}){
+// linearFrom: where the linear share starts (default lo); below it the linear share is 0, so a cold sky does
+// not use up the straight temperature ramp meant for the ground.
+export function equalizeCurve(samples,lo,hi,{bins=256,plateau=THERMAL_SENSOR.plateau,linear=THERMAL_SENSOR.heLinear,weights=null,linearFrom=lo}={}){
  const h=new Float64Array(bins),span=Math.max(hi-lo,1e-6);let n=0;
  for(let k=0;k<samples.length;k++){const v=samples[k],w=weights?weights[k]:1;if(!Number.isFinite(v)||!(w>0))continue;h[Math.min(bins-1,Math.max(0,Math.floor((v-lo)/span*bins)))]+=w;n+=w;}
  const out=new Float32Array(bins);
+ const ramp=i=>Math.max(0,Math.min(1,(lo+span*i/(bins-1)-linearFrom)/Math.max(hi-linearFrom,1e-6)));
  if(!n){for(let i=0;i<bins;i++)out[i]=i/(bins-1);return out;}
  const cap=Math.max(1,n*plateau);let total=0;for(let i=0;i<bins;i++){h[i]=Math.min(h[i],cap);total+=h[i];}
- let acc=0;for(let i=0;i<bins;i++){acc+=h[i];out[i]=(acc-h[i]*.5)/total*(1-linear)+i/(bins-1)*linear;}
+ let acc=0;for(let i=0;i<bins;i++){acc+=h[i];out[i]=(acc-h[i]*.5)/total*(1-linear)+ramp(i)*linear;}
  return out;
 }
 
@@ -386,5 +398,5 @@ export function treeThermalClass(name=''){
 // Vehicle frame: long axis is z unless the model is longer along x; traffic drives towards +z, or -x
 // for models that the traffic code turns a quarter (see ambient-traffic yaw).
 export function vehicleThermalFrame(size,kind){
- return {profile:THERMAL_PROFILE.VEHICLE,min:[-size.x/2,0,-size.z/2],max:[size.x/2,size.y,size.z/2],front:size.x>size.z?[-1,0,0]:[0,0,1],kind:kind==='truck'?1:kind==='van'?.5:0,metalEps:.8};
+ return {profile:THERMAL_PROFILE.VEHICLE,min:[-size.x/2,0,-size.z/2],max:[size.x/2,size.y,size.z/2],front:size.x>size.z?[-1,0,0]:[0,0,1],kind:kind==='truck'?1:kind==='van'?.5:0,metalEps:.7};
 }

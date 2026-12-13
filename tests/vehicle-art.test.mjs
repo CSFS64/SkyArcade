@@ -58,3 +58,16 @@ test('vehicle UV checks validate every geometry sharing a material before mutati
  assert.throws(()=>prepareVehicleMaterial({map:tex(0)},[geometry({uv:{itemSize:2,count:2}})]),/missing or invalid uv/);
  assert.deepEqual(prepareVehicleMaterial({map:tex(0),normalMap:tex(1)},[a]),[]);
 });
+
+test('tyre trails: two strips per segment at the vehicle track, ageing from each point',async()=>{
+ const {TYRE_TRAIL,trailOffset,buildTrailQuads}=await import('../public/vehicle-art.mjs');
+ const pts=[{x:0,y:10,z:0,yaw:0,t:1},{x:0,y:10,z:2,yaw:0,t:2},{x:0,y:11,z:4,yaw:0,t:3}];
+ const out={position:new Float32Array(64*3),birth:new Float32Array(64),edge:new Float32Array(64)};
+ const v=buildTrailQuads(pts,trailOffset('car'),TYRE_TRAIL.widthM,out,0);
+ assert.equal(v,16); // 2 segments x 2 tyres x 4 vertices
+ const xs=new Set();for(let i=0;i<v;i++)xs.add(Math.round(out.position[i*3]*100)/100);
+ assert.deepEqual([...xs].sort((a,b)=>a-b),[-.91,-.65,.65,.91]);
+ assert.ok(Math.abs(out.position[1]-10.07)<1e-5);assert.equal(out.birth[0],1);assert.equal(out.birth[2],2);
+ assert.ok(trailOffset('truck')>trailOffset('car'));
+ assert.ok(TYRE_TRAIL.heatK>1&&TYRE_TRAIL.heatK<5&&TYRE_TRAIL.keepS>=3*TYRE_TRAIL.tauS);
+});

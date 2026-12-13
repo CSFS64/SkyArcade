@@ -1,5 +1,5 @@
 import * as THREE from '/vendor/three.module.js';
-import {THERMAL_SENSOR,THERMAL_PALETTES,THERMAL_PALETTE_LABELS,THERMAL_VERTEX,THERMAL_FRAGMENT,THERMAL_STATS_FRAGMENT,decodeStat,agcStep,equalizeCurve} from './thermal.mjs';
+import {THERMAL_SENSOR,THERMAL_PALETTES,THERMAL_PALETTE_LABELS,THERMAL_VERTEX,THERMAL_FRAGMENT,THERMAL_STATS_FRAGMENT,decodeStat,agcStep,equalizeCurve,percentile} from './thermal.mjs';
 // Renders the scene at sensor resolution (temperature in the green channel). A small read-back grid drives the
 // AGC: a smoothed range plus a plateau-equalised tone curve over the sky-excluded region of interest. The final
 // pass applies optics blur, detector noise, the curve, digital detail enhancement and the palette.
@@ -23,10 +23,14 @@ export function makeThermalOutput(renderer,timed=(name,fn)=>fn()){
  let palette=0,frame=0,lastStats=-Infinity,lastAgc=null,reading=false,failures=0,spotC=null,generation=0,range={lo:-.1,hi:.3},fresh=true;
  function setRange(r){range={lo:r.lo,hi:r.hi};uniforms.thermalLo.value=range.lo;uniforms.thermalHi.value=range.hi;}
  function consume(now){
-  const all=new Float64Array(gw*gh);for(let i=0;i<all.length;i++)all[i]=decodeStat(buffer[i*4],buffer[i*4+1]);
+  const all=new Float64Array(gw*gh),max=new Float64Array(gw*gh);
+  for(let i=0;i<all.length;i++){all[i]=decodeStat(buffer[i*4],buffer[i*4+1]);max[i]=decodeStat(buffer[i*4+2],buffer[i*4+3]);}
   const dt=lastAgc===null?1:Math.min(1,(now-lastAgc)/1000);lastAgc=now;
-  setRange(agcStep(range,all,fresh?10:dt));
-  const next=equalizeCurve(all,range.lo,range.hi,{bins:BINS,weights});
+  setRange(agcStep(range,all,fresh?10:dt,undefined,max));
+  // The linear share starts at the ground's coldest few percent (lower rows), not at the sky.
+  const ground=Float64Array.from(all.subarray(0,roiRows*gw)).sort();
+  const linearFrom=Math.min(range.hi-S.minSpanK/100,Math.max(range.lo,percentile(ground,S.groundPercentile)-.01));
+  const next=equalizeCurve(all,range.lo,range.hi,{bins:BINS,weights,linearFrom});
   const k=fresh?1:1-Math.exp(-dt/S.curveTau);
   for(let i=0;i<BINS;i++)curveData[i]+=(next[i]-curveData[i])*k;
   curve.needsUpdate=true;fresh=false;

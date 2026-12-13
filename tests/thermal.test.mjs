@@ -33,10 +33,15 @@ test('equalised AGC curve is monotonic and gives the empty sky-ground gap almost
  const s=[...Array.from({length:400},(_,i)=>-.42+.04*i/399),...Array.from({length:600},(_,i)=>.10+.20*i/599)];
  const c=equalizeCurve(s,-.45,.32),at=x=>c[Math.min(255,Math.round((x+.45)/.77*255))];
  for(let i=1;i<256;i++)assert.ok(c[i]>=c[i-1]);
- assert.ok(at(.30)-at(.10)>.5,'ground gets at least its pixel share of the display range');
+ assert.ok(at(.30)-at(.10)>.4,'ground keeps a large share even with the linear ramp spanning the sky');
+ // As the camera uses it: the linear share starts at the ground, so the ground gets most of the range.
+ const cg=equalizeCurve(s,-.45,.32,{linearFrom:.08}),ag=x=>cg[Math.min(255,Math.round((x+.45)/.77*255))];
+ assert.ok(ag(.30)-ag(.10)>.65&&ag(-.38)<.25,'ground dominates, sky stays dark');
  assert.ok(at(.08)-at(-.36)<.25,'gap between sky and ground is compressed');
  const w=s.map((_,i)=>i<400?.25:1),cw=equalizeCurve(s,-.45,.32,{weights:w}),aw=x=>cw[Math.min(255,Math.round((x+.45)/.77*255))];
- assert.ok(aw(.30)-aw(.10)>.65,'down-weighted sky leaves most of the range for the ground');
+ assert.ok(aw(.30)-aw(.10)>at(.30)-at(.10),'down-weighting the sky gives the ground more range');
+ const cc=equalizeCurve(s,-.45,.32,{weights:w,linearFrom:.08}),ac=x=>cc[Math.min(255,Math.round((x+.45)/.77*255))];
+ assert.ok(ac(.30)-ac(.10)>.75,'camera configuration: ground gets three quarters of the range');
 });
 
 test('night cooling depends on sky view; horizontal surfaces keep the tuned temperatures',()=>{

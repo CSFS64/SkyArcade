@@ -2,14 +2,28 @@ import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
-import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,VEHICLE_PART_LIMIT,VEHICLE_BATCH_LIMIT,prepareVehicleMaterial} from './vehicle-art.mjs';
+import {VEHICLE_ART,vehicleURL,VEHICLE_LIMIT,VEHICLE_SOURCE_TRIANGLES,VEHICLE_PART_LIMIT,VEHICLE_BATCH_LIMIT,prepareVehicleMaterial,TYRE_TRAIL,trailOffset,buildTrailQuads} from './vehicle-art.mjs';
 import {nearGroundHeight} from './countryside-layout.mjs';
 import {THERMAL_CLASS,setThermalFrame,vehicleThermalFrame} from './thermal.mjs';
 // Render-only presentation of server-owned decorative scenery.
-export function makeAmbientTraffic(scene,world){
+export function makeAmbientTraffic(scene,world,light=null){
  const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),matrix=new THREE.Matrix4(),color=new THREE.Color();
  let disposed=false,started=false,ready=false,visibleCount=0,lastSeconds=null,sequence=-1,lastSnapshotTime=null;
  const cars=new Map();let loadingPaused=false,loadWaiters=[];
+ const MAX_QUADS=TYRE_TRAIL.maxCars*2*Math.ceil(TYRE_TRAIL.keepS*20/TYRE_TRAIL.stepM),trailGeometry=new THREE.BufferGeometry();
+ const trailData={position:new Float32Array(MAX_QUADS*12),birth:new Float32Array(MAX_QUADS*4),edge:new Float32Array(MAX_QUADS*4)};
+ trailGeometry.setAttribute('position',new THREE.BufferAttribute(trailData.position,3).setUsage(THREE.DynamicDrawUsage));
+ trailGeometry.setAttribute('birth',new THREE.BufferAttribute(trailData.birth,1).setUsage(THREE.DynamicDrawUsage));
+ trailGeometry.setAttribute('edge',new THREE.BufferAttribute(trailData.edge,1).setUsage(THREE.DynamicDrawUsage));
+ {const index=new Uint32Array(MAX_QUADS*6);for(let q=0;q<MAX_QUADS;q++)index.set([q*4,q*4+1,q*4+2,q*4,q*4+2,q*4+3],q*6);trailGeometry.setIndex(new THREE.BufferAttribute(index,1));}
+ trailGeometry.setDrawRange(0,0);
+ const trailUniforms={trailNow:{value:0},trailHeat:{value:TYRE_TRAIL.heatK/100},trailTau:{value:TYRE_TRAIL.tauS},thermalOn:light?.thermalOn??{value:0}};
+ const trailMaterial=new THREE.ShaderMaterial({uniforms:trailUniforms,transparent:true,depthWrite:false,depthTest:true,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
+  blending:THREE.CustomBlending,blendEquation:THREE.AddEquation,blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor,toneMapped:false,
+  vertexShader:'attribute float birth;attribute float edge;uniform float trailNow;varying float vAge;varying float vEdge;varying float vDist;void main(){vAge=trailNow-birth;vEdge=edge;vec4 mv=modelViewMatrix*vec4(position,1.0);vDist=-mv.z;gl_Position=projectionMatrix*mv;}',
+  fragmentShader:'uniform float trailHeat;uniform float trailTau;uniform float thermalOn;varying float vAge;varying float vEdge;varying float vDist;void main(){if(thermalOn<.5)discard;float h=trailHeat*exp(-max(vAge,0.0)/trailTau)*(1.0-smoothstep(.45,1.0,abs(vEdge)))*(1.0-smoothstep(260.0,'+TYRE_TRAIL.rangeM.toFixed(1)+',vDist));if(h<.0004)discard;gl_FragColor=vec4(vec3(h),0.0);}'});
+ const trailMesh=new THREE.Mesh(trailGeometry,trailMaterial);trailMesh.frustumCulled=false;trailMesh.visible=false;trailMesh.renderOrder=6;scene.add(trailMesh);
+ let lastTrailBuild=-Infinity;
  function setLoadingPaused(on){loadingPaused=on;if(!on)for(const resume of loadWaiters.splice(0))resume();}
  async function waitLoading(){while(loadingPaused&&!disposed)await new Promise(resolve=>loadWaiters.push(resolve));}
  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t;
@@ -126,9 +140,30 @@ export function makeAmbientTraffic(scene,world){
    dummy.position.set(p.x,nearGroundHeight(world,p.x,p.z,lod)+.045,p.z);
    dummy.rotation.set(0,p.yaw+a.yaw,0);dummy.scale.setScalar(a.scale);dummy.updateMatrix();
    a.fade.setX(i,c.fade);
+   // Tyre track history (seconds on the trail clock).
+   const tn=now/1000,last=c.trail?.[c.trail.length-1];c.trail??=[];c.kind=a.kind;
+   if(!last||Math.hypot(p.x-last.x,p.z-last.z)>=TYRE_TRAIL.stepM)c.trail.push({x:p.x,y:dummy.position.y-.045,z:p.z,yaw:p.yaw,t:tn});
+   while(c.trail.length&&tn-c.trail[0].t>TYRE_TRAIL.keepS)c.trail.shift();
+   c.head={x:p.x,y:dummy.position.y-.045,z:p.z,yaw:p.yaw,t:tn};
    for(const {mesh,local} of a.meshes)mesh.setMatrixAt(i,matrix.multiplyMatrices(dummy.matrix,local));
   }
   for(const a of assets){a.fade.needsUpdate=true;for(const {mesh} of a.meshes){mesh.count=a.count;mesh.visible=a.count>0;mesh.instanceMatrix.needsUpdate=true;}}
+  updateTrails(camera,now);
  }
- return {start,accept,setLoadingPaused,get sequence(){return sequence;},update,get count(){return visibleCount;},dispose(){disposed=true;setLoadingPaused(false);cars.clear();for(const a of assets)for(const {mesh} of a.meshes){scene.remove(mesh);mesh.dispose();}for(const g of resources)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();assets.length=0;}};
+ function updateTrails(camera,now){
+  const on=trailUniforms.thermalOn.value>.5;trailMesh.visible=on;trailUniforms.trailNow.value=now/1000;
+  if(!on||now-lastTrailBuild<100)return;lastTrailBuild=now;
+  const tn=now/1000,near=[...cars.values()].filter(c=>c.trail?.length).map(c=>({c,d:Math.hypot(c.trail[c.trail.length-1].x-camera.position.x,c.trail[c.trail.length-1].z-camera.position.z)}))
+   .filter(e=>e.d<TYRE_TRAIL.rangeM).sort((a,b)=>a.d-b.d).slice(0,TYRE_TRAIL.maxCars);
+  let v=0;
+  for(const {c} of near){
+   const pts=c.trail.filter(p=>tn-p.t<TYRE_TRAIL.keepS);if(c.head&&!c.retire)pts.push(c.head);
+   if(pts.length<2)continue;
+   if(v+(pts.length-1)*8>MAX_QUADS*4)break;
+   v=buildTrailQuads(pts,trailOffset(c.kind),TYRE_TRAIL.widthM,trailData,v);
+  }
+  trailGeometry.setDrawRange(0,v/4*6);
+  for(const k of ['position','birth','edge']){const a=trailGeometry.attributes[k];a.clearUpdateRanges();a.addUpdateRange(0,v*a.itemSize);a.needsUpdate=true;}
+ }
+ return {start,accept,setLoadingPaused,get sequence(){return sequence;},update,get count(){return visibleCount;},dispose(){disposed=true;setLoadingPaused(false);cars.clear();scene.remove(trailMesh);trailGeometry.dispose();trailMaterial.dispose();for(const a of assets)for(const {mesh} of a.meshes){scene.remove(mesh);mesh.dispose();}for(const g of resources)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();assets.length=0;}};
 }
