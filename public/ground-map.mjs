@@ -14,6 +14,7 @@ export function mapWorld(b,x,y,width,height){return {x:b.minX+x/width*(b.maxX-b.
 export function routeLength(points){let n=0;for(let i=1;i<points.length;i++)n+=Math.hypot(points[i].x-points[i-1].x,points[i].z-points[i-1].z);return n;}
 export function validDraft(w,points){return Array.isArray(points)&&points.length<=128&&points.every(p=>p&&contains(w,p.x,p.z));}
 export function detailResolution(tilePixels){return tilePixels<120?0:tilePixels<384?256:tilePixels<1250?1024:2048;}
+export function budgetedResolution(tilePixels,count,budget=96*1024*1024){let n=detailResolution(tilePixels);if(count>48||count<1)return 0;while(n&&n*n*4*count>budget*.8)n=n===2048?1024:n===1024?256:0;return n;}
 function water(h,n=0){const k=clamp((h+5)/5,0,1);return [43+k*13+n,65+k*12+n,58+k*8+n];}
 // Low-cost whole-map overview: same field boundaries, crops and woodland distribution as the scene.
 export function mapColor(w,x,z){
@@ -34,7 +35,7 @@ export function mapTile(w,tx,tz){
 // Use the same landscape material sampler as the 3D game, plus fixed illumination and crowns.
 export function makeAerialTile(w,tx,tz,size){
  if(w.generator!=='fictional-rolling-v1'||!hasTile(w,tx,tz)||![256,1024,2048].includes(size))throw Error('Invalid aerial tile');
- const s=w.tileSize,n=Math.min(512,size),step=s/n,ox=tx*s,oz=tz*s,v=villageForTile(w,tx,tz);
+ const s=w.tileSize,n=size===256?128:size===1024?256:384,step=s/n,ox=tx*s,oz=tz*s,v=villageForTile(w,tx,tz);
  const grid=new Float32Array(n*n*3),heights=new Float32Array(n*n),data=new Uint8ClampedArray(size*size*4);
  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
   const x=ox+(i+.5)*step,z=oz+(j+.5)*step,k=j*n+i,h=elevation(w,x,z);heights[k]=h;

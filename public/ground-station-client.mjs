@@ -1,4 +1,4 @@
-import {mapBounds,validDraft,detailResolution} from './ground-map.mjs';
+import {mapBounds,validDraft,budgetedResolution} from './ground-map.mjs';
 import {contains} from './world-pack.mjs';
 const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d');
 let world,bounds,raster=null,center={x:0,z:0},zoom=1,baseScale=1,points=[],drawing=false,telemetry=null,token=null,busy=false,drag=null,frame=0,worker,workerReady=false,request=null,following=true,firstFix=false;
@@ -8,7 +8,7 @@ const W=()=>cv.clientWidth,H=()=>cv.clientHeight,scale=()=>baseScale*zoom,dpr=()
 const screen=(x,z)=>({x:(x-center.x)*scale()+W()/2,y:(z-center.z)*scale()+H()/2});
 const local=(x,y)=>({x:center.x+(x-W()/2)/scale(),z:center.z+(y-H()/2)/scale()});
 const key=(x,z)=>x+','+z;
-function status(){$('status').textContent=linkMessage||mapMessage;}
+function status(){$('status').textContent=mapMessage||linkMessage;}
 function setFollow(on){following=on;$('follow').setAttribute('aria-pressed',String(on));}
 function fit(){if(!bounds)return;setFollow(false);center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};zoom=1;redraw();}
 function resize(){const d=dpr(),w=Math.max(1,W()),h=Math.max(1,H());cv.width=Math.round(w*d);cv.height=Math.round(h*d);ctx.setTransform(cv.width/w,0,0,cv.height/h,0,0);if(bounds)baseScale=Math.min(w/(bounds.maxX-bounds.minX),h/(bounds.maxZ-bounds.minZ))*.98;redraw();}
@@ -22,12 +22,12 @@ function visible(){
 }
 function schedule(){
  if(!workerReady||request||!bounds)return;
- const s=world.tileSize,list=visible();let size=detailResolution(scale()*s*dpr());
- if(list.length>48)size=0;else if(size===2048&&list.length>6)size=1024;
+ const s=world.tileSize,list=visible(),size=budgetedResolution(scale()*s*dpr(),list.length,CACHE_LIMIT);
  if(!size)return;
- // First fill missing visible tiles with a cheap preview, then refine in view order.
- for(const phase of [0,1])for(const t of list){
-  const k=key(t.x,t.z),have=images.get(k),want=phase===0?256:size;
+ // Fill the center with previews, refine it first, then fill and refine the outer ring.
+ const near=list.slice(0,4),outer=list.slice(4);
+ for(const [group,want] of [[near,256],[near,size],[outer,256],[outer,size]])for(const t of group){
+  const k=key(t.x,t.z),have=images.get(k);
   if((have?.size??0)>=want||failed.has(k+':'+want))continue;
   request={tx:t.x,tz:t.z,size:want};worker.postMessage({kind:'detail',...request});return;
  }
@@ -36,11 +36,11 @@ function imageFrom(data,w,h){const c=document.createElement('canvas');c.width=w;
 function cacheTile(m){
  const k=key(m.tx,m.tz),old=images.get(k);
  if(old&&old.size>=m.size)return;
- if(old)bytes-=old.size**2*4;
+ if(old){bytes-=old.size**2*4;old.canvas.width=old.canvas.height=1;}
  images.set(k,{size:m.size,canvas:imageFrom(m.data,m.size,m.size),at:++touch});bytes+=m.size**2*4;
  const inView=new Set(visible().map(t=>key(t.x,t.z)));
  for(const [k,v] of [...images].sort((a,b)=>Number(inView.has(a[0]))-Number(inView.has(b[0]))||a[1].at-b[1].at)){
-  if(bytes<=CACHE_LIMIT)break;if(inView.has(k))continue;images.delete(k);bytes-=v.size**2*4;v.canvas.width=v.canvas.height=1;
+  if(bytes<=CACHE_LIMIT)break;images.delete(k);bytes-=v.size**2*4;v.canvas.width=v.canvas.height=1;
  }
 }
 function roof(h){
@@ -88,7 +88,7 @@ function updateDraft(){if(!world)return;try{localStorage.setItem('sky.ground.dra
 $('fit').onclick=fit;$('follow').onclick=()=>{if(!telemetry?.state)return;setFollow(!following);if(following){center={x:telemetry.state.x,z:telemetry.state.z};redraw();}};
 $('add').onclick=()=>{drawing=!drawing;$('add').setAttribute('aria-pressed',String(drawing));cv.classList.toggle('drawing',drawing);};
 $('undo').onclick=()=>{points.pop();updateDraft();};$('clear').onclick=()=>{points=[];updateDraft();};
-cv.addEventListener('wheel',e=>{if(!bounds)return;e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=local(x,y);zoom=Math.max(.65,Math.min(2/baseScale,zoom*Math.exp(-e.deltaY*.0015)));if(!following){const q=local(x,y);center.x+=p.x-q.x;center.z+=p.z-q.z;}redraw();},{passive:false});
+cv.addEventListener('wheel',e=>{if(!bounds)return;e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=local(x,y);zoom=Math.max(.65,Math.min(2/baseScale,zoom*Math.exp(-e.deltaY*.0015)));if(!following||!telemetry?.state){const q=local(x,y);center.x+=p.x-q.x;center.z+=p.z-q.z;}redraw();},{passive:false});
 cv.addEventListener('pointerdown',e=>{if(!bounds||e.button!==0)return;cv.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,cx:center.x,cz:center.z,moved:false};});
 cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>4)drag.moved=true;if(drag.moved){setFollow(false);cv.classList.add('dragging');center.x=drag.cx-dx/scale();center.z=drag.cz-dy/scale();redraw();}});
 cv.addEventListener('pointerup',e=>{if(!drag)return;if(drawing&&!drag.moved&&points.length<128){const r=cv.getBoundingClientRect(),p=local(e.clientX-r.left,e.clientY-r.top);if(contains(world,p.x,p.z)){points.push(p);updateDraft();}}drag=null;cv.classList.remove('dragging');});
@@ -112,7 +112,7 @@ try{
  if(!token&&!linkMessage)linkMessage='未配对';status();
  worker=new Worker('/ground-map-worker.mjs',{type:'module'});
  worker.onmessage=({data:m})=>{
-  if(m.kind==='raster'){raster=imageFrom(m.data,m.width,m.height);workerReady=true;mapMessage='';}
+  if(m.kind==='raster'){if(raster)raster.width=raster.height=1;raster=imageFrom(m.data,m.width,m.height);workerReady=true;mapMessage='';}
   else if(m.kind==='tiles'){for(const t of m.tiles)tiles.set(key(t.tx,t.tz),t);}
   else if(m.kind==='detail'){tiles.set(key(m.tx,m.tz),m.geometry);cacheTile(m);request=null;}
   else if(m.kind==='detail-error'){failed.add(key(m.tx,m.tz)+':'+m.size);request=null;console.warn('Aerial tile:',m.message);}
