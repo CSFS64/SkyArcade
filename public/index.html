@@ -15,7 +15,7 @@
 <button id="accountRegister" class="menu-secondary" type="button" disabled>创建账号</button>
 <button id="accountGuest" class="menu-secondary" type="button" disabled>以游客身份进入</button>
 </div>
-<div id="accountSaved" hidden><div class="menu-name"><span class="field-label">当前账号</span><div id="accountSavedName" class="menu-data-field name-field"></div></div><button id="accountContinue" class="menu-primary" type="button" disabled>继续</button><button id="accountLogout" class="menu-secondary" type="button" disabled>切换账号</button></div>
+<div id="accountSaved" hidden><div class="menu-name"><span class="field-label">当前账号</span><div id="accountSavedName" class="menu-data-field name-field"></div></div><button id="accountContinue" class="menu-primary" type="button" disabled>继续</button><button id="accountLogout" class="menu-secondary" type="button" disabled>退出登录</button></div>
 <p id="accountStatus" role="status">正在连接账号服务…</p>
 </form></div>
 <div id="videoPreflight" hidden>
@@ -30,6 +30,7 @@
 <button id="join" class="menu-primary" disabled>起飞</button>
 <button id="openGroundStation" class="menu-secondary" type="button">打开地面站（新窗口）</button>
 <div class="menu-actions"><button id="openSettingsMenu" type="button" class="menu-secondary">操作设置</button><button id="openHudLayoutMenu" type="button" class="menu-secondary">OSD显示</button></div>
+<button id="flightLogout" class="menu-secondary" type="button" hidden disabled>退出登录</button>
 <p id="padDiagnostic" data-state="waiting" role="status">未检测到手柄，若使用手柄，请晃动摇杆</p></div>
 <p id="message">正在加载…</p></section>
 <div id="leaderboard" hidden role="region" aria-label="积分排行榜"><div class="rank-heading"><h2>积分排行</h2><span>RANKING / 10</span></div><div class="rank-rule" aria-hidden="true"></div><div class="rank-columns" aria-hidden="true"><span>排名</span><span>玩家</span><span>积分</span></div><div id="rankRows"></div><div id="rankEmpty" hidden>暂无排名记录</div><div id="ownRank" class="rank-own"><span id="ownRankNumber">—</span><span id="ownRankName">我的排名</span><span id="ownRankPoints">—</span></div></div>

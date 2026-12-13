@@ -1,5 +1,5 @@
 // Account admission and mission UI run independently of flight control polling.
-export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,onMode=()=>{}}){
+export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,onMode=()=>{},onLogout=()=>{},onLogoutError=()=>{}}){
  const $=id=>document.getElementById(id);
  let account=null,authBusy=false,lastRound=null,pendingNotice=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false;
  let resolveAdmission;const admission=new Promise(resolve=>{resolveAdmission=resolve;});
@@ -11,6 +11,7 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,onMode=()
   $('accountSavedName').textContent=account?.username??'';
   for(const id of ['accountLogin','accountRegister','accountGuest','accountContinue','accountLogout'])$(id).disabled=locked;
   $('accountUser').disabled=$('accountPassword').disabled=locked;
+  $('flightLogout').hidden=!registered;$('flightLogout').disabled=authBusy||!initialized;
   $('accountStatus').textContent=message??(registered?'已登录':mode==='register'?'注册后即可参与世界任务与积分排名。':'登录后参与世界任务与积分排名。');
  }
  function setMode(next){mode=next;onMode(mode);$('accountLogin').textContent=mode==='register'?'注册并登录':'登录';$('accountRegister').textContent=mode==='register'?'返回登录':'创建账号';$('accountPassword').autocomplete=mode==='register'?'new-password':'current-password';$('accountPassword').value='';$('accountHint').hidden=mode!=='register';renderAccount();}
@@ -33,10 +34,18 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,onMode=()
  $('accountRegister').onclick=()=>{if(!authBusy&&!admitted&&initialized)setMode(mode==='login'?'register':'login');};
  $('accountGuest').onclick=()=>{if(!authBusy&&!admitted&&initialized&&!account)admit();};
  $('accountContinue').onclick=()=>{if(!authBusy&&!admitted&&initialized&&account)admit();};
- $('accountLogout').onclick=async()=>{
-  if(authBusy||admitted||isJoined())return;authBusy=true;renderAccount('正在退出账号…');let error;
-  try{await api('/api/account/logout');saveToken(null);account=null;$('name').value='玩家';$('accountUser').value='';setMode('login');}catch(e){error=e.message;}finally{authBusy=false;renderAccount(error);}
- };
+ async function logout(){
+  if(authBusy||!initialized||!account)return;
+  authBusy=true;renderAccount('正在退出登录…');let error;
+  try{
+   try{await api('/api/account/logout',{});}catch(e){if(e.status!==401)throw e;}
+   saveToken(null);account=null;$('name').value='玩家';$('accountUser').value='';$('accountPassword').value='';setMode('login');
+   if(admitted){onLogout();return;}
+  }catch(e){error=e.message;if(admitted)onLogoutError(error);}
+  finally{authBusy=false;renderAccount(error);}
+ }
+ $('accountLogout').onclick=()=>logout();
+ $('flightLogout').onclick=()=>logout();
  async function refreshRank(){
   try{const r=await api('/api/leaderboard');const rows=$('rankRows');rows.replaceChildren();
    for(const p of r.top){const row=document.createElement('div');row.className='rank-row';row.dataset.rank=String(p.rank);for(const v of [String(p.rank).padStart(2,'0'),p.name,String(p.points)]){const a=document.createElement('span');a.textContent=v;row.append(a);}if(r.own?.id===p.id)row.classList.add('own');rows.append(row);}

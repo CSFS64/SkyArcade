@@ -18,3 +18,14 @@ test('ranking is not a generic section or filled card',()=>{
  const rule=css.match(/#leaderboard\{[^}]+\}/)[0];for(const p of ['background:none','border:0','border-radius:0','box-shadow:none','padding:0'])assert.ok(rule.includes(p),p);
  assert.doesNotMatch(html,/<section id="leaderboard"/);
 });
+
+test('explicit logout is available before admission and in the flight menu',()=>{
+ const html=read('public/index.html'),ui=read('public/mission-ui.mjs'),main=read('public/main.mjs'),server=read('server.mjs');
+ assert.doesNotMatch(html,/切换账号/);
+ for(const id of ['accountLogout','flightLogout'])assert.match(html,new RegExp('id="'+id+'"[^>]*>退出登录</button>'));
+ assert.match(ui,/await api\('\/api\/account\/logout',\{\}\)/);
+ assert.match(ui,/saveToken\(null\);account=null/);
+ assert.match(ui,/if\(admitted\)\{onLogout\(\);return;\}/);
+ assert.match(main,/onLogout:\(\)=>\{joined=false;clearInterval\(netTimer\);location.reload\(\);\}/);
+ assert.match(server,/stopPlayer\(p.id\);groundStation.leaveBrowser\(req,res,p.id\);updateToken.run/);
+});
