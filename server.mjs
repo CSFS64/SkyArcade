@@ -10,6 +10,7 @@ import { elevation, contains } from './public/world-pack.mjs';
 import { activePack, allowedAsset } from './world-store.mjs';
 import { spawnSpec, findSpawn, randomSpawn } from './dev-spawn.mjs';
 import { createServer } from 'node:http';
+import {makeGroundStation} from './ground-station.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash } from 'node:crypto';
 import { mkdirSync, existsSync, createReadStream, statSync, readFileSync } from 'node:fs';
@@ -147,6 +148,14 @@ const ambientTimer=setInterval(()=>{
   ambient.advance(players,now);
  }catch(e){console.warn('Ambient scenery:',e.message);}
 },AMBIENT_TICK_MS);ambientTimer.unref();
+// Custom game ports (e.g. tests) opt in explicitly with SKY_GROUND_PORT.
+const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
+const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
+const groundUrl=process.env.SKY_GROUND_URL||null;
+const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,readFlight(id){
+ const e=flights.get(id),v=e?.state??null,s=stations.get(id)??null;
+ return {name:e?.player?.name??null,status:e?.ended?'ended':!v?'idle':e.held?'held':'active',state:v?{x:v.x,y:v.y,z:v.z,heading:v.heading,speed:v.speed}:null,station:s,agl:v?v.y-elevation(world,v.x,v.z):null,distance:v&&s?Math.hypot(v.x-s.x,v.y-s.y,v.z-s.z):null};
+}});
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
@@ -155,6 +164,12 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
+ if(req.method==='GET'&&path==='/api/ground-station/info')return json(res,200,groundStation.info());
+ if(req.method==='POST'&&path==='/api/ground-station/pair'){
+  const p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
+  const info=groundStation.info();if(!info.enabled)return json(res,503,{error:'ground station unavailable'});
+  const code=groundStation.issue(p.id);return code?json(res,200,{...info,code}):json(res,429,{error:'pairing capacity'});
+ }
  if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
   const b=await readBody(req),now=performance.now();
   if(typeof b?.id!=='string'||!(/^[a-f0-9]{32}$/).test(b.id)||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!contains(world,b.x,b.z))return json(res,400,{error:'Invalid visitor position'});
@@ -216,4 +231,4 @@ const server=createServer(async(req,res)=>{try{
  json(res,404,{error:'not found'});
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
 const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(visitMode?`Sky Arcade: first-person walk http://${host}:${port}  ·  flight http://${host}:${port}/fly`:`Sky Arcade: http://${host}:${port}`));
-function stop(){stopping=true;clearInterval(flightTimer);clearInterval(ambientTimer);fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
+function stop(){stopping=true;groundStation.close();clearInterval(flightTimer);clearInterval(ambientTimer);fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
