@@ -28,10 +28,10 @@ export function shelterAt(p,x,z,field=fieldAt(p,x,z),h=elevation(p,x,z)){
 // Small towns add a panel-block micro-district, apartment blocks on the main street, a clinic, an
 // industrial edge with a grain elevator, and denser private plots. Same outputs as before.
 const TYPE_SPEC=Object.freeze({
- farmstead:{half:[50,95],extra:0,plotW:[32,44],plotD:[55,85],street:[3,3.8],villa:.08,setback:[4,8],farm:0},
- village:{half:[230,380],extra:1,plotW:[20,30],plotD:[70,110],street:[4.2,5.5],villa:.10,setback:[3,7],farm:.7},
- large:{half:[330,440],extra:2,plotW:[19,28],plotD:[65,100],street:[5,6.5],villa:.14,setback:[3,6],farm:.85},
- town:{half:[360,450],extra:2,plotW:[15,22],plotD:[42,62],street:[6.5,8],villa:.20,setback:[3,5],farm:.45}
+ farmstead:{half:[50,95],extra:0,plotW:[32,44],plotD:[55,85],street:[3,3.8],villa:.08,setback:[3,6],verge:[2.5,3.5],farm:0},
+ village:{half:[230,380],extra:1,plotW:[20,30],plotD:[70,110],street:[4.2,5.5],villa:.10,setback:[2.5,6],verge:[4,6.5],farm:.7},
+ large:{half:[330,440],extra:2,plotW:[19,28],plotD:[65,100],street:[5,6.5],villa:.14,setback:[2.5,5],verge:[4,6],farm:.85},
+ town:{half:[360,450],extra:2,plotW:[15,22],plotD:[42,62],street:[6.5,8],villa:.20,setback:[2,4],verge:[3,4],farm:.45}
 });
 const CENTRE=Object.freeze({
  farmstead:[],
@@ -114,7 +114,8 @@ function generateVillage(p,tx,tz){
   const tree=(u,v,height,seed)=>{const q=point(u,v);if(!inside(q)||elevation(p,q.x,q.z)<14||gardenTrees.some(t=>Math.abs(t.x-q.x)<4.5&&Math.abs(t.z-q.z)<4.5))return;if(homes.some(h=>Math.abs(h.u-u)<h.w/2+2.5&&Math.abs(h.v-v)<h.d/2+2.5))return;gardenTrees.push({...q,height,r:hash(Math.round(u*7),Math.round(v*7),k+41+seed),s:hash(Math.round(v*7),Math.round(u*7),k+42+seed)});};
   const yawAt=(row,u,side,jitter)=>-angle-Math.atan((curve(u+1)-curve(u-1)+rowAt(row,u+1)-rowAt(row,u-1))/2)+(side<0?Math.PI:0)+jitter;
   // Place one building. w/d: footprint along/away from the street; perp turns a block end-on to the street.
-  function place(li,side,u,asset,{kind,setback,lotW,lotD,perp=false,jitter=0,slope=3.5,style,seed}){
+  const vergeOf=li=>lerp(S.verge,R(55,li));
+  function place(li,side,u,asset,{kind,setback,lotW,lotD,perp=false,jitter=0,slope=3.5,style,seed,fence=null}){
    const row=rows[li],w=perp?asset.depth:asset.width,d=perp?asset.width:asset.depth;
    const street=rowAt(row,u),v=street+side*(row.width/2+setback+d/2),q=point(u,v);
    if(!inside(q))return null;
@@ -126,7 +127,7 @@ function generateVillage(p,tx,tz){
    homes.push(home);
    const neighbor=rows[li+side],available=neighbor?Math.abs(rowAt(neighbor,u)-street)*.5-row.width*.5-2:lotD;
    const depth=Math.max(setback+d+2,Math.min(available,lotD));
-   const lot={u,v,row:street,side,width:lotW,depth,kind,setback,front:street+side*row.width/2,style,houseDepth:d,houseWidth:w,rowIndex:li};
+   const lot={u,v,row:street,side,width:lotW,depth,kind,setback,fence,front:street+side*row.width/2,style,houseDepth:d,houseWidth:w,rowIndex:li};
    lots.push(lot);lotGroups[li][side===1?1:0].push(lot);
    return {home,lot};
   }
@@ -181,8 +182,9 @@ function generateVillage(p,tx,tz){
     const villa=R(36,j)<S.villa,asset=villa?SETTLEMENT_BY_ID['sa-villa']:houses[h<mixBrick||type==='town'&&h>=mixBrick+mixWood?0:h<mixBrick+mixWood?1:Math.min(houses.length-1,2)];
     const plotW=Math.max(asset.width+6,lerp(S.plotW,R(33,j))),u=cursor+plotW/2;cursor+=plotW;
     if(cursor>row.end-4||R(34,j)>.9)continue;
-    const setback=lerp(S.setback,R(35,j)),lotD=lerp(S.plotD,R(38,j));
-    const placed=place(li,side,u,asset,{kind:villa?'villa':'house',setback,lotW:plotW,lotD,jitter:(.5-R(36,j+7))*.12,style,seed:j});
+    // Verge (grass, poles, gas pipe, benches) between the road and the front fence; the house behind it.
+    const fence=vergeOf(li)+(R(56,j)-.5)*.6,setback=fence+lerp(S.setback,R(35,j)),lotD=lerp(S.plotD,R(38,j));
+    const placed=place(li,side,u,asset,{kind:villa?'villa':'house',setback,lotW:plotW,lotD,jitter:(.5-R(36,j+7))*.12,style,seed:j,fence});
     if(!placed)continue;
     const {lot}=placed,yard=setback+lot.houseDepth;
     if(!villa&&asset.id!=='farm-house'){
@@ -198,7 +200,9 @@ function generateVillage(p,tx,tz){
      const rowsOf=style>.55?3:2,cols=Math.max(1,Math.floor((plotW-4)/6.5));
      for(let a=0;a<rowsOf;a++)for(let b=0;b<cols;b++)if(R(50,j*13+a*5+b)<.82)tree(u+(b-(cols-1)/2)*6.5,rowAt(row,u)+side*(row.width/2+yard+14+a*6.5),4.2+3.2*R(51,j*13+a*5+b),j*13+a*5+b);
     }
-    if(style>.6)tree(u+(R(52,j)-.5)*plotW*.6,rowAt(row,u)+side*(row.width/2+Math.max(1.8,setback*.5)),5.5+4*R(53,j),j+991);
+    if(style>.6)tree(u+(R(52,j)-.5)*plotW*.6,rowAt(row,u)+side*(row.width/2+fence+Math.max(1.8,(setback-fence)*.5)),5.5+4*R(53,j),j+991);
+    // A fruit tree, willow or lilac in front of the fence.
+    if(R(57,j)<.24)tree(u+(R(58,j)-.5)*plotW*.7,rowAt(row,u)+side*(row.width/2+fence*(.6+.25*R(59,j))),5+7*R(60,j),j+5003);
    }
   }
   // Roadside poplars and limes along the main street of larger places.
@@ -228,8 +232,8 @@ export function villageMask(v,x,z){
   let lo=0,hi=group.length;
   while(lo<hi){const mid=(lo+hi)>>1;if(group[mid].u<u)lo=mid+1;else hi=mid;}
   for(let j=Math.max(0,lo-1);j<Math.min(group.length,lo+1);j++){
-   const lot=group[j],edge=Math.abs(u-lot.u)-lot.width*.5;
-   const inside=(1-smooth(clamp01((edge+1)/3)))*(1-smooth(clamp01((dist-lot.depth+1)/4)))*smooth(clamp01((dist+1)/2));
+   const lot=group[j],edge=Math.abs(u-lot.u)-lot.width*.5,front=lot.fence??0;
+   const inside=(1-smooth(clamp01((edge+1)/3)))*(1-smooth(clamp01((dist-lot.depth+1)/4)))*smooth(clamp01((dist-front+1)/2));
    yard=Math.max(yard,inside);
    if(isHomestead(lot.kind)&&lot.style>.12){
     // Vegetable strips start behind the yard and orchard and run to the back of the plot.
