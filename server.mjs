@@ -88,6 +88,11 @@ routes['/settlement-catalog.mjs']=['public/settlement-catalog.mjs','text/javascr
 routes['/building-proxy.mjs']=['public/building-proxy.mjs','text/javascript; charset=utf-8'];
 routes['/village-life.mjs']=['public/village-life.mjs','text/javascript; charset=utf-8'];
 routes['/life-textures.mjs']=['public/life-textures.mjs','text/javascript; charset=utf-8'];
+routes['/visit']=['public/visit.html','text/html; charset=utf-8'];
+routes['/visit.html']=routes['/visit'];
+routes['/visit.mjs']=['public/visit.mjs','text/javascript; charset=utf-8'];
+routes['/visit-motion.mjs']=['public/visit-motion.mjs','text/javascript; charset=utf-8'];
+routes['/visit.css']=['public/visit.css','text/css; charset=utf-8'];
 routes['/art-inspector.html']=['public/art-inspector.html','text/html; charset=utf-8'];
 routes['/vehicle-check.html']=['public/vehicle-check.html','text/html; charset=utf-8'];
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
@@ -120,10 +125,13 @@ function tickFlights(){
  }
 }
 const flightTimer=setInterval(tickFlights,50);flightTimer.unref();
+// Bounded, ephemeral pedestrian presence only for the shared traffic service.
+const visitors=new Map(),VISITOR_TTL=10000;
 const ambientTimer=setInterval(()=>{
  if(stopping)return;
  try{const now=performance.now(),players=[];
   for(const entry of flights.values())if(!entry.ended&&!entry.initializing&&entry.state&&now-entry.contact<15000)players.push(entry.state);
+  for(const [id,v] of visitors){if(now-v.at>VISITOR_TTL)visitors.delete(id);else players.push(v);}
   ambient.advance(players,now);
  }catch(e){console.warn('Ambient scenery:',e.message);}
 },AMBIENT_TICK_MS);ambientTimer.unref();
@@ -135,6 +143,15 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
+ if(req.method==='POST'&&path==='/api/visit/ambient'){
+  const b=await readBody(req),now=performance.now();
+  if(typeof b?.id!=='string'||!(/^[a-f0-9]{32}$/).test(b.id)||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!contains(world,b.x,b.z))return json(res,400,{error:'Invalid visitor position'});
+  for(const [id,v] of visitors)if(now-v.at>VISITOR_TTL)visitors.delete(id);
+  const old=visitors.get(b.id);
+  if(!old&&visitors.size>=32)return json(res,429,{error:'Visitor capacity'});
+  if(!old||now-old.at>=150)visitors.set(b.id,{x:b.x,z:b.z,at:now});
+  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1)});
+ }
  if(req.method==='POST'&&path==='/api/join'){
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');const name=String(b.name||'Pilot').trim().slice(0,24)||'Pilot';db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);p=lookup.get(token);}
