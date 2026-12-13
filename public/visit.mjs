@@ -3,9 +3,11 @@ import {decorate} from './scenery.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
+import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
 import {chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,settlementLabels} from './visit-motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
+let aircraft=null,walkers=null,mySpeed=0,lastPos=null;
 let ready=false,loading=true,jump=false,yaw=0,pitch=0,last=0,lastDraw=0,lastHud=0,frames=0,frameMs=0,trafficBusy=false;
 const visitorId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const locked=()=>document.pointerLockElement===canvas;
@@ -23,7 +25,7 @@ function pose(){camera.position.set(player.x,player.y+EYE_HEIGHT,player.z);camer
 function place(s){site=s;player={x:s.x,y:s.y,z:s.z,vy:0,grounded:true};yaw=s.yaw;pitch=0;pose();lighting.invalidateShadows();$('place').textContent=(settlementLabels[s.type]||s.type)+' · '+s.homes+' 栋建筑 · '+s.key;}
 const ground=(x,z)=>walkGround(world,x,z),blocked=(x,z)=>blocksResident(world,x,z);
 async function traffic(){if(!ready||!player||trafficBusy||document.hidden)return;trafficBusy=true;
- try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,z:player.z,seq:scenery.ambientSeq});scenery.acceptAmbient(p.ambient);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
+ try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq});scenery.acceptAmbient(p.ambient);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
 }
 function lock(){if(!ready||loading)return;try{const p=canvas.requestPointerLock();p?.catch?.(()=>setPanel('居民参观','鼠标锁定失败，请点击重试。',false));}catch{setPanel('居民参观','浏览器不支持鼠标锁定。',false);}}
 $('resume').onclick=lock;canvas.onclick=lock;
@@ -52,6 +54,8 @@ function loop(now){
  requestAnimationFrame(loop);if(!ready)return;
  const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
  if(locked()&&!loading&&!document.hidden){const f=Number(keys.has('KeyW'))-Number(keys.has('KeyS')),s=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));player=stepResident(player,moveIntent(yaw,f,s,keys.has('ShiftLeft')||keys.has('ShiftRight')),dt,ground,blocked,jump);jump=false;}
+ if(lastPos&&dt>0){const v=Math.hypot(player.x-lastPos.x,player.z-lastPos.z)/dt;mySpeed+=(v-mySpeed)*Math.min(1,dt*6);}lastPos={x:player.x,z:player.z};
+ aircraft?.update(dt);walkers?.update(dt);
  pose();if(document.hidden||now-lastDraw<1000/60)return;lastDraw=now;
  const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
  if(now-lastHud>=1000){$('worldTime').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2';$('perf').textContent=Math.round(frames*1000/(now-lastHud))+' FPS · '+Math.round(frameMs)+' ms · '+(scenery.stats().pending??0)+' 场景任务';lastHud=now;frames=0;}
@@ -61,6 +65,7 @@ try{
  site=chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
  await syncClock();renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
  scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize));camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.08,20000);lighting=makeVisualLighting(scene,camera,renderer);resize();output=makeSceneOutput(renderer);
+ aircraft=remoteSet(scene,makeAircraftAvatar);walkers=remoteSet(scene,makeWalkerAvatar);
  place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;lighting.register();
  ready=true;last=lastHud=performance.now();requestAnimationFrame(loop);setInterval(()=>syncClock().catch(console.warn),5000);setInterval(traffic,250);void traffic();addEventListener('resize',resize);
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;if(locked())document.exitPointerLock();setPanel('图形上下文丢失','请刷新页面重新进入。',true);});

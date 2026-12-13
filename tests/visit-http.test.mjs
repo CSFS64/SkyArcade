@@ -31,9 +31,16 @@ test('scenery test is opt-in and replaces the root only with --visit',async()=>{
   assert.match(await(await fetch(base+'/')).text(),/id="visitView"/);
   assert.equal((await fetch(base+'/visit.mjs')).status,200);
   assert.equal((await post(base,'/api/visit/ambient',{})).status,400);
-  assert.equal((await post(base,'/api/join',{})).status,404);
+  // Flights run in the same world: the flight menu moves to /fly and joining works.
+  assert.match(await(await fetch(base+'/fly')).text(),/id="join"/);
+  assert.equal((await post(base,'/api/join',{})).status,200);
   assert.equal((await fetch(base+'/api/clock')).status,200);
   const {world}=await(await fetch(base+'/api/health')).json();
-  assert.equal((await post(base,'/api/visit/ambient',{id:'a'.repeat(32),x:world.spawn.x,z:world.spawn.z,seq:-1})).status,200);
+  const first=await post(base,'/api/visit/ambient',{id:'a'.repeat(32),x:world.spawn.x,y:0,z:world.spawn.z,yaw:1,speed:1.4,seq:-1});assert.equal(first.status,200);
+  assert.ok(Array.isArray((await first.json()).peers));
+  // A second walker sees the first by its public id only, near the ground; flights see both.
+  const second=await(await post(base,'/api/visit/ambient',{id:'b'.repeat(32),x:world.spawn.x+5,z:world.spawn.z,seq:-1})).json();
+  assert.equal(second.walkers.length,1);assert.ok(second.walkers[0].id.startsWith('w-')&&!second.walkers[0].id.includes('a'.repeat(8)));assert.equal(second.walkers[0].speed,1.4);
+  const flyer=await(await post(base,'/api/join',{})).json();assert.equal(flyer.walkers.length,2);
  }finally{await stop();rmSync(dir,{recursive:true,force:true});}
 });
