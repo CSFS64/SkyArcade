@@ -1,11 +1,10 @@
 import * as THREE from '/vendor/three.module.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
-import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint} from './village-visual.mjs';
+import {FAMILIES,originalVariant,surfaceUV,materialRepeat,facadeAmbient,mappedTint,kitParts,kitColor} from './village-visual.mjs';
 // A compact library of original architectural artwork: wall, gable/hip roof,
 // glazed inset surrounds, sills and connected wings in shared material batches.
 // kit: the Blender-built house library (scripts/blender/village-kit.py → village-kit.glb), already
 // loaded and parsed. Without it (art inspector, tests, missing file) the procedural houses are used.
-export const KIT_UV_SPAN=64;
 export function makeOriginalVillageArt(surfaces,kit=null){
  const result=new Map(),materials=new Map();
  function mat(key,color){
@@ -21,8 +20,8 @@ export function makeOriginalVillageArt(surfaces,kit=null){
  // Blender kit: per-role materials share the procedural ones (same textures, paint and LWIR roles).
  // Geometry is dequantised to float, UVs unpacked from [0,1] to metres / texture repeat,
  // and the baked AO in the vertex colour is multiplied by the variant's facade/roof tone.
- const logEnd=new THREE.MeshStandardMaterial({color:0xc4ab88,roughness:.95,vertexColors:true});logEnd.userData.thermalRole='wood';
- const frame=new THREE.MeshStandardMaterial({color:0xe2e0d8,roughness:.7,vertexColors:true});frame.userData.thermalRole='wood';
+ // Untextured kit parts (frames, trim, sills, doors, pipes) share one material; their colour is in the vertex colour.
+ const detail=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.78,vertexColors:true,envMapIntensity:.6});detail.userData.thermalRole='wood';
  // Natural (unpainted) logs: the plank photo is dark brown; weathered pine logs are a warm grey-honey.
  let logs=null;
  function logMat(){
@@ -31,42 +30,15 @@ export function makeOriginalVillageArt(surfaces,kit=null){
   logs.userData.repeat=materialRepeat('wood');logs.userData.thermalRole='wood';logs.userData.noPaint=true;return logs;
  }
  function kitAsset(spec){
-  const name='kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound),root=kit?.getObjectByName(name);if(!root)return null;
-  const info=typeof root.userData.kit==='string'?JSON.parse(root.userData.kit):root.userData.kit,f=FAMILIES[spec.family];
-  const roofMat=mat(f.roof,f.roofColor),eave=mat('wood',0x8a7b6c),logs=logMat();
-  const roles={wall:mat(f.wall,f.color),log:logs,roof:roofMat,ridge:roofMat,base:mat('foundation',0xa9a398),sill:mat('',0x9aa0a2),trim:mat('',f.trim),frame,glass,dark,door,
-   shutter:mat('',0x5f7f96),fascia:eave,soffit:eave,boards:eave,chimney:mat('brick',0xaaa096),metal:mat('',0x8d9295),roofsheet:mat('metalRoof',0xaaa9a2),logend:logEnd};
+  const name='kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound),f=FAMILIES[spec.family];
+  const roofMat=mat(f.roof,f.roofColor),eave=mat('wood',0x8a7b6c),tex={wall:mat(f.wall,f.color),log:logMat(),roof:roofMat,ridge:roofMat,base:mat('foundation',0xa9a398),fascia:eave,soffit:eave,boards:eave,chimney:mat('brick',0xaaa096),roofsheet:mat('metalRoof',0xaaa9a2),glass};
+  const plain={trim:f.trim,frame:0xe2e0d8,sill:0x9aa0a2,metal:0x8d9295,shutter:0x5f7f96,logend:0xc4ab88,door:0x665c4e,dark:0x514b43};
   const tone={wall:spec.facadeTone,log:spec.facadeTone,roof:spec.roofTone,ridge:spec.roofTone};
-  const v=new THREE.Vector3(),nm=new THREE.Matrix3();
-  function collect(obj){
-   const out=new Map();
-   obj.traverse(o=>{
-    if(!o.isMesh)return;
-    const role=String(o.material?.name||'').replace(/\.\d+$/,''),m=roles[role];if(!m)throw Error('Unknown kit material '+role+' in '+name);
-    const src=o.geometry.attributes,n=src.position.count,p=new Float32Array(n*3),nn=new Float32Array(n*3),uv=new Float32Array(n*2),c=new Float32Array(n*3),rep=m.userData.repeat||[2,2],t=tone[role]??1;
-    nm.getNormalMatrix(o.matrixWorld);
-    for(let i=0;i<n;i++){
-     v.fromBufferAttribute(src.position,i).applyMatrix4(o.matrixWorld);p[i*3]=v.x;p[i*3+1]=v.y;p[i*3+2]=v.z;
-     v.fromBufferAttribute(src.normal,i).applyMatrix3(nm).normalize();nn[i*3]=v.x;nn[i*3+1]=v.y;nn[i*3+2]=v.z;
-     uv[i*2]=(src.uv.getX(i)-.5)*KIT_UV_SPAN/rep[0];uv[i*2+1]=(src.uv.getY(i)-.5)*KIT_UV_SPAN/rep[1];
-     const a=src.color?src.color.getX(i)*t:t;c[i*3]=c[i*3+1]=c[i*3+2]=a;
-    }
-    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('normal',new THREE.BufferAttribute(nn,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(c,3));
-    if(o.geometry.index)g.setIndex(new THREE.BufferAttribute(Uint32Array.from(o.geometry.index.array),1));
-    (out.get(m)||out.set(m,[]).get(m)).push(g);
-   });
-   return out;
-  }
-  const near=root.getObjectByName(name+'-near'),far=root.getObjectByName(name+'-far');if(!near||!far)return null;
-  const merge=source=>{const out=[];for(const [material,list] of source){const geometry=mergeGeometries(list,false);for(const g of list)g.dispose();if(!geometry)throw Error('Kit merge failed '+name);out.push({geometry,material,matrix:new THREE.Matrix4()});}return out;};
-  const parts=merge(collect(near)),lodParts=merge(collect(far));
-  const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
-  const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
-  for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
-  const fr=info.front;
-  return {id:keyFor(spec.family,spec.index,spec.compound),kit:true,parts,lodParts,size,scale:1,yaw:0,
-   anchors:{front:{x0:fr.x0-mid.x,x1:fr.x1-mid.x,z:fr.z-mid.z,eave:fr.eave-bounds.min.y}},baseRects:info.baseRects.map(r=>({x:r.x-mid.x,z:r.z-mid.z,w:r.w,d:r.d}))};
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:tex[role]}:plain[role]!==undefined?{material:detail,color:kitColor(plain[role])}:null,role=>tone[role]??1);
+  if(!k)return null;
+  return {id:keyFor(spec.family,spec.index,spec.compound),kit:true,scale:1,yaw:0,...k};
  }
+
  function build(spec){
   const f=FAMILIES[spec.family],w=spec.compound?24:11,d=spec.compound?19:8,h=spec.compound?6:5.3;
   const groups=new Map(),farGroups=new Map(),baseRects=[];let front=null;

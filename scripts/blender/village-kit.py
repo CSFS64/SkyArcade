@@ -12,7 +12,7 @@ Coordinates in this file are the game's (Y up, the yard and door on +Z, the stre
 Run:  python3.13 scripts/blender/village-kit.py specs.json out.glb
 (specs.json from scripts/blender/kit-specs.mjs; pip install bpy needs Python 3.13.)
 """
-import json, math, sys
+import json, math, os, sys
 
 import bpy
 
@@ -482,6 +482,7 @@ def to_blender(mesh, name):
             # Metres packed into [0,1] (uv/64+.5) so the exporter's quantiser can store them in 16 bits.
             uv.data[poly.loop_start + k].uv = (f[1][k][0] / UV_SPAN + .5, f[1][k][1] / UV_SPAN + .5)
     for key in mesh.mats:
+        if key not in MATS: MATS[key] = make_material(key)
         me.materials.append(MATS[key])
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
@@ -532,6 +533,27 @@ def weather(ob, spec):
         ca.data[i].color = (c, c, c, 1)
 
 
+def emit(name, M, F, rects, front, spec, ground):
+    """Blender objects for one asset: bake, weather, centre on its bounds, record footprints and anchors."""
+    import mathutils
+    near, far = to_blender(M, name + '-near'), to_blender(F, name + '-far')
+    for ob in (near, far):
+        bake(ob, ground)
+        weather(ob, spec)
+        ob.hide_render = True  # baked: no longer an occluder for the next asset
+    xs = [p[0] for p in M.verts]; zs = [p[2] for p in M.verts]
+    mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+    for ob in (near, far):
+        ob.data.transform(mathutils.Matrix.Translation((-mx, mz, 0)))
+    root = bpy.data.objects.new(name, None)
+    bpy.context.scene.collection.objects.link(root)
+    near.parent = root; far.parent = root
+    info = {'baseRects': [{'x': r['x'] - mx, 'z': r['z'] - mz, 'w': r['w'], 'd': r['d']} for r in rects], 'triangles': sum(len(q[0]) - 2 for q in M.faces)}
+    if front: info['front'] = {'x0': front['x0'] - mx, 'x1': front['x1'] - mx, 'z': front['z'] - mz, 'eave': front['eave']}
+    root['kit'] = json.dumps(info)
+    print(name, 'near tris', info['triangles'], 'far', sum(len(q[0]) - 2 for q in F.faces), flush=True)
+
+
 def main():
     data = json.load(open(SPECS))
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -543,7 +565,7 @@ def main():
     world.light_settings.distance = 1.6
     global MATS
     MATS = {k: make_material(k) for k in ROLES}
-    bpy.ops.mesh.primitive_plane_add(size=80, location=(0, 0, -.002))
+    bpy.ops.mesh.primitive_plane_add(size=240, location=(0, 0, -.002))
     ground = bpy.context.object
     extras = {}
     import os
@@ -553,31 +575,21 @@ def main():
         fam = data['families'][spec['family']]
         h = House(spec, fam).build()
         name = 'kit-%d-%d-%d' % (spec['family'], spec['index'], int(spec['compound']))
-        near, far = to_blender(h.M, name + '-near'), to_blender(h.F, name + '-far')
-        for ob in (near, far):
-            bake(ob, ground)
-            weather(ob, spec)
-            ob.hide_render = True  # baked: no longer an occluder for the next variant
-        xs = [p[0] for p in h.M.verts]; zs = [p[2] for p in h.M.verts]
-        mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
-        for ob in (near, far):
-            ob.data.transform(__import__('mathutils').Matrix.Translation((-mx, mz, 0)))
         rects = []
         for r in h.baseRects:
             if r.get('kind') == 'porch':
                 o, U, N = r['o'], r['U'], r['N']
                 c = add(add(o, mul(U, r['u'])), mul(N, r['d']))
                 horiz = abs(U[0]) > .5
-                rects.append({'x': c[0] - mx, 'z': c[2] - mz, 'w': r['w'] if horiz else r['dd'], 'd': r['dd'] if horiz else r['w']})
+                rects.append({'x': c[0], 'z': c[2], 'w': r['w'] if horiz else r['dd'], 'd': r['dd'] if horiz else r['w']})
             else:
-                rects.append({**r, 'x': r['x'] - mx, 'z': r['z'] - mz})
-        f = h.front
-        root = bpy.data.objects.new(name, None)
-        sc.collection.objects.link(root)
-        near.parent = root; far.parent = root
-        root['kit'] = json.dumps({'baseRects': rects, 'front': {'x0': f['x0'] - mx, 'x1': f['x1'] - mx, 'z': f['z'] - mz, 'eave': f['eave']},
-                                  'triangles': sum(len(q[0]) - 2 for q in h.M.faces)})
-        print(name, 'near tris', sum(len(q[0]) - 2 for q in h.M.faces), 'far', sum(len(q[0]) - 2 for q in h.F.faces), flush=True)
+                rects.append(r)
+        emit(name, h.M, h.F, rects, h.front, spec, ground)
+    exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settlement-kit.py')).read(), globals())
+    for a in data.get('settlement', []):
+        if a['id'] not in SETTLEMENT_BUILDERS or (only and a['id'] not in only.split(',')): continue
+        B = SETTLEMENT_BUILDERS[a['id']](a)
+        emit('sk-' + a['id'], B.M, B.F, B.rects, B.front, {'plinth': .5}, ground)
     bpy.data.objects.remove(ground)
     bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_yup=True, export_apply=False,
                               export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_materials='EXPORT', export_image_format='NONE',

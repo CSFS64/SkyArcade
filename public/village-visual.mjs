@@ -17,10 +17,11 @@ export function originalVariant(family,index,compound=false){
   plinth:.34+.3*r(13),veranda:!compound&&r(14)>.4,aerial:r(15)>.5,gutters:r(16)>.3,boards:r(17)>.25};
 }
 // Assign style coherently in each decorative scene, retaining imported art as a mix.
-export function selectVisual(family,home,seed){
+// all: the Blender kit is loaded, so every house uses an original variant (no licensed low-poly houses).
+export function selectVisual(family,home,seed,all=false){
  if(home.kind!=='house')return null;
  const r=artNoise(seed,Math.round(home.roof*100000)+31);
- if(r<.32)return null;
+ if(r<.32&&!all)return null;
  const index=Math.min(5,Math.floor(artNoise(seed,Math.round(home.roof*100000)+53)*6));
  // Two wall materials per village: most houses follow the tile's family, the rest another one.
  const other=artNoise(seed,Math.round(home.roof*100000)+71)<.4,f=other?(family+1+Math.floor(artNoise(seed,Math.round(home.roof*100000)+73)*3))%FAMILIES.length:family;
@@ -87,3 +88,46 @@ export function mapReference(key){
  const c=ART_MAP_MEDIANS[key]||[128,128,128];
  return c.map(v=>srgbToLinear(v/255)).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
 }
+
+// Blender kit (scripts/blender/village-kit.py): one kit node with '<name>-near' and '<name>-far' children.
+// Geometry is dequantised to float and merged per material; UVs are unpacked from [0,1] to metres / repeat;
+// the baked AO in the vertex colour is multiplied by toneFor(role) and, for untextured detail roles, by the
+// role's linear colour (so many small parts share one vertex-coloured material).
+// roleFor(role) → {material, color:[r,g,b]|null}. THREE and mergeGeometries are passed in (pure module).
+export const KIT_UV_SPAN=64;
+export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
+ const node=root?.getObjectByName(name),near=node?.getObjectByName(name+'-near'),far=node?.getObjectByName(name+'-far');
+ if(!node||!near||!far)return null;
+ const info=typeof node.userData.kit==='string'?JSON.parse(node.userData.kit):node.userData.kit||{};
+ const v=new THREE.Vector3(),nm=new THREE.Matrix3();
+ function collect(obj){
+  const out=new Map();
+  obj.traverse(o=>{
+   if(!o.isMesh)return;
+   const role=String(o.material?.name||'').replace(/\.\d+$/,''),r=roleFor(role);if(!r)throw Error('Unknown kit material '+role+' in '+name);
+   const m=r.material,src=o.geometry.attributes,n=src.position.count,p=new Float32Array(n*3),nn=new Float32Array(n*3),uv=new Float32Array(n*2),c=new Float32Array(n*3);
+   const rep=m.userData.repeat||[2,2],t=toneFor(role),rgb=r.color||[1,1,1];
+   nm.getNormalMatrix(o.matrixWorld);
+   for(let i=0;i<n;i++){
+    v.fromBufferAttribute(src.position,i).applyMatrix4(o.matrixWorld);p[i*3]=v.x;p[i*3+1]=v.y;p[i*3+2]=v.z;
+    v.fromBufferAttribute(src.normal,i).applyMatrix3(nm).normalize();nn[i*3]=v.x;nn[i*3+1]=v.y;nn[i*3+2]=v.z;
+    uv[i*2]=(src.uv.getX(i)-.5)*KIT_UV_SPAN/rep[0];uv[i*2+1]=(src.uv.getY(i)-.5)*KIT_UV_SPAN/rep[1];
+    const a=(src.color?src.color.getX(i):1)*t;c[i*3]=a*rgb[0];c[i*3+1]=a*rgb[1];c[i*3+2]=a*rgb[2];
+   }
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('normal',new THREE.BufferAttribute(nn,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(c,3));
+   const index=o.geometry.index?Uint32Array.from(o.geometry.index.array):Uint32Array.from({length:n},(_,i)=>i);g.setIndex(new THREE.BufferAttribute(index,1));
+   (out.get(m)||out.set(m,[]).get(m)).push(g);
+  });
+  return out;
+ }
+ const merge=source=>{const out=[];for(const [material,list] of source){const geometry=mergeGeometries(list,false);for(const g of list)g.dispose();if(!geometry)throw Error('Kit merge failed '+name);out.push({geometry,material,matrix:new THREE.Matrix4()});}return out;};
+ const parts=merge(collect(near)),lodParts=merge(collect(far));
+ const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
+ const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
+ for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
+ const shift=r=>({x:r.x-mid.x,z:r.z-mid.z,w:r.w,d:r.d}),fr=info.front;
+ return {parts,lodParts,size,baseRects:(info.baseRects||[]).map(shift),
+  anchors:fr?{front:{x0:fr.x0-mid.x,x1:fr.x1-mid.x,z:fr.z-mid.z,eave:fr.eave-bounds.min.y}}:undefined};
+}
+// Linear colour of an sRGB hex, for kit detail roles.
+export function kitColor(hex){return [(hex>>16)&255,(hex>>8)&255,hex&255].map(v=>srgbToLinear(v/255));}

@@ -143,7 +143,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
  // The gravel photo is orange-brown; roadside gravel here is grey crushed stone (linear multiplier).
  if(surfaces.gravel)roadMats.gravel.color.setRGB(.85,1.5,2.3);
- const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces,buildingArt.villageKit||null),_kitFreed=(()=>{buildingArt.villageKit?.traverse(o=>o.geometry?.dispose());buildingArt.villageKit=null;})(),settlementArt=makeSettlementArt(surfaces);
+ const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces,buildingArt.villageKit||null),settlementArt=makeSettlementArt(surfaces,buildingArt.villageKit||null),allKit=!!buildingArt.villageKit,_kitFreed=(()=>{buildingArt.villageKit?.traverse(o=>o.geometry?.dispose());buildingArt.villageKit=null;})();
  for(const [id,a] of settlementArt.assets)assets.set(id,a);
  const generatedArt=()=>[...originalArt.assets.values(),...settlementArt.assets.values()];
  // LWIR surface classes for footings, trim and roads.
@@ -322,7 +322,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    const out=makeProxyBuffers(),ox=(t.x+.5)*world.tileSize,oz=(t.z+.5)*world.tileSize;
    for(const a of v.homes){
     if(a.kind==='outbuilding')continue;
-    const spec=selectVisual(family,a,world.seed),asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)continue;
+    const spec=selectVisual(family,a,world.seed,allKit),asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)continue;
     const authored=SETTLEMENT_PROXIES[a.assetId],colors=authored||(spec?{wall:FAMILIES[spec.family].color,roof:FAMILIES[spec.family].roofColor}:LICENSED_PROXY[a.assetId]||{wall:0xb0a898,roof:0x6e6a66});
     const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale,f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);
     const y=a.assetId==='farm-house'||spec?.wing?f.center-.1:f.high-.07;
@@ -336,7 +336,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    scene.add(group);chunks.set(key,group);return;
   }
   const placed=new Map();
-  for(const a of v.homes){const spec=selectVisual(family,a,world.seed);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);placed.set(a,{asset,y});
+  for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);placed.set(a,{asset,y});
    if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
     for(const r of asset.baseRects){const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform),offset=skirts.vertices.length/3;
