@@ -61,9 +61,51 @@ export function makeVisualLighting(scene,camera,renderer){
 // Linear HDR scene output, with contact occlusion from the actual scene depth.
 // One full-resolution scene pass (no separate geometry/normal pre-pass).
 // The final pass applies tone mapping and display conversion exactly once.
+// Two-scale ambient occlusion at half resolution (depth only, normals from depth): a short range for
+// contact (objects meeting the ground, fence feet, wall bases, grass roots) and a medium range (eaves,
+// corners, under trees). 16 samples, per-pixel rotation; blurred edge-aware when composited.
+export const AO_FRAGMENT = `
+ uniform sampler2D sceneDepth;
+ uniform vec2 resolution;
+ uniform mat4 inverseProjection;
+ uniform mat4 projection;
+ varying vec2 screenUV;
+ vec3 viewPosition(vec2 uv,float d){vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);return v.xyz/v.w;}
+ void main(){
+   float depth=texture2D(sceneDepth,screenUV).r;
+   if(depth>=.999999){gl_FragColor=vec4(1.0);return;}
+   vec3 P=viewPosition(screenUV,depth);float range=length(P);
+   if(range>650.0){gl_FragColor=vec4(1.0);return;}
+   vec2 texel=1.0/resolution;
+   // Normal from the smaller of the two one-sided depth differences (stable at silhouettes).
+   vec3 pr=viewPosition(screenUV+vec2(texel.x,0.),texture2D(sceneDepth,screenUV+vec2(texel.x,0.)).r)-P,pl=P-viewPosition(screenUV-vec2(texel.x,0.),texture2D(sceneDepth,screenUV-vec2(texel.x,0.)).r);
+   vec3 pu=viewPosition(screenUV+vec2(0.,texel.y),texture2D(sceneDepth,screenUV+vec2(0.,texel.y)).r)-P,pd=P-viewPosition(screenUV-vec2(0.,texel.y),texture2D(sceneDepth,screenUV-vec2(0.,texel.y)).r);
+   vec3 N=normalize(cross(length(pr)<length(pl)?pr:pl,length(pu)<length(pd)?pu:pd));if(dot(N,-P)<0.0)N=-N;
+   float z=max(.5,-P.z),scale=resolution.y*projection[1][1]*.5/z;
+   float noise=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+   float occ=0.0,weight=0.0;
+   for(int i=0;i<16;i++){
+     float fi=float(i);bool nearSet=i<8;
+     float radius=nearSet?.7:3.2;
+     float ring=sqrt((mod(fi,8.0)+.5)/8.0);
+     float angle=(fi*2.39996323)+noise*6.2831853;
+     float px=clamp(radius*ring*scale,1.5,90.0);
+     vec2 q=screenUV+vec2(cos(angle),sin(angle))*px*texel;
+     if(q.x<=0.0||q.y<=0.0||q.x>=1.0||q.y>=1.0)continue;
+     float d=texture2D(sceneDepth,q).r;if(d>=.999999){weight+=1.0;continue;}
+     vec3 delta=viewPosition(q,d)-P;float dist=length(delta);
+     float h=max(0.0,dot(N,delta)/max(dist,1e-4)-.06);
+     float fall=1.0-smoothstep(radius*.6,radius*1.5,dist);
+     occ+=h*fall*(nearSet?1.25:1.0);weight+=1.0;
+   }
+   float ao=1.0-clamp(occ/max(weight,1.0)*1.9,0.0,.82);
+   ao=mix(1.0,ao,1.0-smoothstep(380.0,650.0,range));
+   gl_FragColor=vec4(ao,ao,ao,1.0);
+ }`;
 export const CONTACT_FRAGMENT = `
  uniform sampler2D sceneColor;
  uniform sampler2D sceneDepth;
+ uniform sampler2D aoTexture;
  uniform vec2 resolution;
  uniform mat4 inverseProjection;
  uniform float occlusionEnabled;
@@ -122,10 +164,14 @@ export const CONTACT_FRAGMENT = `
        if(bounceEnabled>.5&&horizon>.015){float weight=horizon*falloff;vec3 incoming=texture2D(sceneColor,q).rgb;bounce+=min(incoming,vec3(2.0))*weight;bounceWeight+=weight;}
      }
      float fade=1.0-smoothstep(420.0,1100.0,range);
-     float contact=clamp(occ/12.0*2.1,0.0,.48)*fade*discontinuity;
-     // A restrained contact term, not global exposure or saturation.
-     color*=1.0-contact*occlusionEnabled;
      if(bounceEnabled>.5){vec3 incident=bounce/max(.10,bounceWeight);vec3 receiver=clamp(color*2.0,vec3(.03),vec3(.85));color+=incident*receiver*min(.22,bounceWeight/12.0*.65)*fade*discontinuity;}
+   }
+   if(occlusionEnabled>.5&&depth<.999999){
+     // Edge-aware 3x3 blur of the half-resolution AO (weights fall off with view-depth difference).
+     vec2 st=2.0/resolution;float zc=length(P),sum=0.0,wsum=0.0;
+     for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j))*st;float dz=abs(length(viewPosition(screenUV+o,texture2D(sceneDepth,screenUV+o).r))-zc);
+       float w=exp(-dz*dz/(.0016*zc*zc+.01))*(i==0&&j==0?2.0:1.0);sum+=texture2D(aoTexture,screenUV+o).r*w;wsum+=w;}
+     color*=sum/max(wsum,1e-4);
    }
    if(gradeEnabled>.5){
      if(gradeSharpness>0.001 || gradeSoftness>0.001){
@@ -174,7 +220,13 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
  catch(e){console.warn('Linear HDR unavailable; using direct rendering',e);target.dispose();return fallback;}
  finally{renderer.setRenderTarget(prior);}
  const passScene=new THREE.Scene(),passCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
- const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:opts.get('ao')==='0'?0:1},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
+ // Ambient occlusion: ?ao=0 or a saved preference turns it off (sceneOutput.setOcclusion persists it).
+ let aoPref=null;try{aoPref=localStorage.getItem('skyarcade.ao');}catch{}
+ const aoOn=opts.get('ao')==='0'?0:opts.get('ao')==='1'?1:aoPref==='0'?0:1;
+ const aoTarget=new THREE.WebGLRenderTarget(Math.max(1,size.x>>1),Math.max(1,size.y>>1),{type:THREE.UnsignedByteType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false});
+ const aoUniforms={sceneDepth:{value:target.depthTexture},resolution:{value:new THREE.Vector2(Math.max(1,size.x>>1),Math.max(1,size.y>>1))},inverseProjection:{value:new THREE.Matrix4()},projection:{value:new THREE.Matrix4()}};
+ const aoScene=new THREE.Scene(),aoQuad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:aoUniforms,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:AO_FRAGMENT}));aoQuad.frustumCulled=false;aoScene.add(aoQuad);
+ const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},aoTexture:{value:aoTarget.texture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
  Object.assign(uniforms,{gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0}});
  const material=new THREE.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,toneMapped:true,
   vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
@@ -185,7 +237,7 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
    if(!on){thermalOn=false;return true;}
    try{thermalOut??=makeThermalOutput(renderer,timed);}catch(e){console.warn('Thermal output unavailable',e);thermalOut=null;return false;}
    thermalOut.reset(air);thermalOn=true;return true;
-  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
+  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,get occlusion(){return !!uniforms.occlusionEnabled.value;},setOcclusion(on){uniforms.occlusionEnabled.value=on?1:0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
    uniforms.gradeEnabled.value=s.enabled?1:0;
    uniforms.gradeExposure.value=s.exposure;uniforms.gradeContrast.value=s.contrast;
    uniforms.gradeSaturation.value=s.saturation;uniforms.gradeWarmth.value=s.warmth;
@@ -196,6 +248,9 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
    renderer.getDrawingBufferSize(size);if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y);uniforms.resolution.value.copy(size);
    uniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);
    renderer.setRenderTarget(target);try{timed('scenePass',()=>renderer.render(scene,camera));Object.assign(stats,renderer.info.render);}finally{renderer.setRenderTarget(null);}
+   if(uniforms.occlusionEnabled.value){const w=Math.max(1,size.x>>1),h=Math.max(1,size.y>>1);if(aoTarget.width!==w||aoTarget.height!==h)aoTarget.setSize(w,h);aoUniforms.resolution.value.set(w,h);
+    aoUniforms.inverseProjection.value.copy(camera.projectionMatrixInverse);aoUniforms.projection.value.copy(camera.projectionMatrix);
+    renderer.setRenderTarget(aoTarget);try{timed('aoPass',()=>renderer.render(aoScene,passCamera));}finally{renderer.setRenderTarget(null);}}
    timed('hdrPass',()=>renderer.render(passScene,passCamera));
  }};
 }
