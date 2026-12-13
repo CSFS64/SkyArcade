@@ -10,7 +10,7 @@ import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
 import {makeProxyBuffers,appendProxy,boundsProxy} from './building-proxy.mjs';
 import {villageLife,houseLinks,LIFE_TILES} from './village-life.mjs';
-import {picketPixels,chainPixels,leafyPixels,cornPixels} from './life-textures.mjs';
+import {picketPixels,chainPixels,leafyPixels,cornPixels,slabPixels,paverPixels} from './life-textures.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
 import { villageForTile, fieldAt, surfaceAt, hash, nearGroundHeight, villageRoadType, footingHeights, scenicRoadPaths } from './countryside-layout.mjs';
@@ -157,6 +157,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   concrete:new THREE.MeshStandardMaterial({color:0xffffff,map:scaled(surfaces.concrete,LIFE_TILES.concrete,[2,2]),vertexColors:true,roughness:.95}),
   wood:new THREE.MeshStandardMaterial({color:0xffffff,map:scaled(surfaces.wood,LIFE_TILES.wood,[2,1.5]),normalMap:scaled(surfaces.woodNormal,LIFE_TILES.wood,[2,1.5]),vertexColors:true,roughness:.92,side:THREE.DoubleSide}),
   wire:new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,metalness:.2,roughness:.6}),
+  slab:new THREE.MeshStandardMaterial({color:0xffffff,map:dataTex(slabPixels()),roughness:.92,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
+  paver:new THREE.MeshStandardMaterial({color:0xffffff,map:dataTex(paverPixels()),roughness:.9,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
   // Street lamp lenses: grey by day, glowing sodium-white at night.
   lamp:new THREE.MeshStandardMaterial({color:0x9a9c9e,emissive:0xffc98a,emissiveIntensity:7,roughness:.3})
  };
@@ -169,7 +171,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   fragmentShader:'uniform float lampNight,thermalOn;varying vec2 vUv;void main(){float r=length(vUv-.5)*2.;float a=pow(max(0.,1.-r),2.2)*lampNight*(1.-thermalOn);gl_FragColor=vec4(vec3(1.,.72,.40)*a*1.15,1.);}'});
  poolMat.userData.noThermal=true;
  lifeMats.lamp.userData.thermalClass=THERMAL_CLASS.ELECTRONICS;
- for(const [k,m] of Object.entries(lifeMats)){if(k==='lamp')continue;m.userData.thermalClass=k==='concrete'?THERMAL_CLASS.CONCRETE:k==='sheet'||k==='metal'||k==='chain'||k==='wire'?THERMAL_CLASS.ROOF:THERMAL_CLASS.WALL;if(k==='sheet'||k==='metal'||k==='wire')m.userData.thermalMetalEps=.3;}
+ for(const [k,m] of Object.entries(lifeMats)){if(k==='lamp')continue;m.userData.thermalClass=k==='concrete'||k==='slab'||k==='paver'?THERMAL_CLASS.CONCRETE:k==='sheet'||k==='metal'||k==='chain'||k==='wire'?THERMAL_CLASS.ROOF:THERMAL_CLASS.WALL;if(k==='sheet'||k==='metal'||k==='wire')m.userData.thermalMetalEps=.3;}
  // Paint multipliers (linear): whitewash, pale blue, mint, ochre, pink, light grey, sky blue; roofs: slate, green, red-brown, blue, brown.
  const WALL_PAINT=[[1,1,1],[1,1,1],[.74,.86,1.06],[.82,.98,.86],[1.05,.93,.68],[1.04,.86,.82],[.9,.9,.88],[.7,.82,1.02]];
  const ROOF_PAINT=[[1,1,1],[1,1,1],[.5,.78,.55],[.95,.52,.42],[.55,.66,.98],[.78,.62,.5],[.85,.86,.88]];

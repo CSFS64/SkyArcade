@@ -8,9 +8,9 @@ import {isHomestead,SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
 import {BUILDING_ASSETS} from './building-assets.mjs';
 
 const linear=hex=>[(hex>>16)&255,(hex>>8)&255,hex&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
-export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp']);
+export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp','slab','paver']);
 // Texture tile sizes in metres (u along, v up) used by the materials' maps.
-export const LIFE_TILES=Object.freeze({picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
+export const LIFE_TILES=Object.freeze({slab:[1,1],paver:[1,1],picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
 const PICKET_PAINT=[0x4f7a45,0x3f6a96,0x8a5a36,0xb9b3a4,0x9a4535,0xe0dccd,0x5c8f8a,0xc2b07a];
 const SHEET_PAINT=[0x6e4330,0x35603f,0x35577f,0x7c3128,0xa3a8a6,0x5b5d5f];
 const GAS=0xd8b21e;
@@ -247,14 +247,29 @@ export function villageLife(world,v,opts={}){
  const catalog=id=>SETTLEMENT_BY_ID[id]||BUILDING_ASSETS.find(a=>a.id===id);
  // Model frame of a building: P(lx,lz) like Object3D rotation.y = angle; front of the panel blocks at -z.
  const frame=h=>{const c=Math.cos(h.angle),s=Math.sin(h.angle);return {c,s,P:(lx,lz)=>({x:h.x+c*lx+s*lz,z:h.z-s*lx+c*lz}),yaw:h.angle};};
- // Pavement with kerbs along a town's main street (both sides), interrupted at cross streets.
- if(town){const main=v.rows.find(r=>r.main);
-  for(const s of [-1,1])for(let u=main.start+4;u<main.end-4;u+=6){
-   if(v.crossSpans.some(c=>Math.abs(c.u-u)<6&&c.lo<=1&&c.hi>=-1))continue;
-   const a=at(main,u,1.6,s),b=at(main,u+6,1.6,s);strip('concrete',a.x,a.z,b.x,b.z,2.2,0xaaa69c);
-   const k0=at(main,u,.08,s),k1=at(main,u+6,.08,s),yaw=-Math.atan2(k1.z-k0.z,k1.x-k0.x),mx=(k0.x+k1.x)/2,mz=(k0.z+k1.z)/2;box('concrete',mx,ground(mx,mz)-.05,mz,6.02,.2,.16,yaw,0xc9c5bb);
+ // Pavements of concrete slabs with kerbs that follow the ground: both sides of a town's main street and
+ // panel-block street, the centre stretch of a large village's main street (one side). Gaps at cross streets.
+ // Every corner sits on the terrain; the kerb is a ribbon, not a horizontal box.
+ function pavement(row,s,u0,u1,d0,d1){
+  for(let u=u0;u<u1;u+=2){
+   const ue=Math.min(u1,u+2);if(v.crossSpans.some(c=>c.u>u-4&&c.u<ue+4&&c.lo<=row.offset+1&&c.hi>=row.offset-1))continue;
+   const P=(uu,d,h)=>{const q=at(row,uu,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
+   const a=P(u,d0,.08),b=P(ue,d0,.08),c=P(ue,d1,.07),dd=P(u,d1,.07),col=[1,1,1],len=ue-u,wid=d1-d0;
+   quad('slab',a,b,c,dd,[0,1,0],[u,0],[u+len,0],[u+len,wid],[u,wid],col);
+   // Kerb: top and the face toward the road, from just below the ground to 15 cm.
+   const k0=P(u,d0-.16,.16),k1=P(ue,d0-.16,.16),t0=P(u,d0,.16),t1=P(ue,d0,.16),f0=P(u,d0-.16,-.06),f1=P(ue,d0-.16,-.06),kc=[.78,.76,.72];
+   quad('concrete',k0,k1,t1,t0,[0,1,0],[0,0],[len/2,0],[len/2,.08],[0,.08],kc);
+   const nx=(k0[0]-t0[0])/.16,nz=(k0[2]-t0[2])/.16;quad('concrete',f0,f1,k1,k0,[nx,0,nz],[0,0],[len/2,0],[len/2,.11],[0,.11],kc);
   }
  }
+ {const main=v.rows.find(r=>r.main);
+  if(town){for(const s of [-1,1])pavement(main,s,main.start+4,main.end-4,.2,2.4);const micro=v.rows.find(r=>r.role==='micro');if(micro)for(const s of [-1,1])pavement(micro,s,micro.start+2,micro.end-2,.2,2.0);}
+  else if(v.type==='large'&&Number.isFinite(v.centreU)){const s=H(v.x,v.z,140)<.5?-1:1;pavement(main,s,Math.max(main.start+4,v.centreU-190),Math.min(main.end-4,v.centreU+190),.2,1.8);}
+ }
+ // Forecourts of public buildings and the church: paving stones from the road to the entrance.
+ for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side,w=Math.min(lot.houseWidth+4,lot.width-1),d1=Math.max(1,lot.setback-.15);
+  for(let u=lot.u-w/2;u<lot.u+w/2-.01;u+=2)for(let d=0;d<d1-.01;d+=2){const ue=Math.min(lot.u+w/2,u+2),de=Math.min(d1,d+2),P=(uu,dd)=>{const q=at(row,uu,dd,s);return [q.x,ground(q.x,q.z)+.06,q.z];};
+   quad('paver',P(u,d),P(ue,d),P(ue,de),P(u,de),[0,1,0],[u,d],[ue,d],[ue,de],[u,de],[1,1,1]);}}
  for(const h of v.homes){
   if(h.kind!=='apartment')continue;
   const spec=catalog(h.assetId);if(!spec)continue;

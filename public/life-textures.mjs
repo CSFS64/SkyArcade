@@ -43,3 +43,25 @@ export function cornPixels(W=64,H=128){
  for(let i=0;i<px.length;i+=4)if(!px[i+3]){px[i]=90;px[i+1]=128;px[i+2]=56;}
  return {data:px,width:W,height:H};
 }
+// Pavements: one metre of 0.5 m concrete slabs with seams, chipped corners and tone per slab.
+export function slabPixels(W=128,H=128){
+ const px=new Uint8Array(W*H*4),n=2;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const i=(y*W+x)*4,sx=Math.floor(x/(W/n)),sy=Math.floor(y/(H/n)),fx=x%(W/n),fy=y%(H/n),edge=Math.min(fx,fy,W/n-1-fx,H/n-1-fy);
+  const tone=.86+.16*rnd(sx,sy,3),grain=.93+.12*rnd(x,y,4)+.04*Math.sin(x*.7+y*.3);
+  let c=180*tone*grain;if(edge<1.2)c*=.52;else if(edge<2.4)c*=.82;
+  if(rnd(sx*7+Math.floor(fx/9),sy*5+Math.floor(fy/9),6)<.025)c*=.78;
+  px[i]=Math.min(255,c*1.02);px[i+1]=Math.min(255,c);px[i+2]=Math.min(255,c*.95);px[i+3]=255;
+ }
+ return {data:px,width:W,height:H};
+}
+// Paving stones (one metre): staggered 20 x 10 cm blocks in two greys and a red-brown.
+export function paverPixels(W=128,H=128){
+ const px=new Uint8Array(W*H*4),bw=W/5,bh=H/10;
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const i=(y*W+x)*4,row=Math.floor(y/bh),off=(row%2)*bw/2,bx=Math.floor((x+off)/bw),fx=(x+off)%bw,fy=y%bh,edge=Math.min(fx,fy,bw-1-fx,bh-1-fy);
+  const k=rnd(bx,row,8),base=k<.12?[150,92,78]:k<.55?[170,166,158]:[140,138,132],g=.9+.14*rnd(x,y,9);
+  const m=edge<1?.55:edge<2?.85:1;for(let c=0;c<3;c++)px[i+c]=Math.min(255,base[c]*g*m);px[i+3]=255;
+ }
+ return {data:px,width:W,height:H};
+}
