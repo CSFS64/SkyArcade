@@ -1,9 +1,11 @@
 import {mapBounds,validDraft,budgetedResolution} from './ground-map.mjs';
 import {contains} from './world-pack.mjs';
+import {headingVector,rayToEdge,cameraEdges,mapName,distanceLabel,coordinateLabel} from './ground-overlay.mjs';
 const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d');
 let world,bounds,raster=null,center={x:0,z:0},zoom=1,baseScale=1,points=[],drawing=false,telemetry=null,token=null,busy=false,drag=null,frame=0,worker,workerReady=false,request=null,following=true,firstFix=false;
 let mapMessage='加载地图…',linkMessage='',tiles=new Map(),images=new Map(),failed=new Set(),bytes=0,touch=0;
 const CACHE_LIMIT=96*1024*1024;
+let trail=null;
 const W=()=>cv.clientWidth,H=()=>cv.clientHeight,scale=()=>baseScale*zoom,dpr=()=>Math.min(2,devicePixelRatio||1);
 const screen=(x,z)=>({x:(x-center.x)*scale()+W()/2,y:(z-center.z)*scale()+H()/2});
 const local=(x,y)=>({x:center.x+(x-W()/2)/scale(),z:center.z+(y-H()/2)/scale()});
@@ -62,12 +64,61 @@ function drawRoute(){
  for(const [i,p] of points.entries()){const q=screen(p.x,p.z);ctx.beginPath();ctx.arc(q.x,q.y,7,0,Math.PI*2);ctx.fillStyle='#ffca55';ctx.strokeStyle='#28291c';ctx.lineWidth=1.5;ctx.stroke();ctx.fill();ctx.fillStyle='#19221e';ctx.font='bold 10px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),q.x,q.y+.5);}
  ctx.textAlign='start';ctx.textBaseline='alphabetic';
 }
-function drawAircraft(){
- if(telemetry?.station){const p=screen(telemetry.station.x,telemetry.station.z);ctx.beginPath();ctx.arc(p.x,p.y,6,0,Math.PI*2);ctx.fillStyle='#27383a';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();ctx.font='bold 8px system-ui';ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('H',p.x,p.y+.5);ctx.textAlign='start';ctx.textBaseline='alphabetic';}
- const p=telemetry?.state;if(!p)return;const q=screen(p.x,p.z);
+// Keep labels upright, compact and legible over the aerial imagery.
+function mapLabel(text,x,y,color='#e9f7f9'){
+ ctx.save();ctx.font='600 10px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+ const w=ctx.measureText(text).width+8;ctx.fillStyle='#101b20de';ctx.fillRect(x-w/2,y-7,w,14);
+ ctx.fillStyle=color;ctx.fillText(text,x,y+.2);ctx.restore();
+}
+function segment(a,b,color,width=1,dash=[]){
+ ctx.save();ctx.setLineDash(dash);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap='butt';ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.restore();
+}
+function drawOwnGuides(){
+ const p=telemetry?.state;if(!p)return;
+ const q=screen(p.x,p.z);
+ if(trail?.points.length){
+  const pts=trail.points;path(pts);ctx.lineTo(q.x,q.y);
+  ctx.strokeStyle='#142c2dc9';ctx.lineWidth=3;ctx.stroke();ctx.strokeStyle='#4cbca9';ctx.lineWidth=1.5;ctx.stroke();
+ }
+ if(telemetry.station){
+  const a=screen(telemetry.station.x,telemetry.station.z);
+  segment(a,q,'#142228cc',3,[6,5]);segment(a,q,'#f1f6ef',1.15,[6,5]);
+  // Place the distance label on the visible portion of the station line.
+  const dx=q.x-a.x,dy=q.y-a.y,l=Math.hypot(dx,dy);
+  if(l>18&&Number.isFinite(telemetry.distance)){
+   const dir={x:dx/l,y:dy/l},forward=rayToEdge(a,dir,W(),H()),back=rayToEdge(q,{x:-dir.x,y:-dir.y},W(),H());
+   if(forward&&back){
+    const f=Math.max(0,Math.min(l,(forward.x-a.x)*dir.x+(forward.y-a.y)*dir.y));
+    const b=Math.max(0,Math.min(l,(back.x-a.x)*dir.x+(back.y-a.y)*dir.y));
+    if(f-b>18){const mid=(f+b)/2;mapLabel(distanceLabel(telemetry.distance),a.x+dir.x*mid,a.y+dir.y*mid-9);}
+   }
+  }
+  ctx.beginPath();ctx.arc(a.x,a.y,6,0,Math.PI*2);ctx.fillStyle='#27383a';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();
+  ctx.save();ctx.font='bold 8px system-ui';ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('H',a.x,a.y+.5);ctx.restore();
+ }
+ if(telemetry.status==='ended')return;
+ const dir=headingVector(Number.isFinite(p.heading)?p.heading:0);
+ const edge=rayToEdge(q,dir,W(),H());
+ if(edge){segment(q,edge,'#10262bb0',3);segment(q,edge,'#8cecff',1.35);}
+ // Finite view boundaries; their angle comes from the actual simulated camera attitude.
+ const reach=Math.min(200,Math.max(38,Math.min(W(),H())*.36));
+ for(const v of cameraEdges(p,telemetry.horizontalFov)){
+  const end={x:q.x+v.x*reach,y:q.y+v.y*reach};
+  segment(q,end,'#10262b99',2.5);segment(q,end,'#a9e4e3d9',1.1);
+ }
+}
+function aircraftMarker(p,own=false,ended=false){
+ if(!p||![p.x,p.z].every(Number.isFinite))return;
+ const q=screen(p.x,p.z);if(q.x< -105||q.x>W()+105||q.y< -40||q.y>H()+40)return;
  ctx.save();ctx.translate(q.x,q.y);ctx.rotate(Number.isFinite(p.heading)?p.heading:0);
- // Fixed-wing silhouette, nose pointing toward the reported heading. Screen-sized at any zoom.
- ctx.beginPath();ctx.moveTo(0,-13);ctx.lineTo(2,-8);ctx.lineTo(2,-3);ctx.lineTo(12,2);ctx.lineTo(12,5);ctx.lineTo(2,3);ctx.lineTo(1.7,9);ctx.lineTo(5,11);ctx.lineTo(5,13);ctx.lineTo(0,11.5);ctx.lineTo(-5,13);ctx.lineTo(-5,11);ctx.lineTo(-1.7,9);ctx.lineTo(-2,3);ctx.lineTo(-12,5);ctx.lineTo(-12,2);ctx.lineTo(-2,-3);ctx.lineTo(-2,-8);ctx.closePath();ctx.lineJoin='round';ctx.lineWidth=2.8;ctx.strokeStyle='#122129';ctx.stroke();ctx.fillStyle=telemetry.status==='ended'?'#e9a797':'#79e6ff';ctx.fill();ctx.restore();
+ // Original fixed-wing silhouette; screen-sized, same geometry for every player.
+ ctx.beginPath();ctx.moveTo(0,-13);ctx.lineTo(2,-8);ctx.lineTo(2,-3);ctx.lineTo(12,2);ctx.lineTo(12,5);ctx.lineTo(2,3);ctx.lineTo(1.7,9);ctx.lineTo(5,11);ctx.lineTo(5,13);ctx.lineTo(0,11.5);ctx.lineTo(-5,13);ctx.lineTo(-5,11);ctx.lineTo(-1.7,9);ctx.lineTo(-2,3);ctx.lineTo(-12,5);ctx.lineTo(-12,2);ctx.lineTo(-2,-3);ctx.lineTo(-2,-8);ctx.closePath();ctx.lineJoin='round';ctx.lineWidth=2.8;ctx.strokeStyle='#122129';ctx.stroke();ctx.fillStyle=ended?'#e9a797':own?'#79e6ff':'#f3e9c5';ctx.fill();ctx.restore();
+ mapLabel(mapName(p.name),q.x,q.y-22,own?'#b5f5ff':'#f7efda');mapLabel(coordinateLabel(p),q.x,q.y+22);
+}
+function drawAircraft(){
+ drawOwnGuides();
+ for(const p of telemetry?.aircraft??[])aircraftMarker(p);
+ if(telemetry?.state)aircraftMarker({...telemetry.state,name:telemetry.name},true,telemetry.status==='ended');
 }
 function draw(){
  ctx.clearRect(0,0,W(),H());ctx.fillStyle='#26352d';ctx.fillRect(0,0,W(),H());if(!bounds)return;
@@ -98,12 +149,19 @@ async function req(path,options={}){const r=await fetch(path,{...options,signal:
 function clearTelemetry(){telemetry=null;$('follow').disabled=true;redraw();}
 async function poll(){
  if(!token||busy)return;busy=true;
- try{const t=await req('/api/telemetry',{headers:{Authorization:'Bearer '+token}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
- telemetry=t;const p=t.state;$('follow').disabled=!p;
+ try{const query=new URLSearchParams();if(trail){query.set('trailId',trail.id);query.set('trailEpoch',String(trail.epoch));query.set('trailCount',String(trail.points.length));}
+ const t=await req('/api/telemetry?'+query,{headers:{Authorization:'Bearer '+token}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
+ telemetry=t;
+ const delta=t.trail;
+ if(!delta)trail=null;
+ else if(delta.from===0)trail={id:delta.id,epoch:delta.epoch,points:delta.points};
+ else if(trail?.id===delta.id&&trail.epoch===delta.epoch&&trail.points.length===delta.from)trail.points.push(...delta.points);
+ else trail=null;
+ const p=t.state;$('follow').disabled=!p;
  if(p&&!firstFix){firstFix=true;if(following){zoom=Math.max(zoom,Math.min(W(),H())/3500/baseScale);center={x:p.x,z:p.z};}}
  if(p&&following&&!drag)center={x:p.x,z:p.z};
  linkMessage=t.status==='ended'?'飞行结束':!p?'等待飞行':'';status();redraw();
- }catch(e){clearTelemetry();linkMessage=e.status===401?'请重新配对':'连接中断';status();if(e.status===401){token=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
+ }catch(e){clearTelemetry();linkMessage=e.status===401?'请重新配对':'连接中断';status();if(e.status===401){token=null;trail=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
 }
 try{
  ({world}=await req('/api/world'));bounds=mapBounds(world);resize();center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};redraw();

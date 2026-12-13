@@ -11,6 +11,7 @@ import { activePack, allowedAsset } from './world-store.mjs';
 import { spawnSpec, findSpawn, randomSpawn } from './dev-spawn.mjs';
 import { createServer } from 'node:http';
 import {makeGroundStation} from './ground-station.mjs';
+import {newTrail,recordTrail,groundSnapshot} from './ground-tracks.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash } from 'node:crypto';
 import { mkdirSync, existsSync, createReadStream, statSync, readFileSync } from 'node:fs';
@@ -70,6 +71,7 @@ const active=()=>{const now=Date.now();for(const [id,p] of live)if(now-p.at>time
 function mark(p){live.set(p.id,{player:p,at:Date.now()});}
 function valid(p){if(!p||!['x','y','z','qx','qy','qz','qw'].every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])))return false;let n=Math.hypot(p.qx,p.qy,p.qz,p.qw);return contains(world,p.x,p.z)&&p.y>=20&&p.y<=1400&&Math.abs(n-1)<0.02;}
 const routes={'/game-end.mjs':['game-end.mjs','text/javascript; charset=utf-8'],'/hud-compass.mjs':['public/hud-compass.mjs','text/javascript; charset=utf-8'],'/video-preview.mjs':['public/video-preview.mjs','text/javascript; charset=utf-8'],'/video-codec-worker.mjs':['public/video-codec-worker.mjs','text/javascript; charset=utf-8'],'/world-light.mjs':['public/world-light.mjs','text/javascript; charset=utf-8'],'/visual-lighting.mjs':['public/visual-lighting.mjs','text/javascript; charset=utf-8'],'/thermal.mjs':['public/thermal.mjs','text/javascript; charset=utf-8'],'/thermal-output.mjs':['public/thermal-output.mjs','text/javascript; charset=utf-8'],'/atmosphere.mjs':['public/atmosphere.mjs','text/javascript; charset=utf-8'],'/countryside-layout.mjs':['public/countryside-layout.mjs','text/javascript; charset=utf-8'],'/countryside-props.mjs':['public/countryside-props.mjs','text/javascript; charset=utf-8'],'/assets/landscape-art.js':['public/assets/landscape-art.js','text/javascript; charset=utf-8'],'/assets/landscape-worker.js':['public/assets/landscape-worker.js','text/javascript; charset=utf-8'],'/world-pack.mjs':['public/world-pack.mjs','text/javascript; charset=utf-8'],'/stream-terrain.mjs':['public/stream-terrain.mjs','text/javascript; charset=utf-8'],'/controller.mjs':['public/controller.mjs','text/javascript; charset=utf-8'],'/assets/tree-broad.png':['public/assets/tree-broad.png','image/png'],'/assets/tree-pine.png':['public/assets/tree-pine.png','image/png'],'/assets/tree-broad-top.png':['public/assets/tree-broad-top.png','image/png'],'/assets/tree-pine-top.png':['public/assets/tree-pine-top.png','image/png'],'/':['public/index.html','text/html; charset=utf-8'],'/main.mjs':['public/main.mjs','text/javascript; charset=utf-8'],'/terrain.mjs':['public/terrain.mjs','text/javascript; charset=utf-8'],'/scenery.mjs':['public/scenery.mjs','text/javascript; charset=utf-8'],'/style.css':['public/style.css','text/css; charset=utf-8'],'/vendor/Sky.js':['node_modules/three/examples/jsm/objects/Sky.js','text/javascript; charset=utf-8'],'/assets/island-art.jpg':['public/assets/island-art.jpg','image/jpeg'],'/assets/ground-diff.jpg':['public/assets/ground-diff.jpg','image/jpeg'],'/assets/ground-normal.jpg':['public/assets/ground-normal.jpg','image/jpeg'],'/assets/ground-rough.jpg':['public/assets/ground-rough.jpg','image/jpeg'],'/vendor/three.module.js':['node_modules/three/build/three.module.js','text/javascript; charset=utf-8'],'/vendor/three.core.js':['node_modules/three/build/three.core.js','text/javascript; charset=utf-8']};
+routes['/ground-overlay.mjs']=['public/ground-overlay.mjs','text/javascript; charset=utf-8'];
 routes['/scene-build.mjs']=['public/scene-build.mjs','text/javascript; charset=utf-8'];
 routes['/scene-build-worker.mjs']=['public/scene-build-worker.mjs','text/javascript; charset=utf-8'];
 routes['/render-profiler.mjs']=['public/render-profiler.mjs','text/javascript; charset=utf-8'];
@@ -114,7 +116,7 @@ const save=db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE 
 function storePose(p,v){save.run(v.x,v.y,v.z,v.qx,v.qy,v.qz,v.qw,p.id);p=lookup.get(p.token);mark(p);return p;}
 // Shared world time is advanced by the host, not by browser polling.
 let stopping=false;
-function endFlight(id,entry,message,reason='simulation_error'){if(flights.get(id)!==entry)return;entry.ended=message;entry.endReason=reason;
+function endFlight(id,entry,message,reason='simulation_error'){if(flights.get(id)!==entry)return;recordTrail(entry.trail,entry.state,performance.now(),true);entry.ended=message;entry.endReason=reason;
  const spawn=spawnAfterGroundContact(reason,spawnPoint);
  if(spawn)save.run(spawn.x,spawn.y,spawn.z,spawn.qx,spawn.qy,spawn.qz,spawn.qw,id);
  live.delete(id);fdm.call({op:'drop',id}).catch(()=>{});}
@@ -131,7 +133,7 @@ function tickFlights(){
    if(stopping||flights.get(id)!==entry)return;const v=toPose(raw);
    const reason=gameEnd(v,contains(world,v.x,v.z),elevation(world,v.x,v.z));
    if(reason){endFlight(id,entry,gameEndMessage[reason],reason);return}
-   entry.state=v;entry.weather=weather;storePose(entry.player,v);
+   entry.state=v;entry.weather=weather;recordTrail(entry.trail,v,performance.now());storePose(entry.player,v);
   }).catch(e=>{if(!stopping)endFlight(id,entry,e.message)}).finally(()=>{entry.busy=false});
  }
 }
@@ -152,9 +154,8 @@ const ambientTimer=setInterval(()=>{
 const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
 const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
-const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,readFlight(id){
- const e=flights.get(id),v=e?.state??null,s=stations.get(id)??null;
- return {name:e?.player?.name??null,status:e?.ended?'ended':!v?'idle':e.held?'held':'active',state:v?{x:v.x,y:v.y,z:v.z,heading:v.heading,speed:v.speed}:null,station:s,agl:v?v.y-elevation(world,v.x,v.z):null,distance:v&&s?Math.hypot(v.x-s.x,v.y-s.y,v.z-s.z):null};
+const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,readFlight(id,query){
+ return groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)});
 }});
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
@@ -195,9 +196,9 @@ const server=createServer(async(req,res)=>{try{
   if(path==='/api/civilian/begin'){
    if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
-   const entry={busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
-   try{const reset=b.reset||!contains(world,p.x,p.z);const s=reset?nextSpawn():p,x=s.x,z=s.z;if(reset||!stations.has(p.id))stations.set(p.id,stationAt(reset?s:spawnPoint));const y=Math.max(s.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
+   const entry={trail:newTrail(randomBytes(12).toString('hex')),busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
+   try{const reset=b.reset||!contains(world,p.x,p.z);const s=reset?nextSpawn():p,x=s.x,z=s.z;stations.set(p.id,stationAt(s));const y=Math.max(s.y,elevation(world,x,z)+100,350);
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;return json(res,200,{state:v,station:stations.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(entry?.endReason==='ground_contact'&&entry.state?{lastState:entry.state}: {})});

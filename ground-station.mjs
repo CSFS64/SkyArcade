@@ -14,13 +14,13 @@ export function groundGrants(){
 }
 export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null}){
  const grants=groundGrants();let listening=false;
- const assets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
+ const assets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
  const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const server=createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'");
   try{
-   const path=new URL(req.url,'http://local').pathname;
+   const url=new URL(req.url,'http://local'),path=url.pathname;
    if(req.method==='GET'&&path==='/api/world')return send(res,200,{world});
    if(req.method==='POST'&&path==='/api/pair'){
     if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'JSON required'});
@@ -30,7 +30,7 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
    }
    if(req.method==='GET'&&path==='/api/telemetry'){
     const id=grants.playerFor(String(req.headers.authorization||'').replace(/^Bearer /,''));
-    return id?send(res,200,{revision:world.revision,...readFlight(id)}):send(res,401,{error:'Pairing required'});
+    return id?send(res,200,{revision:world.revision,...readFlight(id,url.searchParams)}):send(res,401,{error:'Pairing required'});
    }
    if(req.method==='GET'&&assets.has(path)){const [f,type]=assets.get(path),data=readFileSync(resolve(root,'public',f));res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-cache'});return res.end(data);}
    return send(res,404,{error:'not found'});

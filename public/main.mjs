@@ -1,4 +1,5 @@
 import {makeWalkerAvatar,remoteSet} from './avatars.mjs';
+import {FLIGHT_HORIZONTAL_FOV} from './ground-overlay.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {makeGpuProfiler} from './render-profiler.mjs';
 import {height,shade} from './terrain.mjs';
@@ -40,7 +41,7 @@ function resizeView(){
  for(const el of [canvas,$('videoView'),$('endFrame')]){
   Object.assign(el.style,{position:'fixed',inset:'auto',width:r.width+'px',height:r.height+'px',left:r.left+'px',top:r.top+'px',transform:'none'});
  }
- camera.aspect=VIDEO_BASELINE.width/VIDEO_BASELINE.height;camera.fov=2*Math.atan(1/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();
+ camera.aspect=VIDEO_BASELINE.width/VIDEO_BASELINE.height;camera.fov=2*Math.atan(Math.tan(FLIGHT_HORIZONTAL_FOV/2)/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();
 }
 let walkerAvatars=null; // residents on foot in the same world (first-person walk, --visit)
 let gpuProfiler=null;let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,paused=true,peers=new Map(),busy=false,netTimer=null,netEpoch=0;
