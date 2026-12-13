@@ -29,3 +29,6 @@ backups/
 # Optional local menu video and music (not distributed with source)
 public/assets/menu/*.mp4
 public/assets/menu/*.mp3
+!public/assets/models/village-kit/
+public/assets/models/village-kit/*
+!public/assets/models/village-kit/*.glb

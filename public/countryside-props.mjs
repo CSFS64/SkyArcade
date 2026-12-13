@@ -32,6 +32,16 @@ function meshLOD(part){
   return {...part,geometry:reduced};
  }catch{reduced?.dispose();return part;}finally{source.dispose();}
 }
+// Blender-built village houses (scripts/blender/village-kit.py), meshopt-compressed. Optional: without it
+// makeOriginalVillageArt falls back to the procedural houses.
+export const VILLAGE_KIT_URL='/assets/models/village-kit/village-kit.glb';
+export async function loadVillageKit(){
+ try{
+  const {MeshoptDecoder}=await import('/vendor/addons/libs/meshopt_decoder.module.js');await MeshoptDecoder.ready;
+  const {scene}=await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(VILLAGE_KIT_URL);scene.updateMatrixWorld(true);
+  console.info('Village kit loaded:',scene.children.length,'house variants');return scene;
+ }catch(e){console.warn('Village kit unavailable, using procedural houses:',e.message);return null;}
+}
 export async function loadBuildingArt(renderer){
  const loader=new GLTFLoader(),out=[],failures=[];
  for(const a of BUILDING_ASSETS){
@@ -63,6 +73,7 @@ export async function loadBuildingArt(renderer){
  }
  // Test branch must not silently reproduce the old buildings.
  if(failures.length)throw Error('Building assets '+out.length+'/'+BUILDING_ASSETS.length+' loaded; '+failures.join('; '));
+ out.villageKit=await loadVillageKit();
  return out;
 }
 // Optional licensed props never replace required building meshes.
@@ -132,7 +143,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
  // The gravel photo is orange-brown; roadside gravel here is grey crushed stone (linear multiplier).
  if(surfaces.gravel)roadMats.gravel.color.setRGB(.85,1.5,2.3);
- const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces),settlementArt=makeSettlementArt(surfaces);
+ const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces,buildingArt.villageKit||null),_kitFreed=(()=>{buildingArt.villageKit?.traverse(o=>o.geometry?.dispose());buildingArt.villageKit=null;})(),settlementArt=makeSettlementArt(surfaces);
  for(const [id,a] of settlementArt.assets)assets.set(id,a);
  const generatedArt=()=>[...originalArt.assets.values(),...settlementArt.assets.values()];
  // LWIR surface classes for footings, trim and roads.
@@ -347,7 +358,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    for(const part of t.lod===0?asset.parts:asset.lodParts){
     const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length),role=String(part.material.userData.thermalRole||'');
     // Plank walls are usually painted too: the dark wood texture needs a stronger multiplier.
-    const paintKey=role==='plaster'?'wall':role==='wood'&&asset.id.startsWith('original-')&&part.material.map?'plank':/metalRoof/.test(role)&&!/dome|steel/.test(role)?'roof':null;
+    const paintKey=part.material.userData.noPaint?null:role==='plaster'?'wall':role==='wood'&&asset.id.startsWith('original-')&&part.material.map?'plank':/metalRoof/.test(role)&&!/dome|steel/.test(role)?'roof':null;
     for(let i=0;i<transforms.length;i++){
      const a=transforms[i],paint=paintKey&&a[paintKey];mesh.setMatrixAt(i,combined.multiplyMatrices(a.matrix,part.matrix));
      if(paint)tint.setRGB(paint[0]*a.tint,paint[1]*a.tint,paint[2]*a.tint);else tint.setScalar(a.tint);mesh.setColorAt(i,tint);

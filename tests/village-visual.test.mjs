@@ -59,3 +59,34 @@ test('supplied color maps use linear reference luminance and restrained material
  assert.deepEqual(mappedTint(0xffffff,true),[1,1,1]);assert.deepEqual(mappedTint(0x000000,false),[0,0,0]);
  assert.ok(mappedTint(0x998877,true).every(v=>v>=.72&&v<=1));
 });
+
+test('Blender village kit: every variant loads from the glb with real geometry, anchors and footprints',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const THREE=await import('three'),{GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js'),{MeshoptDecoder}=await import('three/addons/libs/meshopt_decoder.module.js');
+ await MeshoptDecoder.ready;
+ const file=readFileSync(new URL('../public/assets/models/village-kit/village-kit.glb',import.meta.url));
+ const gltf=await new Promise((ok,fail)=>new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength),'',ok,fail));
+ gltf.scene.updateMatrixWorld(true);
+ const source=readFileSync(new URL('../public/village-original-art.mjs',import.meta.url),'utf8')
+  .replace("'/vendor/three.module.js'",JSON.stringify(import.meta.resolve('three')))
+  .replace("'/vendor/addons/utils/BufferGeometryUtils.js'",JSON.stringify(import.meta.resolve('three/addons/utils/BufferGeometryUtils.js')))
+  .replace("'./village-visual.mjs'",JSON.stringify(new URL('../public/village-visual.mjs',import.meta.url).href));
+ const {makeOriginalVillageArt}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const library=makeOriginalVillageArt({},gltf.scene);assert.equal(library.assets.size,48);
+ const tris=parts=>parts.reduce((n,p)=>n+p.geometry.index.count/3,0);
+ for(const a of library.assets.values()){
+  assert.equal(a.kit,true,a.id+' from the kit');
+  assert.ok(a.size.x>8&&a.size.x<27&&a.size.z>6&&a.size.z<22&&a.size.y>3&&a.size.y<11,a.id+' size '+a.size.toArray());
+  assert.ok(tris(a.parts)>2500&&tris(a.parts)<26000,a.id+' near budget');assert.ok(tris(a.lodParts)<400,a.id+' far budget');
+  assert.ok(a.baseRects.length>=1&&a.baseRects.length<=6);
+  for(const r of a.baseRects)assert.ok([r.x,r.z,r.w,r.d].every(Number.isFinite)&&r.w>0&&r.d>0&&Math.abs(r.x)<a.size.x/2+.5&&Math.abs(r.z)<a.size.z/2+.5);
+  const f=a.anchors.front;assert.ok(f.x1>f.x0&&f.eave>2&&f.eave<a.size.y&&f.z<0,a.id+' front anchor');
+  for(const p of [...a.parts,...a.lodParts]){
+   const g=p.geometry;assert.ok(g.attributes.position.array.every(Number.isFinite)&&g.attributes.uv.array.every(Number.isFinite));
+   assert.ok(g.attributes.color.array.every(v=>v>.15&&v<=1.0001),'baked occlusion in range');
+   g.computeBoundingBox();assert.ok(g.boundingBox.min.y>=-1e-3);
+  }
+ }
+ // Without the kit, the procedural houses remain.
+ assert.equal([...makeOriginalVillageArt({}).assets.values()].some(a=>a.kit),false);
+});
