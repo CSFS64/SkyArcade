@@ -12,7 +12,9 @@ export function artNoise(seed,i){return fract(Math.sin((seed+1)*17.123+i*73.19)*
 export function visualFamily(seed,tx,tz){return Math.min(FAMILIES.length-1,Math.floor(artNoise(seed,tx*137+tz*271)*FAMILIES.length));}
 export function originalVariant(family,index,compound=false){
  const r=i=>artNoise(family*37+index*13+(compound?177:0),i);
- return {family,index,compound,wallH:.51+.11*r(1),roofH:.21+.12*r(2),overhang:.12+.12*r(3),hip:r(4)>.48,windows:2+Math.floor(r(5)*3),wing:compound||r(6)>.63,wingRatio:.55+.22*r(7),chimney:r(8)>.2,facadeTone:.88+.12*r(9),roofTone:.82+.18*r(10),eaveDepth:.10+.08*r(11),shutters:r(12)>.62};
+ return {family,index,compound,wallH:.51+.11*r(1),roofH:.21+.12*r(2),overhang:.12+.12*r(3),hip:r(4)>.48,windows:2+Math.floor(r(5)*3),wing:compound||r(6)>.63,wingRatio:.55+.22*r(7),chimney:r(8)>.2,facadeTone:.88+.12*r(9),roofTone:.82+.18*r(10),eaveDepth:.10+.08*r(11),shutters:r(12)>.62,
+  // Village detail: raised plinth, glazed veranda on the yard side, TV aerial, gutters, boarded gables.
+  plinth:.34+.3*r(13),veranda:!compound&&r(14)>.4,aerial:r(15)>.5,gutters:r(16)>.3,boards:r(17)>.25};
 }
 // Assign style coherently in each decorative scene, retaining imported art as a mix.
 export function selectVisual(family,home,seed){
@@ -20,7 +22,9 @@ export function selectVisual(family,home,seed){
  const r=artNoise(seed,Math.round(home.roof*100000)+31);
  if(r<.32)return null;
  const index=Math.min(5,Math.floor(artNoise(seed,Math.round(home.roof*100000)+53)*6));
- return originalVariant(family,index,home.assetId==='farm-house');
+ // Two wall materials per village: most houses follow the tile's family, the rest another one.
+ const other=artNoise(seed,Math.round(home.roof*100000)+71)<.4,f=other?(family+1+Math.floor(artNoise(seed,Math.round(home.roof*100000)+73)*3))%FAMILIES.length:family;
+ return originalVariant(f,index,home.assetId==='farm-house');
 }
 
 // UVs run along the horizontal eaves, not along the diagonal hip edge.

@@ -7,9 +7,9 @@ test('original visual families and compound silhouettes are distinct and stable'
  }assert.equal(variants.size,48);assert.equal(Object.keys(FACADE_TEXTURES).length,4);
 });
 test('coherent scene art retains original models and varies authored silhouettes',()=>{
- const families=new Set(),variants=new Set();let imported=0;
- for(let i=0;i<100;i++){const family=visualFamily(47183,i,0);families.add(family);for(let j=0;j<20;j++){const home={kind:'house',assetId:j%3===0?'farm-house':'brick-house',roof:j/20};const a=selectVisual(family,home,47183);if(a){assert.equal(a.family,family);variants.add(JSON.stringify(a));}else imported++;}}
- assert.equal(families.size,4);assert.ok(variants.size>20);assert.ok(imported>0);assert.equal(selectVisual(0,{kind:'apartment'},1),null);
+ const families=new Set(),variants=new Set();let imported=0,same=0,total=0;
+ for(let i=0;i<100;i++){const family=visualFamily(47183,i,0);families.add(family);for(let j=0;j<20;j++){const home={kind:'house',assetId:j%3===0?'farm-house':'brick-house',roof:j/20};const a=selectVisual(family,home,47183);if(a){same+=a.family===family;total++;variants.add(JSON.stringify(a));}else imported++;}}
+ assert.ok(same/total>.5&&same<total,'most houses follow the village family, some differ');assert.equal(families.size,4);assert.ok(variants.size>20);assert.ok(imported>0);assert.equal(selectVisual(0,{kind:'apartment'},1),null);
 });
 
 test('authored geometry builds with actual Three.js and has finite bounds and UVs',async()=>{

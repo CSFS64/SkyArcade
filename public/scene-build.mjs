@@ -1,6 +1,7 @@
 // Deterministic, renderer-independent scenery preparation for the fictional game.
 import {tileMesh,elevation,vegetation} from './world-pack.mjs';
 import {shelterAt,villageForTile,villageMask,fieldAt,surfaceAt,nearGroundHeight} from './countryside-layout.mjs';
+import {villageLife} from './village-life.mjs';
 function grain(x,y){let n=Math.imul(x+17,374761393)^Math.imul(y+31,668265263);return ((Math.imul(n^(n>>>13),1274126177)>>>0)/4294967295);}
 export function buildTerrainData(world,t){
  const raw=tileMesh(world,t.x,t.z,t.lod);
@@ -25,5 +26,5 @@ export function buildForestData(world,t,maskData=null){
   return {list,matrices,shadows};
  });
 }
-export function buildSceneData(kind,world,t,mask){if(kind==='terrain')return buildTerrainData(world,t);if(kind==='forest')return buildForestData(world,t,mask);throw Error('Unknown scene build type');}
-export function sceneTransfers(kind,data){return kind==='terrain'?Object.values(data).map(a=>a.buffer):data.flatMap(e=>[e.matrices.buffer,e.shadows.buffer]);}
+export function buildSceneData(kind,world,t,mask){if(kind==='terrain')return buildTerrainData(world,t);if(kind==='forest')return buildForestData(world,t,mask);if(kind==='life'){const v=villageForTile(world,t.x,t.z);return v?villageLife(world,v):null;}throw Error('Unknown scene build type');}
+export function sceneTransfers(kind,data){if(kind==='life')return data?[data.weeds.buffer,...Object.values(data.batches).flatMap(b=>[b.position.buffer,b.normal.buffer,b.uv.buffer,b.color.buffer])]:[];return kind==='terrain'?Object.values(data).map(a=>a.buffer):data.flatMap(e=>[e.matrices.buffer,e.shadows.buffer]);}
