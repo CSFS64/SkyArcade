@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.mjs",
     "start:town": "node server.mjs --spawn=largest",
+    "start:saved": "node server.mjs --spawn=saved",
     "test": "node --test tests/*.test.mjs",
     "assets": "node scripts/fetch-art.mjs",
     "test:fdm": "node scripts/check-fdm.mjs",

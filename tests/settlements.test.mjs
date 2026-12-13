@@ -104,6 +104,11 @@ test('test spawn finds the largest town and accepts coordinates',async()=>{
  assert.equal(spawnSpec([],{}),null);assert.equal(spawnSpec(['node','server.mjs','--spawn=Largest'],{}),'largest');assert.equal(spawnSpec([],{SKY_SPAWN:'town'}),'town');
  const s=findSpawn(p,'largest');assert.match(s.label,/^town /);assert.ok(s.y>0);
  assert.deepEqual(findSpawn(p,'100,-200').x,100);assert.throws(()=>findSpawn(p,'nowhere'));
+ assert.equal(findSpawn(p,'random'),null);assert.equal(findSpawn(p,'saved'),null);
+ const {randomSpawn}=await import('../dev-spawn.mjs'),{elevation,contains}=await import('../public/world-pack.mjs');
+ let seed=7;const rand=()=>(seed=(seed*16807)%2147483647)/2147483647,points=[];
+ for(let i=0;i<40;i++){const r=randomSpawn(p,rand);points.push(r);assert.ok(contains(p,r.x,r.z));assert.ok(elevation(p,r.x,r.z)>12);assert.ok(Math.abs(r.y-elevation(p,r.x,r.z)-150)<1e-6);}
+ assert.ok(new Set(points.map(r=>Math.round(r.x/1000)+','+Math.round(r.z/1000))).size>30);
 });
 
 test('far proxies: closed, outward-facing walls and roofs for every authored and generic building',async()=>{
