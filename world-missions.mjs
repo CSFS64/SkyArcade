@@ -1,11 +1,11 @@
 import {randomUUID,randomInt} from 'node:crypto';
-import {settlementCatalog,residentialTargets} from './public/settlement-names.mjs';
+import {settlementCatalog} from './public/settlement-names.mjs';
 export const DEFAULT_RULES=Object.freeze({count:3,points:100,radius:60,minAgl:20,maxAgl:250,roundMs:20*60*1000,breakMs:10000});
 export function reached(p,t,rules=DEFAULT_RULES){
  return !!p&&[p.x,p.y,p.z,t.x,t.z,t.ground,t.height].every(Number.isFinite)&&Math.hypot(p.x-t.x,p.z-t.z)<=rules.radius&&p.y-t.ground>=Math.max(rules.minAgl,t.height+5)&&p.y-t.ground<=rules.maxAgl;
 }
 export function makeMissions({db,world,elevation,accounts,now=Date.now,rules=DEFAULT_RULES,random=randomInt}){
- const sites=settlementCatalog(world),pool=residentialTargets(world,sites);
+ const pool=[],sites=settlementCatalog(world,pool);
  db.exec(`CREATE TABLE IF NOT EXISTS mission_rounds(id TEXT PRIMARY KEY,revision TEXT NOT NULL,started INTEGER NOT NULL,deadline INTEGER NOT NULL,closed INTEGER);
  CREATE TABLE IF NOT EXISTS mission_targets(round_id TEXT NOT NULL,slot INTEGER NOT NULL,building_id TEXT NOT NULL,x REAL NOT NULL,z REAL NOT NULL,ground REAL NOT NULL,height REAL NOT NULL,points INTEGER NOT NULL,winner TEXT,won_at INTEGER,PRIMARY KEY(round_id,slot));
  CREATE TABLE IF NOT EXISTS mission_scores(player_id TEXT PRIMARY KEY,points INTEGER NOT NULL DEFAULT 0);`);
@@ -42,7 +42,7 @@ export function makeMissions({db,world,elevation,accounts,now=Date.now,rules=DEF
   }
   if(won.length){targets=getTargets.all(round.id);tick(t);}return won;
  }
- function snapshot(){return {id:round?.id??null,started:round?.started??null,deadline:round?.deadline??null,closed:round?.closed??null,radius:rules.radius,minAgl:rules.minAgl,maxAgl:rules.maxAgl,targets:targets.map(v=>({slot:v.slot,buildingId:v.building_id,x:v.x,z:v.z,points:v.points,winner:v.winner_name??null,done:v.winner!==null}))};}
+ function snapshot(){return {id:round?.id??null,started:round?.started??null,deadline:round?.deadline??null,closed:round?.closed??null,radius:rules.radius,minAgl:rules.minAgl,maxAgl:rules.maxAgl,targets:targets.map(v=>({slot:v.slot,buildingId:v.building_id,x:v.x,z:v.z,points:v.points,winner:v.winner_name??null,done:v.winner!==null,expired:round.closed!==null&&v.winner===null}))};}
  const top=db.prepare('SELECT a.player_id AS id,a.username AS name,COALESCE(s.points,0) AS points FROM accounts a LEFT JOIN mission_scores s ON s.player_id=a.player_id ORDER BY points DESC,a.username_key ASC LIMIT 10');
  const own=db.prepare('SELECT a.player_id AS id,a.username AS name,COALESCE(s.points,0) AS points,1+(SELECT COUNT(*) FROM accounts b LEFT JOIN mission_scores t ON t.player_id=b.player_id WHERE COALESCE(t.points,0)>COALESCE(s.points,0) OR (COALESCE(t.points,0)=COALESCE(s.points,0) AND b.username_key<a.username_key)) AS rank FROM accounts a LEFT JOIN mission_scores s ON s.player_id=a.player_id WHERE a.player_id=?');
  return {sites,tick,observe,snapshot,leaderboard:id=>({top:top.all().map((v,i)=>({...v,rank:i+1})),own:id?own.get(id)??null:null})};

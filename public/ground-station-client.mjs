@@ -137,18 +137,20 @@ function drawPlaces(){
 function drawMissions(){
  for(const t of round?.targets??[]){
   const p=screen(t.x,t.z);if(p.x<-30||p.x>W()+30||p.y<-30||p.y>H()+30)continue;
-  ctx.save();ctx.strokeStyle=t.done?'#bdc6bd':'#ff9a42';ctx.fillStyle=t.done?'#34473c':'#e17827';ctx.lineWidth=2;
-  ctx.beginPath();ctx.arc(p.x,p.y,Math.max(9,Math.min(22,round.radius*scale())),0,Math.PI*2);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(p.x,p.y-8);ctx.lineTo(p.x+8,p.y);ctx.lineTo(p.x,p.y+8);ctx.lineTo(p.x-8,p.y);ctx.closePath();ctx.fill();ctx.strokeStyle='#172129';ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
-  mapLabel((t.done?'✓ ':'任务 ')+t.slot,p.x,p.y-18,t.done?'#c7d4c9':'#ffcf8b');
+  const inactive=t.done||t.expired;
+  // Pin tip is the precise house coordinate. No footprint or radius overlay.
+  ctx.save();ctx.translate(p.x,p.y);ctx.beginPath();ctx.moveTo(0,0);
+  ctx.bezierCurveTo(-4,-7,-10,-11,-10,-19);ctx.arc(0,-19,10,Math.PI,0);ctx.bezierCurveTo(10,-11,4,-7,0,0);ctx.closePath();
+  ctx.fillStyle=inactive?'#596963':'#e17827';ctx.fill();ctx.strokeStyle='#182229';ctx.lineWidth=1.7;ctx.stroke();
+  ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.fillText(t.done?'✓':String(t.slot),0,-19);ctx.restore();
  }
 }
 function updateMissionList(r){
  round=r;const signature=JSON.stringify(r);if(signature===missionSignature)return;missionSignature=signature;
  const list=$('missionRows');list.replaceChildren();$('missionList').hidden=!r?.targets?.length;
  $('missionCount').textContent=r?r.targets.filter(t=>t.done).length+'/'+r.targets.length:'';
- for(const t of r?.targets??[]){const b=document.createElement('button');b.type='button';b.className=t.done?'done':'';
-  b.textContent='任务 '+t.slot+' · '+t.points+' 分';const small=document.createElement('small');small.textContent='X '+Math.round(t.x)+'  Z '+Math.round(t.z)+(t.done?' · '+t.winner:'');b.append(small);
+ for(const t of r?.targets??[]){const b=document.createElement('button');b.type='button';b.className=t.done||t.expired?'done':'';
+  b.textContent='任务 '+t.slot+' · '+t.points+' 分';const small=document.createElement('small');small.textContent='X '+Math.round(t.x)+'  Z '+Math.round(t.z)+(t.done?' · '+t.winner:t.expired?' · 已超时':'');b.append(small);
   b.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};list.append(b);
  }redraw();
 }

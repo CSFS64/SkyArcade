@@ -323,7 +323,7 @@ async function waitForVideoFrame(){
  return false;
 }
 async function launchFlight(){
- if(launching||menuSwitching||!canEnterWorld(preflightResult)||preflightBusy||$('overlay').dataset.page!=='flight')return;
+ if(launching||menuSwitching||!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy()||$('overlay').dataset.page!=='flight')return;
  launching=true;launchStarted=false;const o=$('overlay'),loader=$('flightLoading'),button=$('join');
  const wantsFilm=!joined||needsRestart;
  button.disabled=true;o.inert=true;o.classList.remove('menu-enter');o.classList.add('menu-leaving');
