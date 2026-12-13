@@ -130,6 +130,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1,side:THREE.DoubleSide});
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
  const roadMats=Object.fromEntries(['asphalt','concrete','gravel','dirt',...ROAD_SURFACES].map(k=>[k,new THREE.MeshStandardMaterial({map:surfaces[k]||null,normalMap:surfaces[k+'Normal']||null,roughnessMap:surfaces[k+'Rough']||null,alphaMap:k==='roadDamage'?surfaces.roadDamageOpacity||null:null,color:surfaces[k]?0xffffff:k==='asphalt'||['roadHighway','roadClean','roadWorn'].includes(k)?0x62615c:k==='concrete'||['roadConcrete','roadCracked'].includes(k)?0x9b9889:0x82745b,roughness:.93,side:THREE.DoubleSide,vertexColors:true,transparent:true,forceSinglePass:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2})]));
+ // The gravel photo is orange-brown; roadside gravel here is grey crushed stone (linear multiplier).
+ if(surfaces.gravel)roadMats.gravel.color.setRGB(.85,1.5,2.3);
  const assets=new Map(buildingArt.map(a=>[a.id,a])),originalArt=makeOriginalVillageArt(surfaces),settlementArt=makeSettlementArt(surfaces);
  for(const [id,a] of settlementArt.assets)assets.set(id,a);
  const generatedArt=()=>[...originalArt.assets.values(),...settlementArt.assets.values()];
@@ -422,7 +424,7 @@ export function makeGroundCover(scene,world,grass=null){
    if(f.road>.18||f.court>.3||f.garden>.35||forest>.92||f.kind===2&&f.verge<.25&&f.yard<.3)continue;
    const chance=f.yard>.65?.62:f.verge>.3?.98:forest>.45?.70:f.kind===3||f.kind===5?.93:f.kind===0?.84:f.kind===1?.57:.45;if(hash(gx,gz,world.seed+352)>chance)continue;
    const r=hash(gx,gz,world.seed+353);d.position.set(px,py-.06,pz);d.rotation.set(0,r*Math.PI*2,0);const scale=(f.kind===0?.70+r*.40:f.kind===1?.45+r*.45:.75+r*.85)*(f.yard>.65?.55:1);
-   d.scale.set(scale,scale*(f.kind===0?1.15:.65+r*.60),scale);d.updateMatrix();mesh.setMatrixAt(count,d.matrix);color.setHex(grass?(f.kind===1?0xe6d6b0:r>.5?0xd8ecb4:0xbccb92):(f.kind===1?0xa89b65:r>.5?0x717c43:0x8a8951)).multiplyScalar(grass?2.1:1);mesh.setColorAt(count++,color);
+   d.scale.set(scale,scale*(f.kind===0?1.15:.65+r*.60),scale);d.updateMatrix();mesh.setMatrixAt(count,d.matrix);color.setHex(grass?(f.kind===1?0xd8d0a0:r>.5?0xb8dc96:0xa4c07a):(f.kind===1?0xa89b65:r>.5?0x717c43:0x8a8951)).multiplyScalar(grass?1.3:1);mesh.setColorAt(count++,color);
   }
   mesh.count=count;mesh.visible=count>0;mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;if(count)mesh.computeBoundingSphere();lastCount=count;
  },dispose(){scene.remove(mesh);mesh.dispose();geo.dispose();mat.dispose();grass?.dispose();}};

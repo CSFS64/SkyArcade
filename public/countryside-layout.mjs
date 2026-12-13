@@ -237,6 +237,8 @@ export function villageMask(v,x,z){
    const lot=group[j],edge=Math.abs(u-lot.u)-lot.width*.5,front=lot.fence??0;
    const inside=(1-smooth(clamp01((edge+1)/3)))*(1-smooth(clamp01((dist-lot.depth+1)/4)))*smooth(clamp01((dist-front+1)/2));
    yard=Math.max(yard,inside);
+   // The verge in front of a homestead's fence is village grass, not the surrounding field.
+   if(lot.fence!=null)yard=Math.max(yard,.6*(1-smooth(clamp01((edge+1)/3)))*smooth(clamp01((dist+.5)/1.5))*(1-smooth(clamp01((dist-front)/1))));
    if(isHomestead(lot.kind)&&lot.style>.12){
     // Vegetable strips start behind the yard and orchard and run to the back of the plot.
     const rear=smooth(clamp01((dist-lot.setback-lot.houseDepth-(lot.depth>60?28:2))/3));
