@@ -152,10 +152,12 @@ function generateVillage(p,tx,tz){
     if(row.role==='micro'){
      // Free-standing blocks in greenery: five-storey blocks, some nine-storey ones, end-on or parallel.
      const asset=flat(j,true),perp=R(34,j)<.5;
-     const w=perp?asset.depth:asset.width,u=cursor+w/2;cursor+=w+18+16*R(33,j);
+     // The lot spans the whole gap to the next block: the estate is lawn and trees, not field.
+     const w=perp?asset.depth:asset.width,gap=18+16*R(33,j),u=cursor+w/2;cursor+=w+gap;
      if(u+w/2>row.end)break;
-     const placed=place(li,side,u,asset,{kind:'apartment',setback:8+10*R(35,j),lotW:w+16,lotD:70,perp,slope:5,style,seed:j});
-     if(placed)for(let t=0;t<3;t++)tree(u+(R(40,j*3+t)-.5)*(w+12),placed.home.v+side*(placed.home.d/2+6+8*R(41,j*3+t)),8+5*R(42,j*3+t),j*3+t);
+     const placed=place(li,side,u,asset,{kind:'apartment',setback:8+10*R(35,j),lotW:w+gap+.5,lotD:70,perp,slope:5,style,seed:j});
+     // Courtyard trees: limes, birches and poplars in front of and behind each block.
+     if(placed)for(let t=0;t<9;t++){const back=t%3!==0;tree(u+(R(40,j*9+t)-.5)*(w+14),placed.home.v+side*(back?placed.home.d/2+5+16*R(41,j*9+t):-(placed.home.d/2+9+4*R(43,j*9+t))),7+7*R(42,j*9+t),j*9+t+20000);}
      continue;
     }
     // Street: the centre gets public buildings, a town's main street gets apartment blocks near it.
@@ -241,7 +243,9 @@ export function villageMask(v,x,z){
     const strips=.72+.28*Math.cos((u-lot.u)*Math.PI*.62);
     garden=Math.max(garden,inside*rear*strips);
    }
-   if(isPaved(lot.kind))court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.houseDepth-lot.setback-12)/6)))*.85);
+   // Blocks of flats stand in grass with an apron in front; public and farm yards are paved or trodden.
+   if(lot.kind==='apartment')court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.setback+.5)/2.5)))*.8);
+   else if(isPaved(lot.kind))court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.houseDepth-lot.setback-12)/6)))*.85);
    else court=Math.max(court,inside*(1-smooth(clamp01((dist-lot.setback-1)/4)))*(.30+.55*lot.style));
   }
   yard=Math.max(yard,ends*.35*(1-smooth(clamp01((offset-row.width/2-3)/5))));

@@ -165,5 +165,14 @@ export function makeAmbientTraffic(scene,world,light=null){
   trailGeometry.setDrawRange(0,v/4*6);
   for(const k of ['position','birth','edge']){const a=trailGeometry.attributes[k];a.clearUpdateRanges();a.addUpdateRange(0,v*a.itemSize);a.needsUpdate=true;}
  }
- return {start,accept,setLoadingPaused,get sequence(){return sequence;},update,get count(){return visibleCount;},dispose(){disposed=true;setLoadingPaused(false);cars.clear();scene.remove(trailMesh);trailGeometry.dispose();trailMaterial.dispose();for(const a of assets)for(const {mesh} of a.meshes){scene.remove(mesh);mesh.dispose();}for(const g of resources)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();assets.length=0;}};
+ // Parked cars share the loaded geometry and textures; their own material copies stay cold (engine off).
+ let parked=null;
+ function parkedArt(){
+  if(parked||!ready)return parked||[];
+  parked=assets.map(a=>({id:'parked-'+a.id,kind:'car',scale:a.scale,yaw:a.yaw,parts:a.meshes.map(({mesh,local})=>{
+   const m=mesh.material.clone(),u={...mesh.material.userData};for(const k of ['ambientCarFade','thermalFrame','thermalProfile','sceneryCloud'])delete u[k];
+   m.userData={...u,thermalClass:THERMAL_CLASS.VEHICLE};materials.add(m);return {geometry:mesh.geometry,material:m,matrix:local?.clone?.()||new THREE.Matrix4()};})}));
+  return parked;
+ }
+ return {start,accept,setLoadingPaused,parkedArt,get sequence(){return sequence;},update,get count(){return visibleCount;},dispose(){disposed=true;setLoadingPaused(false);cars.clear();scene.remove(trailMesh);trailGeometry.dispose();trailMaterial.dispose();for(const a of assets)for(const {mesh} of a.meshes){scene.remove(mesh);mesh.dispose();}for(const g of resources)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();assets.length=0;}};
 }

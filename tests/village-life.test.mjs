@@ -43,3 +43,7 @@ test('fence textures: picket boards with gaps, chain-link wires',()=>{
  const pk=picketPixels(),ch=chainPixels();let open=0,solid=0;for(let i=3;i<pk.data.length;i+=4)pk.data[i]?solid++:open++;
  assert.ok(open/(open+solid)>.2&&solid/(open+solid)>.4);let wire=0;for(let i=3;i<ch.data.length;i+=4)if(ch.data[i])wire++;const f=wire/(ch.data.length/4);assert.ok(f>.15&&f<.6,String(f));
 });
+
+test('every triangle is real: no unused buffer tail at the origin',()=>{
+ for(const {p,v} of villages(4)){const a=villageLife(p,v);for(const [k,t] of Object.entries(a.batches)){let zeros=0;for(let i=0;i<t.position.length;i+=3)if(t.position[i]===0&&t.position[i+2]===0)zeros++;assert.equal(zeros,0,k);}}
+});

@@ -4,7 +4,8 @@
 // Pure geometry data (no Three.js): batches of positions/normals/uvs/colours by material key.
 // Generic, fictional; follows the common post-war pattern of villages in Ukraine and its neighbours.
 import {nearGroundHeight,hash} from './countryside-layout.mjs';
-import {isHomestead} from './settlement-catalog.mjs';
+import {isHomestead,SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
+import {BUILDING_ASSETS} from './building-assets.mjs';
 
 const linear=hex=>[(hex>>16)&255,(hex>>8)&255,hex&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
 export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire']);
@@ -70,7 +71,7 @@ export function villageLife(world,v,opts={}){
  const houseOf=new Map();for(const h of v.homes)if(h.kind==='house'||h.kind==='villa')houseOf.set(Math.round(h.u*10)+':'+Math.round(h.v*10),h);
  const homeFor=lot=>houseOf.get(Math.round(lot.u*10)+':'+Math.round(lot.v*10));
  const occupied=(u,vv,r)=>v.homes.some(h=>Math.abs(h.u-u)<h.w/2+r&&Math.abs(h.v-vv)<h.d/2+r);
- const gasified=hash(Math.round(v.x),Math.round(v.z),seed+701)<.82;
+ const gasified=hash(Math.round(v.x),Math.round(v.z),seed+701)<.82,town=v.type==='town';
 
  // ---- Fences and gates of each homestead ----
  const gates=[];
@@ -103,6 +104,9 @@ export function villageLife(world,v,opts={}){
    // Mailbox on the wicket post, bench outside the fence.
    if(H(lot.u,lot.v,16)<.45){const q=at(row,w1+wicketSide*.2,fd-.12,side);box('metal',q.x,ground(q.x,q.z)+1.05,q.z,.32,.42,.16,rowYaw(row,lot.u),[0x2e5b9a,0x3d6b3c,0x8a8d8f][Math.floor(H(lot.u,lot.v,17)*3)]);}
    if(H(lot.u,lot.v,18)<.32){const bu=lot.u-wicketSide*(gateHalf+1.6+H(lot.u,lot.v,19)*2),q=at(row,bu,fd-.55,side);props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:rowYaw(row,bu)+(side>0?Math.PI:0),r:H(lot.u,lot.v,20)});}
+   // A car in front of the gate (along the road) or on the driveway behind it.
+   if(H(lot.u,lot.v,130)<.22){const inside=H(lot.u,lot.v,131)<.5,cu=inside?lot.u:lot.u+(H(lot.u,lot.v,132)<.5?-1:1)*(gateHalf+3),cd=inside?fd+3.2:Math.max(1.4,fd*.45),q=at(row,cu,cd,side);
+    props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:rowYaw(row,cu)+(inside?Math.PI/2:0)+(H(lot.u,lot.v,133)<.5?Math.PI:0),r:H(lot.u,lot.v,134)});}
    // Sides: the same fence near the street, then often chain-link or a low picket to the back of the yard.
    const sideKey=type==='sheet'&&H(lot.u,lot.v,21)<.5?'chain':key,sideH=sideKey==='chain'?1.5:height;
    const prev=group[k-1],needLeft=!prev||Math.abs(prev.u+prev.width/2-(lot.u-lot.width/2))>1||!isHomestead(prev.kind);
@@ -154,7 +158,7 @@ export function villageLife(world,v,opts={}){
    const ax=Math.sin(yaw),az=Math.cos(yaw),arm=k=>[q.x+ax*k,top-.35,q.z+az*k];
    tube('metal',arm(-.8),arm(.8),.04,0x5a5c5e,4);
    const attach=[];for(const k of [-.7,-.25,.25,.7]){const p0=arm(k);tube('concrete',p0,[p0[0],p0[1]+.14,p0[2]],.035,0xe6e3dc,5);attach.push([p0[0],p0[1]+.14,p0[2]]);}
-   const lamp=i%3===1;
+   const lamp=town?true:i%3===1;
    if(lamp){const dir=-sideA,base=[q.x,top-1.3,q.z],outer=[q.x+dir*-ax*0,base[1]+.35,q.z],pt=at(row,u,d-1.6,sideA);const end=[pt.x,base[1]+.45,pt.z];tube('metal',base,end,.03,0x4a4c4e,4);box('metal',end[0],end[1]-.12,end[2],.55,.14,.24,yaw,0x6a6d70);props.push({kind:'lamp',x:end[0],y:end[1]-.12,z:end[2]});void outer;}
    poles.push({u,attach,q,y,top});
    for(let k=0;k<4;k++){const a=k*1.57+H(u,k,47),rr=.25+.3*H(u,k,48);weed(q.x+Math.cos(a)*rr,q.z+Math.sin(a)*rr,H(u,k,49),H(u,k,50)<.5?0:1,.8+.5*H(u,k,51));}
@@ -202,8 +206,81 @@ export function villageLife(world,v,opts={}){
   }
   pairs.push(poles.length);
  }
- for(const t of Object.values(B)){t.position=t.position.slice(0,t.n*3);t.normal=t.normal.slice(0,t.n*3);t.uv=t.uv.slice(0,t.n*2);t.color=t.color.slice(0,t.n*3);delete t.cap;}
-  // Scattered weeds and dandelions across the verges.
+  // ---- Towns and village centres ----
+ // Flat strip on the ground (paths, aprons, pavements) between two points.
+ function strip(k,ax,az,bx,bz,width,hex,lift=.035){
+  const len=Math.hypot(bx-ax,bz-az);if(len<.1)return;const n=Math.max(1,Math.ceil(len/3)),nx=-(bz-az)/len*width/2,nz=(bx-ax)/len*width/2,col=linear(hex),[tu,tv]=tile(k);
+  for(let i=0;i<n;i++){const t0=i/n,t1=(i+1)/n,x0=ax+(bx-ax)*t0,z0=az+(bz-az)*t0,x1=ax+(bx-ax)*t1,z1=az+(bz-az)*t1;
+   const p=(x,z)=>[x,ground(x,z)+lift,z],u0=len*t0/tu,u1=len*t1/tu,w=width/tv;
+   quad(k,p(x0-nx,z0-nz),p(x1-nx,z1-nz),p(x1+nx,z1+nz),p(x0+nx,z0+nz),[0,1,0],[u0,0],[u1,0],[u1,w],[u0,w],col);}
+ }
+ const catalog=id=>SETTLEMENT_BY_ID[id]||BUILDING_ASSETS.find(a=>a.id===id);
+ // Model frame of a building: P(lx,lz) like Object3D rotation.y = angle; front of the panel blocks at -z.
+ const frame=h=>{const c=Math.cos(h.angle),s=Math.sin(h.angle);return {c,s,P:(lx,lz)=>({x:h.x+c*lx+s*lz,z:h.z-s*lx+c*lz}),yaw:h.angle};};
+ // Pavement with kerbs along a town's main street (both sides), interrupted at cross streets.
+ if(town){const main=v.rows.find(r=>r.main);
+  for(const s of [-1,1])for(let u=main.start+4;u<main.end-4;u+=6){
+   if(v.crossSpans.some(c=>Math.abs(c.u-u)<6&&c.lo<=1&&c.hi>=-1))continue;
+   const a=at(main,u,1.6,s),b=at(main,u+6,1.6,s);strip('concrete',a.x,a.z,b.x,b.z,2.2,0xaaa69c);
+   const k0=at(main,u,.08,s),k1=at(main,u+6,.08,s),yaw=-Math.atan2(k1.z-k0.z,k1.x-k0.x),mx=(k0.x+k1.x)/2,mz=(k0.z+k1.z)/2;box('concrete',mx,ground(mx,mz)-.05,mz,6.02,.2,.16,yaw,0xc9c5bb);
+  }
+ }
+ for(const h of v.homes){
+  if(h.kind!=='apartment')continue;
+  const spec=catalog(h.assetId);if(!spec)continue;
+  const W=spec.width,D=spec.depth,f=frame(h),n=Math.max(1,Math.round(W/15)),r0=H(h.x,h.z,100);
+  // Asphalt apron along the entrance side, benches and a bin at each entrance, parked cars.
+  const A=f.P(-W/2-2,-D/2-4.5),Bp=f.P(W/2+2,-D/2-4.5);strip('concrete',A.x,A.z,Bp.x,Bp.z,5,0x5d5d5b);
+  for(let k=0;k<n;k++){const ex=-W/2+(k+.5)*W/n;
+   for(const sx of [-1,1]){if(H(h.x+k,sx,101)<.75){const q=f.P(ex+sx*2.2,-D/2-1.4);props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+Math.PI,r:H(k,sx,102)});}}
+   const b=f.P(ex+3.1,-D/2-1.2);tube('metal',[b.x,ground(b.x,b.z),b.z],[b.x,ground(b.x,b.z)+.65,b.z],.2,0x4f5a52,8,.24);
+  }
+  for(let x=-W/2+1.5;x<W/2-1;x+=2.7){const r=H(h.x+x,h.z,103);if(r>.55)continue;const q=f.P(x,-D/2-6);props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+(r<.27?0:Math.PI),r:H(x,h.z,104)});}
+  // Behind every other block: a playground with swings, a slide, a sandbox and a climbing frame; drying posts.
+  if(r0<.55){const o=f.P(0,D/2+11),yaw=f.yaw,c=Math.cos(yaw),s=Math.sin(yaw),L=(lx,ly,lz)=>[o.x+c*lx+s*lz,ground(o.x,o.z)+ly,o.z-s*lx+c*lz];
+   const paint=[0xc0392b,0x2e86c1,0xf1c40f,0x27ae60][Math.floor(H(h.x,h.z,105)*4)];
+   // Swing: A-frames and a top bar, two seats on chains.
+   for(const sx of [-1.6,1.6]){tube('metal',L(sx,0,-.9),L(sx,2.3,0),.04,paint,5);tube('metal',L(sx,0,.9),L(sx,2.3,0),.04,paint,5);}
+   tube('metal',L(-1.6,2.3,0),L(1.6,2.3,0),.045,paint,6);
+   for(const sx of [-.7,.7]){tube('wire',L(sx-.2,2.3,0),L(sx-.2,.5,0),.008,0x444444,3);tube('wire',L(sx+.2,2.3,0),L(sx+.2,.5,0),.008,0x444444,3);const q=L(sx,.45,0);box('wood',q[0],q[1],q[2],.5,.05,.3,yaw,0x8a5a36);}
+   // Slide: ladder posts and a chute.
+   {const q=L(5,0,0);box('metal',q[0],q[1],q[2],.9,1.5,.9,yaw,paint);const top=L(5,1.5,.45),bot=L(5,.15,3.2);tube('metal',top,bot,.32,0xb8bcbf,6);}
+   // Sandbox and a climbing dome of tubes.
+   {const q=L(-5.5,0,1);for(const [dx,dz,w,d] of [[0,-1,2.6,.12],[0,1,2.6,.12],[-1.25,0,.12,2],[1.25,0,.12,2]]){const p=L(-5.5+dx,0,1+dz);box('wood',p[0],p[1],p[2],w,.28,d,yaw,0x9a7a55);}void q;}
+   for(let i=0;i<6;i++){const a=i/6*Math.PI*2;tube('metal',L(0+Math.cos(a)*1.5,0,5+Math.sin(a)*1.5),L(0,2.1,5),.03,paint,4);}
+   for(const k of [0,1])props.push({kind:'seat',...(q=>({x:q[0],y:q[1],z:q[2]}))(L(-3+6*k,0,-3)),angle:yaw,r:H(k,h.x,106)});
+   for(const sx of [-9,-3])for(const sz of [-1.5,1.5]){const p=L(sx,0,sz+7);tube('metal',p,[p[0],p[1]+2.2,p[2]],.03,0x6b6f72,4);}
+  }
+  // Bin enclosure with three containers near the block end.
+  if(H(h.x,h.z,107)<.6){const o=f.P(W/2+5,-D/2-2),yaw=f.yaw,y=ground(o.x,o.z);box('concrete',o.x,y-.05,o.z,5,.15,2.6,yaw,0x9d998f);
+   for(const k of [-1,0,1]){const q=f.P(W/2+5+k*1.55,-D/2-1.8);box('metal',q.x,ground(q.x,q.z)+.1,q.z,1.35,1.05,1.0,yaw,0x3f6b46);}
+   const back=f.P(W/2+5,-D/2-.65);box('sheet',back.x,y,back.z,5,1.6,.05,yaw,0x6e7377);}
+ }
+ // A row of garages beyond the end of the panel-block street.
+ const micro=v.rows.find(r=>r.role==='micro');
+ if(micro){const side=H(micro.offset,v.x,110)<.5?-1:1,n=8+Math.floor(H(v.x,v.z,111)*8),u0=micro.end+12;
+  const yaw=rowYaw(micro,u0),doors=[0x5b6b57,0x6d4b3a,0x506b8a,0x8c8f91,0x7a6a3a];
+  for(let i=0;i<n;i++){const u=u0+i*3.3,q=at(micro,u,6,side),y=ground(q.x,q.z);if(occupied(u,v.rowAt(micro,u)+side*(micro.width/2+9),2))break;
+   const back=at(micro,u,9,side);box('concrete',back.x,y-.3,back.z,3.25,2.9,6,yaw,0xb5b0a4);
+   const d=at(micro,u,5.97,side);box('metal',d.x,y,d.z,2.6,2.2,.06,yaw,doors[Math.floor(H(u,i,112)*doors.length)]);
+   if(H(u,i,113)<.25){const c=at(micro,u,3.2,side);props.push({kind:'car',x:c.x,z:c.z,y:ground(c.x,c.z),angle:yaw+Math.PI/2,r:H(u,i,114)});}}
+ }
+ // Village centre: a concrete bus shelter on the main street and a war memorial obelisk.
+ if(Number.isFinite(v.centreU)&&v.type!=='farmstead'){const main=v.rows.find(r=>r.main),s=H(v.x,v.z,120)<.5?-1:1;
+  {const u=v.centreU+(H(v.x,v.z,121)<.5?-1:1)*(28+10*H(v.x,v.z,122)),q=at(main,u,2.2,s),y=ground(q.x,q.z),yaw=rowYaw(main,u),c=Math.cos(yaw),sn=Math.sin(yaw);
+   const L=(lx,lz)=>({x:q.x+c*lx+sn*lz*s,z:q.z-sn*lx+c*lz*s});
+   const back=L(0,1.4),left=L(-2.2,.7),right=L(2.2,.7),roof=L(0,.65);
+   box('concrete',back.x,y,back.z,4.6,2.5,.15,yaw,0xd8d3c4);box('concrete',left.x,y,left.z,.15,2.5,1.5,yaw,0x6f9bbf);box('concrete',right.x,y,right.z,.15,2.5,1.5,yaw,0x6f9bbf);
+   box('concrete',roof.x,y+2.5,roof.z,5,.18,1.9,yaw,0xc9c4b6);const bench=L(0,1.1);box('wood',bench.x,y+.42,bench.z,3.8,.06,.38,yaw,0x7d5a3c);
+   const pad=L(0,.4);box('concrete',pad.x,y-.08,pad.z,6,.12,3.2,yaw,0x9f9b91);}
+  {const u=v.centreU+(H(v.x,v.z,123)<.5?-1:1)*(12+6*H(v.x,v.z,124)),q=at(main,u,Math.max(4,(v.lotGroups[v.rows.indexOf(main)][s>0?1:0][0]?.fence??5)+1),-s),y=ground(q.x,q.z),yaw=rowYaw(main,u);
+   if(!occupied(u,v.rowAt(main,u)-s*(main.width/2+6),3)){box('concrete',q.x,y-.1,q.z,4.2,.35,4.2,yaw,0xa9a59b);box('concrete',q.x,y+.25,q.z,1.6,1.2,1.6,yaw,0xcfcabd);
+    tube('concrete',[q.x,y+1.45,q.z],[q.x,y+6.4,q.z],.5,0xe2ded2,4,.2);
+    for(let i=0;i<5;i++){const a=i/5*Math.PI*2+Math.PI/2,b=a+Math.PI/5;tube('metal',[q.x,y+6.75,q.z],[q.x+Math.cos(a)*.35,y+6.75+Math.sin(a)*.35,q.z],.05,0xb0302a,3);void b;}
+    for(const [dx,dz] of [[-1.6,1.9],[1.6,1.9],[-1.6,-1.9],[1.6,-1.9]]){weed(q.x+dx,q.z+dz,H(dx,dz,125),2,1.2);}}}
+ }
+ // Scattered weeds and dandelions across the verges.
  for(const row of v.rows){if(row.role!=='street')continue;for(let u=row.start;u<row.end;u+=1.7)for(const s of [-1,1]){const r=H(u,s,52);if(r>.45)continue;const q=at(row,u+(H(u,s,53)-.5)*1.5,.6+2.6*H(u,s,54),s);weed(q.x,q.z,H(u,s,55),r<.3?2:1,.6+.6*H(u,s,56));}}
+ for(const t of Object.values(B)){t.position=t.position.slice(0,t.n*3);t.normal=t.normal.slice(0,t.n*3);t.uv=t.uv.slice(0,t.n*2);t.color=t.color.slice(0,t.n*3);delete t.cap;}
  return {weeds:new Float32Array(weeds),batches:B,props,poles:pairs.reduce((a,b)=>a+b,0),gasified};
 }
