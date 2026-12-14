@@ -1,4 +1,6 @@
+import {makeMissionUI} from './mission-ui.mjs';
 import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
+import {FLIGHT_HORIZONTAL_FOV} from './ground-overlay.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {makeGpuProfiler} from './render-profiler.mjs';
 import {height,shade} from './terrain.mjs';
@@ -40,14 +42,14 @@ function resizeView(){
  for(const el of [canvas,$('videoView'),$('endFrame')]){
   Object.assign(el.style,{position:'fixed',inset:'auto',width:r.width+'px',height:r.height+'px',left:r.left+'px',top:r.top+'px',transform:'none'});
  }
- camera.aspect=VIDEO_BASELINE.width/VIDEO_BASELINE.height;camera.fov=2*Math.atan(1/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();
+ camera.aspect=VIDEO_BASELINE.width/VIDEO_BASELINE.height;camera.fov=2*Math.atan(Math.tan(FLIGHT_HORIZONTAL_FOV/2)/camera.aspect)*180/Math.PI;camera.updateProjectionMatrix();
 }
 let walkerAvatars=null; // residents on foot in the same world (first-person walk, --visit)
 let gpuProfiler=null;let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,paused=true,peers=null,busy=false,netTimer=null,netEpoch=0;
 let flight={speed:0,power:.65,pitch:0,bank:0,heading:0};
 let worldClock=()=>Date.now(),clockMode='real';
 async function syncClock(){const start=performance.now();const r=await api('/api/clock',undefined,false);clockMode=r.mode||'real';worldClock=clockMode==='frozen'?()=>r.epochMs:clockFromSample(r.epochMs,start,performance.now(),Number.isFinite(r.rate)?r.rate:1);}
-let throttle=.65, needsRestart=false, resetting=false, endAt=null, endCapture=false, endNoticeAt=null, endMenu=false;
+let throttle=.65, needsRestart=false, resetting=false, endAt=null, endCapture=false, endDrain=false, endNoticeAt=null, endMenu=false;
 const desiredPos=new THREE.Vector3(),desiredRot=new THREE.Quaternion();
 const pos=new THREE.Vector3(), rot=new THREE.Quaternion(), euler=new THREE.Euler(0,0,0,'YXZ');
 const forward=new THREE.Vector3(), targetQ=new THREE.Quaternion();
@@ -81,9 +83,23 @@ function syncPeers(list){
  writeText('peers','在线玩家：'+peers.size);
 }
 async function api(path,body,auth=true){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(worldRevision?{'X-Sky-World':worldRevision}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),...(auth&&token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(4000)});if(!response.ok){let err;try{err=await response.json();}catch{}const error=Error(err?.error||`${path}: HTTP ${response.status}`);error.reason=err?.reason;error.lastState=err?.lastState;error.status=response.status;throw error;}return response.json();}
+$('openGroundStation').addEventListener('click',async()=>{
+ const win=window.open('about:blank','_blank');if(!win){writeText('message','请允许浏览器打开新窗口');return;}
+ win.opener=null;
+ try{
+  const r=await api('/api/ground-station/info',undefined,false);
+  if(!r.enabled)throw Error('地面站端口未启用');
+  const url=r.publicUrl?new URL(r.publicUrl):new URL(location.origin);if(!r.publicUrl){url.port=String(r.port);url.pathname='/';}
+  if(!['http:','https:'].includes(url.protocol))throw Error('地面站地址无效');
+  // Same-host ports share the read-only HttpOnly cookie. Keep explicit pairing for distinct hosts.
+  const pair=token&&url.hostname!==location.hostname?await api('/api/ground-station/pair',{}):null;
+  url.hash=pair?.code?'pair='+encodeURIComponent(pair.code):'';win.location.replace(url.href);
+ }catch(e){win.close();writeText('message','地面站打开失败：'+e.message);}
+});
 function restore(p,instant=false){desiredPos.set(p.x,p.y,p.z);desiredRot.set(p.qx,p.qy,p.qz,p.qw).normalize();if(p.speed!==undefined){flight=p;throttle=p.power??throttle;}if(instant){pos.copy(desiredPos);rot.copy(desiredRot);cameraPose();}}
+const missionUI=makeMissionUI({api,getToken:()=>token,setToken:t=>{token=t;},isJoined:()=>joined,isFlying:()=>joined&&!paused&&!launching&&!needsRestart,onMode:mode=>writeText('menuStage',mode==='register'?'账号注册':'账号登录'),onLogout:()=>{joined=false;clearInterval(netTimer);location.reload();},onLogoutError:message=>writeText('message','退出登录失败：'+message)});
 async function begin(reset=false,hold=false){const r=await api('/api/civilian/begin',{reset,hold,name:$('name').value});restore(r.state,true);scenery.acceptAmbient(r.ambient);if(r.station)gameVideoQuality?.setStation(r.station);gameVideoQuality?.reset();videoPreview.resetQuality();if(joined&&endAt===null)videoPreview.restart();compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));needsRestart=false;clearEndScreen();$('join').disabled=!canEnterWorld(preflightResult);}
-async function join(){if(!canEnterWorld(preflightResult)||preflightBusy)return;const b=$('join');b.disabled=true;$('videoCheckRetry').disabled=true;try{let old;try{old=localStorage.getItem('sky.session')}catch{}const data=await api('/api/join',{token:old,name:$('name').value},false);token=data.token;local=data.player;try{localStorage.setItem('sky.session',token)}catch{}await begin(false,launchHold);joined=true;setPause(false);writeText('net','已连接');clearInterval(netTimer);netTimer=setInterval(network,50);return true;}catch(e){writeText('message','起飞失败，请重试');console.error(e);return false;}finally{b.disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}}
+async function join(){if(!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy())return false;const b=$('join');b.disabled=true;$('videoCheckRetry').disabled=true;try{const data=await api('/api/join',{token:token||undefined,name:$('name').value},false);token=data.token;local=data.player;try{localStorage.setItem('sky.session',token)}catch{}await begin(false,launchHold);joined=true;missionUI.renderAccount();setPause(false);writeText('net','已连接');clearInterval(netTimer);netTimer=setInterval(network,50);return true;}catch(e){writeText('message',e.status===401?'会话失效，请刷新并重新登录':'起飞失败，请重试');console.error(e);return false;}finally{b.disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}}
 const prefKey='sky.controller.v2';
 let prefs=normalizeSettings();try{prefs=normalizeSettings(JSON.parse(localStorage.getItem(prefKey)||'{}'));}catch{}
 const dialog=$('controllerSettings');
@@ -177,7 +193,7 @@ function controls(dt){
  const increment=axis('throttleIncrease','throttleDecrease')+readButton(p,prefs.throttleUp)-readButton(p,prefs.throttleDown);
  throttle=clamp(throttle+increment*dt*.32,0,1);return {...command,throttle};
 }
-async function network(){if(!joined||busy||(launching&&!launchStarted))return;busy=true;try{if(resetting){resetting=false;try{await begin(true);setPause(false);}catch(e){clearEndScreen();needsRestart=false;throw e;}}else if(needsRestart){const r=await api('/api/state');compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));}else{const c=paused||document.hidden?{aileron:0,elevator:0,rudder:0,throttle}:controls(.05);const r=await api('/api/civilian/step',{controls:c,ambientSeq:scenery.ambientSeq});scenery.acceptAmbient(r.ambient);const selected=throttle;restore(r.state);throttle=selected;compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));}writeText('net',needsRestart?'飞行结束':'已连接');}catch(e){if(!needsRestart||endAt===null){if(isCrash(e.reason)){showEndScreen(e.lastState);}else{writeText('net','飞行已停止');needsRestart=true;setPause(true);writeText('message','飞行已停止，请重飞');console.error(e);writeText('join','起飞');$('join').disabled=!canEnterWorld(preflightResult);}}}finally{busy=false;}}
+async function network(){if(!joined||busy||missionUI.busy()||(launching&&!launchStarted))return;busy=true;try{if(resetting){resetting=false;try{await begin(true);setPause(false);}catch(e){clearEndScreen();needsRestart=false;throw e;}}else if(needsRestart){const r=await api('/api/state');compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));}else{const c=paused||document.hidden?{aileron:0,elevator:0,rudder:0,throttle}:controls(.05);const r=await api('/api/civilian/step',{controls:c,ambientSeq:scenery.ambientSeq});scenery.acceptAmbient(r.ambient);const selected=throttle;restore(r.state);throttle=selected;compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));}writeText('net',needsRestart?'飞行结束':'已连接');}catch(e){if(!needsRestart||endAt===null){if(isCrash(e.reason)){showEndScreen(e.lastState);}else{writeText('net','飞行已停止');needsRestart=true;setPause(true);writeText('message','飞行已停止，请重飞');console.error(e);writeText('join','起飞');$('join').disabled=!canEnterWorld(preflightResult);}}}finally{busy=false;}}
 // Game-over presentation only: keep the last displayed game frame, then show
 // a generic red end-of-round notice. No change to the video codec or world clock.
 const endFrame=$('endFrame'),endNotice=$('endNotice'),endContext=endFrame.getContext('2d');
@@ -189,14 +205,13 @@ function showEndScreen(lastState){
  needsRestart=true;paused=true;keys.clear();clearMouse();hudLayout.cancel();
  for(const d of [dialog,hudTextDialog])if(d.open)d.close();
  $('overlay').hidden=true;menuMedia.setVisible(false);document.body.classList.remove('menu-open','live-menu');endNotice.hidden=true;$('endRestart').hidden=true;
- endAt=performance.now();endNoticeAt=null;endMenu=false;endCapture=true;
- const display=$('videoView');if(!display.hidden)copyEndFrame(display);
+ endAt=performance.now();endNoticeAt=null;endMenu=false;endCapture=false;endDrain=true;
+ videoPreview.stopReceiving();
  // Only use the last valid state already computed by the game server.
  if(lastState&&['x','y','z','qx','qy','qz','qw'].every(k=>Number.isFinite(lastState[k])))restore(lastState,true);
  compass.update(rot,0,true);rollHud.update(rot,true);hudVisible=true;
  updateTelemetry(performance.now(),true);
  writeText('net','飞行结束');
- videoPreview.suspend();
 }
 function openEndMenu(){
  if(endAt===null||endMenu)return;
@@ -206,6 +221,13 @@ function openEndMenu(){
 }
 function updateEndScreen(now){
  if(endAt===null||endMenu||document.hidden)return;
+ if(endDrain){
+  videoPreview.present(now);
+  if(!videoPreview.drained())return;
+  endDrain=false;const display=$('videoView');
+  if(display.hidden||!copyEndFrame(display))endCapture=true;
+  videoPreview.suspend();endAt=now;
+ }
  if(endNoticeAt===null){
   if(now-endAt<endScreenTiming.message)return;
   endNoticeAt=now;endNotice.hidden=false;$('endRestart').hidden=false;
@@ -216,11 +238,11 @@ function updateEndScreen(now){
 }
 function clearEndScreen(){
  if(endAt!==null)videoPreview.restart();
- endAt=null;endCapture=false;endNoticeAt=null;endMenu=false;endFrame.hidden=true;endNotice.hidden=true;$('endRestart').hidden=true;
+ endAt=null;endCapture=false;endDrain=false;endNoticeAt=null;endMenu=false;endFrame.hidden=true;endNotice.hidden=true;$('endRestart').hidden=true;
 }
 $('endRestart').onclick=()=>{if(endNoticeAt!==null&&!endMenu)openEndMenu()};
 function livePresentation(){return joined&&!needsRestart&&endAt===null&&!document.hidden;}
-function showMenuPage(page){const overlay=$('overlay');overlay.dataset.page=page;$('videoPreflight').hidden=page!=='check';$('flightPreparation').hidden=page!=='flight';writeText('menuStage',page==='check'?'系统检测':'飞行准备');}
+function showMenuPage(page){const overlay=$('overlay');overlay.dataset.page=page;$('accountPage').hidden=page!=='account';$('videoPreflight').hidden=page!=='check';$('flightPreparation').hidden=page!=='flight';$('leaderboard').hidden=page!=='flight';if(page==='flight'){missionUI.renderAccount();void missionUI.refreshRank();}writeText('menuStage',page==='account'?'账号登录':page==='check'?'系统检测':'飞行准备');}
 const menuMotion=()=>!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 const uiWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const motionWait=ms=>uiWait(menuMotion()?ms:0);
@@ -284,7 +306,7 @@ function showPreflightFailure(){
  writeText('videoCheckStatus','性能测试未通过');
 }
 async function checkVideoBeforeJoin(){
- if(joined||preflightBusy||menuSwitching||launching)return;
+ if(joined||preflightBusy||menuSwitching||launching||!missionUI.admitted())return;
  if(!preflightReady){location.reload();return;}
  preflightBusy=true;preflightResult=null;$('join').disabled=true;$('videoCheckRetry').disabled=true;
  showMenuPage('check');$('videoCheckHelp').hidden=true;$('videoCheckHint').hidden=true;$('videoResizeHint').hidden=true;$('enterWorld').hidden=true;$('enterWorld').disabled=true;
@@ -329,7 +351,7 @@ async function waitForVideoFrame(){
  return false;
 }
 async function launchFlight(){
- if(launching||menuSwitching||!canEnterWorld(preflightResult)||preflightBusy||$('overlay').dataset.page!=='flight')return;
+ if(launching||menuSwitching||!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy()||$('overlay').dataset.page!=='flight')return;
  launching=true;launchStarted=false;const o=$('overlay'),loader=$('flightLoading'),button=$('join');
  const wantsFilm=!joined||needsRestart;
  button.disabled=true;o.inert=true;o.classList.remove('menu-enter');o.classList.add('menu-leaving');
@@ -413,7 +435,7 @@ function pressBinding(binding,repeat=false){
  return true;
 }
 addEventListener('keydown',e=>{
- if(launching||menuSwitching||hudTextDialog.open)return;
+ if(launching||menuSwitching||missionUI.busy()||hudTextDialog.open)return;
  if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel();}return;}
  if(!canUseBindings()||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName))return;
  if(pressBinding(eventBinding(e,prefs.mode),e.repeat))e.preventDefault();
@@ -430,7 +452,7 @@ addEventListener('pointerup',e=>{if(e.pointerType==='mouse')releaseBinding(keys,
 addEventListener('mouseup',e=>releaseBinding(keys,'Mouse'+e.button));
 addEventListener('pointercancel',()=>{for(const k of keys)if(k.split('+').at(-1).startsWith('Mouse'))keys.delete(k);});
 addEventListener('contextmenu',e=>{if(prefs.mode==='mouse'&&canUseBindings()&&(e.target===canvas||e.target===$('overlay'))&&Object.values(activeKeyMap()).some(k=>k?.endsWith('Mouse2')))e.preventDefault();});
-addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListener('visibilitychange',()=>{keys.clear();clearMouse();if(document.hidden){videoPreview.suspend();if(joined&&!paused&&endAt===null)setPause(true);if(joined)network();}else{if(livePresentation())videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
+addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListener('visibilitychange',()=>{keys.clear();clearMouse();if(document.hidden){if(!endDrain)videoPreview.suspend();if(joined&&!paused&&endAt===null)setPause(true);if(joined)network();}else{if(livePresentation())videoPreview.resume();syncPresentation().catch(()=>{});if(joined)network();}});
 addEventListener('pagehide',()=>{takeoffMedia.stop();videoPreview.dispose();if(joined&&token)fetch('/api/leave',{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});});
 function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
 function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
@@ -493,4 +515,4 @@ function updateTelemetry(now,ended=false){
 }
 function loop(now){requestAnimationFrame(loop);if(preparingScene||transferActive){last=now;lastPerfFrame=null;return;}if(livePresentation()&&lastPerfFrame!==null&&now-lastPerfFrame>50){perfLongFrames.push({at:Math.round(now),ms:Math.round(now-lastPerfFrame),pending:scenery.stats().pending??0,previous:previousFrameState,stages:Object.fromEntries(Object.entries(frameStages).map(([k,v])=>[k,Math.round(v*10)/10])),hidden:document.hidden,focused:document.hasFocus()});if(perfLongFrames.length>120)perfLongFrames.shift();}frameStages={};lastPerfFrame=livePresentation()?now:null;let dt=Math.min(.08,(now-last)/1000);last=now;if(livePresentation()||endCapture)step(dt);if(livePresentation()&&presentation.video.linkMode==='dynamic'&&gameVideoQuality)videoPreview.updateQuality(gameVideoQuality.sample(now,pos,flight,presentation.video));const showHud=hudLayout.active||endAt!==null||livePresentation();if(showHud!==hudVisible||(showHud&&endAt===null&&now-lastHud>=HUD_INTERVAL_MS)){const hudDt=Math.min(.25,Math.max(0,(now-lastHud)/1000));lastHud=now;hudVisible=showHud;compass.update(rot,hudDt,showHud);rollHud.update(rot,showHud);}updateEndScreen(now);updateThermalOsd(now,showHud);pollThermalButtons();if(!livePresentation()&&!endCapture)warmWorld(now);if(!livePresentation()){measuringFps=false;frames=0;fps=0;lastFps=now;if(!endCapture)return;}else if(!measuringFps){measuringFps=true;frames=0;fps=0;lastFps=now;}peers?.update(dt);ownAircraft?.update(dt,0,flight.power??throttle);walkerAvatars?.update(dt);if((endCapture||livePresentation())&&now-lastDraw>=1000/renderLimit){lastDraw=now-(now-lastDraw)%(1000/renderLimit);const epoch=worldClock(now),light=timedStage('lighting',()=>lighting.update(epoch,now/1000));timedStage('sceneryUpdate',()=>scenery.update(camera,now/1000,epoch));timedStage('materialRegister',()=>lighting.register());$('worldClock').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2'+(clockMode==='frozen'?' · 已固定':'');if(new URLSearchParams(location.search).get('lighting')==='1')$('worldClock').textContent+=' · '+sceneOutput.mode+' · 日照 '+light.elevation.toFixed(1)+'° · 阴影 '+lighting.shadowMaps()+'/3';if(thermalView)sceneOutput.setThermalAir(lighting.thermalClimate?.airC);sceneOutput.setGrade(balance.settings(grade.settings()),now);gpuProfiler?.poll();gpuProfiler?.begin();try{timedStage('renderSubmit',()=>sceneOutput.render(scene,camera));}finally{gpuProfiler?.end();}scenery.setFrameCost(frameStages.renderSubmit??0);previousFrameState={at:Math.round(now),heading:flight.heading,thermal:thermalView,triangles:(sceneOutput.stats??renderer.info.render).triangles,calls:(sceneOutput.stats??renderer.info.render).calls,programs:renderer.info.programs?.length??null,gpu:gpuProfiler?.report()};if(endCapture)copyEndFrame(canvas);if(endAt===null)timedStage('videoCapture',()=>videoPreview.capture(performance.now()));if(sceneOutput.gradeSupported&&!thermalView)timedStage('imageBalance',()=>balance.sample(grade.settings(),now));if(livePresentation())frames++;}if(livePresentation())timedStage('videoPresent',()=>videoPreview.present(now));if(livePresentation()&&!launching&&(videoPreview.stats().mode==='failed'||!presentation.video.enabled)){stopForVideoFailure();return;}const fpsSample=livePresentation()&&now-lastFps>=1000;if(fpsSample){fps=frames*1000/(now-lastFps);frames=0;lastFps=now;}if(livePresentation()&&now-lastTelemetry>=250)updateTelemetry(now);if(fpsSample&&document.body.classList.contains('show-diagnostics')){$('renderstats').textContent=`${renderer.domElement.width} × ${renderer.domElement.height} | ${(sceneOutput.stats??renderer.info.render).triangles.toLocaleString()} 三角面 | ${(sceneOutput.stats??renderer.info.render).calls} 绘制 | ${scenery.stats().near} 树木${scenery.stats().tiles!==undefined?' | '+scenery.stats().tiles+' 瓦片 · '+scenery.stats().pending+' 排队 · '+scenery.stats().failures+' 错误 · '+(scenery.stats().hamlets??0)+' 村落':''}`;const vs=videoPreview.stats();$('videoDiagnostics').textContent=vs.mode==='avc'||vs.mode==='approx'?`${vs.fps.toFixed(1)} 视频帧/秒 | ${vs.age.toFixed(0)} 毫秒画面延迟 | ${vs.mode==='avc'?vs.decodeAge.toFixed(0)+' 毫秒解码延迟 | ':''}${vs.discarded+(vs.workerDrops??0)} 丢帧/周期 | ${(vs.intervalMs??0).toFixed(1)} 毫秒帧间隔${vs.mode==='avc'?' | 编码 '+(vs.encodeMs??0).toFixed(1)+' 毫秒 / 解码 '+(vs.decodeMs??0).toFixed(1)+' ms':''}`:'视频：'+({avc:'编码',approx:'预览',raw:'原始',starting:'启动中',suspended:'已暂停'}[vs.mode]||'未知');if(vs.gameQuality!==null&&vs.linkMode==='dynamic')$('videoDiagnostics').textContent+=' | 游戏画质 '+Math.round(vs.gameQuality*100)+'%';$('renderstats').textContent+=' | 长帧 '+perfLongFrames.length+' · 渲染提交峰值 '+Math.round(perfStages.renderSubmit?.max??0)+' ms';$('gradeStatus').textContent=sceneOutput.gradeSupported?'画面调色：'+(grade.settings().enabled?'开启':'关闭'):'直接渲染';}}
 await menuMedia.waitForEntry();
-try{const health=await api('/api/health',undefined,false);worldRevision=health.world.revision;externalViewAllowed=health.externalViewAllowed===true;externalView=false;if(dialog.open)fillSettings();compass.setWeather(health.weather);await syncPresentation();if(document.hidden)videoPreview.suspend();setInterval(()=>syncPresentation().catch(()=>{}),5000);await syncClock();setInterval(()=>syncClock().catch(()=>{}),5000);initWorld(health.world);await scenery.ready;lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}writeText('message','');preflightReady=true;requestAnimationFrame(loop);await checkVideoBeforeJoin();}catch(e){$('join').disabled=true;writeText('message',String(e.message||e).startsWith('Building assets ')?'建筑资产加载失败：'+e.message:'加载失败，请刷新重试；如图形初始化失败，请检查浏览器硬件加速。');await setTutorialLink();showPreflightFailure();$('videoCheckRetry').disabled=false;console.error(e);}
+try{const health=await api('/api/health',undefined,false);worldRevision=health.world.revision;externalViewAllowed=health.externalViewAllowed===true;externalView=false;if(dialog.open)fillSettings();showMenuPage('account');writeText('message','');await missionUI.restore();await missionUI.waitForAdmission();showMenuPage('check');writeText('videoCheckStatus','正在加载场景…');setInterval(()=>missionUI.poll(),1000);void missionUI.poll();compass.setWeather(health.weather);await syncPresentation();if(document.hidden)videoPreview.suspend();setInterval(()=>syncPresentation().catch(()=>{}),5000);await syncClock();setInterval(()=>syncClock().catch(()=>{}),5000);initWorld(health.world);await scenery.ready;lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}writeText('message','');preflightReady=true;requestAnimationFrame(loop);await checkVideoBeforeJoin();}catch(e){$('join').disabled=true;writeText('message',String(e.message||e).startsWith('Building assets ')?'建筑资产加载失败：'+e.message:'加载失败，请刷新重试；如图形初始化失败，请检查浏览器硬件加速。');if(!missionUI.admitted()){showMenuPage('account');writeText('accountStatus','连接失败，请刷新页面重试。');}else{await setTutorialLink();showPreflightFailure();$('videoCheckRetry').disabled=false;}console.error(e);}

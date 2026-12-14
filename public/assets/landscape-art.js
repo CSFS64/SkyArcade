@@ -52,3 +52,6 @@ export function makeArt(p,tx,tz,lod){
  for(let j=0;j<SURFACE_MASK_SIZE;j++)for(let i=0;i<SURFACE_MASK_SIZE;i++)gridSample(i,j,SURFACE_MASK_SIZE,mask,3,4,false);
  return {width:n,height:n,bytes,mask,maskSize:SURFACE_MASK_SIZE};
 }
+
+// Shared with the fictional aerial map; keep the game art generator unchanged.
+export {macro as sampleLandscape};

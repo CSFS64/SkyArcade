@@ -107,13 +107,14 @@ export function makeVideoPreview(source,display,renderFps=30){
  const stage=document.createElement('canvas'),stageCtx=stage.getContext('2d',{alpha:false});
 const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:false}),thumbCanvas=document.createElement('canvas'),thumbCtx=thumbCanvas.getContext('2d',{willReadFrequently:true}),TW=96,TH=54;thumbCanvas.width=TW;thumbCanvas.height=TH;
  let baseSettings=normalizePresentation().video,settings=baseSettings,gameQuality=null,lastSentRate=0,lastRateSent=0,suspended=false,worker=null,generation=0,mode='raw',w=0,h=0,codecW=0,codecH=0,localProfile=null,waiting=0,lastDecoded=0,lastRate=0,started=0,bitrate=0,bytes=0,rateStart=performance.now(),measured=0,freezeUntil=0,blackUntil=0,link=null,dip=1,quality=1,prevThumb=null,lastEffect=0,hasFrame=false,queue=[],fallbackPending=false;
+ let receivingStopped=false,drainDue=-Infinity,drainRemaining=0;
  let lastDisplayedT=null,lastDisplayedAt=null,visibleDamaged=0,linkBad=false,rateSampled=false,presentSerial=0,lastFailure=null;const failureHistory=[];
  let captureSum=0,captureCount=0,displayWaitSum=0,mailboxDrops=0,codecDrops=0;
  let presented=0,discarded=0,ageSum=0,decodeAgeSum=0,decoded=0,statsStart=performance.now(),stats={fps:0,age:0,decodeAge:0,discarded:0};
  let encodeSum=0,decodeSum=0,encoded=0,decodeTimed=0,workerDrops=0,previousPresent=0,intervalSum=0,intervals=0,glitchUntil=0,strips=[];
  function clearQueue(){for(const e of queue)e.frame.close();queue=[]}
  function reset(){
-  lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;linkBad=false;rateSampled=false;
+  receivingStopped=false;drainDue=-Infinity;drainRemaining=0;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;linkBad=false;rateSampled=false;
   captureSum=captureCount=displayWaitSum=mailboxDrops=codecDrops=0;
   presented=discarded=ageSum=decodeAgeSum=decoded=encodeSum=decodeSum=encoded=decodeTimed=workerDrops=intervalSum=intervals=0;
   statsStart=performance.now();stats={fps:0,age:0,decodeAge:0,discarded:0};
@@ -125,11 +126,11 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   try{
    if(!globalThis.VideoFrame||!globalThis.Worker||!globalThis.isSecureContext)throw Error('WebCodecs unavailable');
    const g=generation;worker=new Worker('/video-codec-worker.mjs',{type:'module'});
-   worker.onerror=e=>{if(g===generation)fallback(e.message||'Video worker error')};
+   worker.onerror=e=>{if(g===generation&&!receivingStopped)fallback(e.message||'Video worker error')};
    worker.onmessage=({data:m})=>{
     if(m.generation!==generation){m.frame?.close();return}
     if(m.type==='ready'){mode='avc';lastDecoded=performance.now()}
-    else if(m.type==='error')fallback(m.message||'Codec worker error');
+    else if(m.type==='error'){if(!receivingStopped)fallback(m.message||'Codec worker error');}
     else if(m.type==='ack')waiting=Math.max(0,waiting-1);
     else if(m.type==='bytes'){bytes+=m.bytes;if(Number.isFinite(m.ms)){encoded++;encodeSum+=m.ms}}
     else if(m.type==='dropped'){workerDrops++;codecDrops++;}
@@ -145,7 +146,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   if(mode==='failed'){hasFrame=false;display.hidden=true;}
  }
  function enqueue(frame,t){
-  if(!settings.enabled){frame.close();return}
+  if(!settings.enabled||receivingStopped||performance.now()<freezeUntil){frame.close();return}
   queue.push({frame,t,readyAt:performance.now()});queue.sort((a,b)=>a.t-b.t);
   const limit=Math.min(32,Math.ceil(settings.delay*renderFps/1000)+5);
   while(queue.length>limit){queue.shift().frame.close();discarded++}
@@ -196,7 +197,7 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
  }
  let captureSeenAt=null;
  function capture(now){
-  if(suspended||!settings.enabled||!ctx||!stageCtx)return;
+  if(suspended||receivingStopped||!settings.enabled||!ctx||!stageCtx)return;
   resize();
   // A frozen main thread (shader compile, large uploads) is not a codec failure: the time the page was
    // stalled does not count towards the start-up and decoder-silence watchdogs.
@@ -234,16 +235,21 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   if(now-statsStart>=1000){stats={fps:presented*1000/(now-statsStart),age:presented?ageSum/presented:0,decodeAge:decoded?decodeAgeSum/decoded:0,decodedCount:decoded,discarded,workerDrops,encodeMs:encoded?encodeSum/encoded:0,decodeMs:decodeTimed?decodeSum/decodeTimed:0,intervalMs:intervals?intervalSum/intervals:0,captureMs:captureCount?captureSum/captureCount:null,displayWaitMs:presented?displayWaitSum/presented:null,mailboxDrops,codecDrops};captureSum=captureCount=displayWaitSum=mailboxDrops=codecDrops=0;presented=discarded=ageSum=decoded=decodeAgeSum=encodeSum=decodeSum=encoded=decodeTimed=workerDrops=intervalSum=intervals=0;statsStart=now}
   if(suspended||!settings.enabled||!ctx||mode==='raw'||mode==='starting'||mode==='failed')return;
   if(now-rateStart>=1000){measured=bytes*8/(now-rateStart)/1000;rateSampled=true;bytes=0;rateStart=now}
-  if(now-lastEffect>=500){
+  if(!receivingStopped&&now>=freezeUntil&&now-lastEffect>=500){
    lastEffect=now;
-   if(Math.random()<settings.freeze/200)freezeUntil=now+180+Math.random()*420+(settings.linkMode==='dynamic'?settings.freeze/100*settings.burst*.4:0);
+   if(Math.random()<settings.freeze/200){freezeUntil=now+180+Math.random()*420+(settings.linkMode==='dynamic'?settings.freeze/100*settings.burst*.4:0);drainRemaining=queue.length;drainDue=-Infinity;}
    if(Math.random()<settings.blackout/400)blackUntil=now+200+Math.random()*400;
    if(settings.glitch>0&&Math.random()<settings.glitch/200){glitchUntil=now+120+Math.random()*180;strips=Array.from({length:3},()=>({y:Math.random(),dy:.025+Math.random()*.055,shift:(Math.random()-.5)*.06}))}
   }
   if(now<blackUntil){ctx.fillStyle='#101010';ctx.fillRect(0,0,w,h);display.hidden=false;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;return}
-  if(now<freezeUntil&&hasFrame)return;
   let next;
-  while(queue.length&&queue[0].t+settings.delay<=now){if(next){next.frame.close();discarded++}next=queue.shift()}
+  // Stop arrivals, not playback: display each previously received frame in order.
+  if(receivingStopped||now<freezeUntil||drainRemaining>0){
+   if(queue.length&&queue[0].t+settings.delay<=now&&now>=drainDue){next=queue.shift();drainDue=now+1000/renderFps;drainRemaining=Math.max(0,drainRemaining-1);}
+   if(!queue.length)drainRemaining=0;
+  }else{
+   while(queue.length&&queue[0].t+settings.delay<=now){if(next){next.frame.close();discarded++}next=queue.shift()}
+  }
   if(!next)return;
   try{
    ctx.save();ctx.imageSmoothingEnabled=mode!=='approx';
@@ -274,11 +280,13 @@ const prev=document.createElement('canvas'),prevCtx=prev.getContext('2d',{alpha:
   }catch(e){display.hidden=true;hasFrame=false;lastDisplayedT=lastDisplayedAt=null;visibleDamaged=0;try{ctx.restore()}catch{}if(localProfile?.requireAvc)fallback(e.message||String(e))}
   finally{next.frame.close()}
  }
+ function stopReceiving(){receivingStopped=true;drainRemaining=queue.length;drainDue=-Infinity;}
+ function drained(){return receivingStopped&&queue.length===0;}
  function label(){if(!settings.enabled||mode==='raw')return '原始';if(mode==='avc')return 'AVC '+measured.toFixed(1)+' Mb/s';if(mode==='approx')return '画面效果';return '画面加载中…'}
  function signalStatus(now=performance.now()){
   const active=mode==='avc'||mode==='approx',totalBlocks=Math.ceil(w/MB)*Math.ceil(h/MB);
-  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,presentSerial,lastFailure,failureHistory:failureHistory.slice(),codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&now<freezeUntil,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
+  return {enabled:settings.enabled,linkMode:baseSettings.linkMode,mode,gameQuality,presentSerial,lastFailure,failureHistory:failureHistory.slice(),codecWidth:codecW,codecHeight:codecH,captureMs:stats.captureMs,decodeAge:mode==='avc'&&stats.decodedCount>0?stats.decodeAge:null,displayWaitMs:stats.displayWaitMs,displayHold:active&&hasFrame&&lastDisplayedAt!==null?Math.max(0,now-lastDisplayedAt):null,mailboxDrops:stats.mailboxDrops??0,codecDrops:stats.codecDrops??0,queueDepth:queue.length,hasFrame:active&&hasFrame,bad:active&&linkBad,frozen:active&&hasFrame&&(receivingStopped||now<freezeUntil)&&queue.length===0,freezeRemaining:Math.max(0,freezeUntil-now),damagedBlocks:visibleDamaged,totalBlocks,damagePercent:totalBlocks?visibleDamaged/totalBlocks*100:0,targetMbps:mode==='avc'?Math.max(.25,bitrate*dip/1e6):settings.bitrate,requestedMbps:mode==='avc'?lastSentRate/1e6:null,measuredMbps:mode==='avc'&&rateSampled?measured:null,fps:stats.fps,delay:settings.delay,frameAge:active&&hasFrame&&lastDisplayedT!==null?Math.max(0,now-lastDisplayedT):null,blocks:settings.blocks,burst:settings.burst,heal:settings.heal,freeze:settings.freeze};
  }
  function dispose(){generation++;worker?.terminate();worker=null;clearQueue();display.hidden=true;mode='raw'}
- return {configure,setLocalProfile,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
+ return {configure,setLocalProfile,updateQuality,resetQuality,suspend,resume,restart:()=>{if(w&&h)reset()},stopReceiving,drained,capture,present,label,dispose,signalStatus,stats:()=>({...stats,mode,gameQuality,linkMode:baseSettings.linkMode})};
 }
