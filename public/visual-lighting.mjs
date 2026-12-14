@@ -18,8 +18,22 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  const oldMargin='margin = 0.25 * pow( closestEdge, 2.0 );';
  const widerFade=chunk.includes(oldMargin);
  if(widerFade)THREE.ShaderChunk.lights_fragment_begin=chunk.replace(oldMargin,'margin = max( 0.04, 0.25 * pow( closestEdge, 2.0 ) );');
- function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=walk?[4,18,90][csm.lights.indexOf(l)]??90:220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
- updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=walk?.035:.12;l.shadow.radius=walk?2.5:1.5;if(shadowDebug)l.shadow.intensity=0;}
+ function updateFrustums(){
+  csm.updateFrustums();
+  for(const [i,l] of csm.lights.entries()){
+   const c=l.shadow.camera;
+   if(widerFade){const pad=walk?[4,18,90][i]??90:220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;}
+   if(walk){
+    // Retain caster margin; normalize world-space bias for each shadow footprint.
+    const width=c.right-c.left,height=c.top-c.bottom,texel=Math.max(width,height)/csm.shadowMapSize;
+    c.far=csm.lightMargin+Math.hypot(width,height)+100;
+    l.shadow.bias=-Math.max(.12,texel*1.6)/(c.far-c.near);
+    l.shadow.normalBias=Math.max(.055,texel*.75);
+   }
+   c.updateProjectionMatrix();
+  }
+ }
+ updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){if(!walk)l.shadow.normalBias=.12;l.shadow.radius=walk?2.5:1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
  // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
  const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalNight:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalInterior:{value:THERMAL_INTERIOR_C/100},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
@@ -77,7 +91,12 @@ export const AO_FRAGMENT = `
  uniform mat4 inverseProjection;
  uniform mat4 projection;
  varying vec2 screenUV;
- vec3 viewPosition(vec2 uv,float d){vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);return v.xyz/v.w;}
+ vec3 viewPosition(vec2 uv,float d){
+   #ifdef WALK_DEPTH_PIXELS
+   vec2 depthSize=vec2(textureSize(sceneDepth,0));
+   uv=(clamp(floor(uv*depthSize),vec2(0.),depthSize-1.)+.5)/depthSize;
+   #endif
+   vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);return v.xyz/v.w;}
  void main(){
    float depth=texture2D(sceneDepth,screenUV).r;
    if(depth>=.999999){gl_FragColor=vec4(1.0);return;}
@@ -130,6 +149,10 @@ export const CONTACT_FRAGMENT = `
  uniform float gradeTime;
  varying vec2 screenUV;
  vec3 viewPosition(vec2 uv, float d) {
+   #ifdef WALK_DEPTH_PIXELS
+   vec2 depthSize=vec2(textureSize(sceneDepth,0));
+   uv=(clamp(floor(uv*depthSize),vec2(0.),depthSize-1.)+.5)/depthSize;
+   #endif
    vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
    return v.xyz/v.w;
  }

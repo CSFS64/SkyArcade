@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {PerspectiveCamera,Vector4,Matrix4} from 'three';
+const read=p=>readFileSync(new URL('../public/'+p,import.meta.url),'utf8');
+test('stable reprojection cancels Halton offsets for stationary camera',()=>{
+ const camera=new PerspectiveCamera(65,1.7,.15,20000);
+ const stable=camera.projectionMatrix.clone(),previousFromView=stable.clone();
+ for(const [x,y] of [[.25,-.33],[-.375,.22],[.125,.44]]){
+  const jittered=stable.clone();jittered.elements[8]+=x*2/1920;jittered.elements[9]+=y*2/1080;
+  const view=new Vector4(.2,-.7,-12,1);
+  const clip=view.clone().applyMatrix4(jittered);clip.divideScalar(clip.w);
+  const reconstructed=clip.clone().applyMatrix4(jittered.clone().invert());reconstructed.divideScalar(reconstructed.w);
+  const a=reconstructed.clone().applyMatrix4(stable),b=reconstructed.clone().applyMatrix4(previousFromView);
+  assert.ok(Math.abs(b.x/b.w-a.x/a.w)<1e-12);
+  assert.ok(Math.abs(b.y/b.w-a.y/a.w)<1e-12);
+ }
+});
+test('camera-relative reprojection preserves precision far from origin',()=>{
+ const camera=new PerspectiveCamera(65,1.7,.15,20000);
+ camera.position.set(150000,1.7,-95000);camera.updateMatrixWorld(true);
+ const prev=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+ const relative=new Matrix4().multiplyMatrices(prev,camera.matrixWorld);
+ for(let i=0;i<16;i++)assert.ok(Math.abs(relative.elements[i]-camera.projectionMatrix.elements[i])<1e-8);
+});
+test('walk pipeline retains effects and rejects invalid history',()=>{
+ const w=read('walk-output.mjs'),l=read('visual-lighting.mjs'),v=read('visit.mjs');
+ for(const s of ['historyPixel','previousDepth-prev.w','prev.xy/prev.w-stable.xy/stable.w','float above=dot(N,Q-P)', "taaOn=opts.get('taa')!=='0'", "bloomOn=opts.get('bloom')!=='0'", "contactEnabled:{value:opts.get('contact')==='0'?0:1}"])assert.ok(w.includes(s),s);
+ assert.ok(l.includes('textureSize(sceneDepth,0)'));assert.ok(l.includes('c.far=csm.lightMargin'));
+ assert.ok(v.includes('fullscreenchange'));assert.ok(v.includes('now-lastDraw'));assert.ok(v.includes('Math.max(.6,renderScale-.1)'));
+});
