@@ -1,5 +1,7 @@
 import {BUILDING_ASSETS} from './building-assets.mjs';
 import {SETTLEMENT_BY_ID,isPaved,isHomestead} from './settlement-catalog.mjs';
+import {KIT_FOOTPRINTS} from './kit-footprints.mjs';
+import {selectVisual,visualFamily} from './village-visual.mjs';
 // Art direction for a fictional temperate landscape. No geographic data.
 import { elevation, vegetation } from './world-pack.mjs';
 export const clamp01=v=>Math.max(0,Math.min(1,v));
@@ -54,6 +56,19 @@ export function villageForTile(p,tx,tz){
  const v=generateVillage(p,tx,tz);cache.set(key,v);if(cache.size>100)cache.delete(cache.keys().next().value);
  return v;
 }
+// Real footprint of the art that will stand on a plot (Blender kit, see kit-footprints.mjs), in the model
+// frame: ground extents gw × gd centred at (gx, gz), bounds bw × bd (eaves), and the base rectangles.
+// Houses resolve their visual variant exactly as the renderer does (family of the tile, roof seed).
+export function artFootprint(p,family,asset,roof){
+ let fp=null;
+ if(asset.kind==='house'&&BUILDING_ASSETS.includes(asset)){const spec=selectVisual(family,{kind:'house',roof,assetId:asset.id},p.seed,true);if(spec)fp=KIT_FOOTPRINTS['kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound)];}
+ else fp=KIT_FOOTPRINTS['sk-'+asset.id];
+ if(!fp)return {gw:asset.width,gd:asset.depth,gx:0,gz:0,bw:asset.width,bd:asset.depth,rects:[[0,0,asset.width,asset.depth]]};
+ const [x0,x1,z0,z1]=fp.ground;
+ return {gw:x1-x0,gd:z1-z0,gx:(x0+x1)/2,gz:(z0+z1)/2,bw:Math.max(fp.w,x1-x0),bd:Math.max(fp.d,z1-z0),rects:fp.rects};
+}
+// Model origin for a ground-footprint centre q, given the final yaw (Object3D.rotation.y).
+const originOf=(q,angle,fp)=>{const c=Math.cos(angle),s=Math.sin(angle);return {x:q.x-(c*fp.gx+s*fp.gz),z:q.z-(-s*fp.gx+c*fp.gz)};};
 function generateVillage(p,tx,tz){
  const s=p.tileSize,k=p.seed+190,R=(i,j=0)=>hash(tx*37+i*17,tz*43+j*29,k+101+i),r=hash(tx,tz,k+15);
  if(s<1000||hash(tx,tz,k)>.58)return null;
@@ -111,24 +126,58 @@ function generateVillage(p,tx,tz){
   if(Math.min(...heights)<15||Math.max(...heights)-Math.min(...heights)>42||vegetation(p,x,z)>.53)continue;
   const homes=[],lots=[],lotGroups=rows.map(()=>[[],[]]),gardenTrees=[];
   const inside=q=>q.x>tx*s+12&&q.x<(tx+1)*s-12&&q.z>tz*s+12&&q.z<(tz+1)*s-12;
-  const tree=(u,v,height,seed)=>{const q=point(u,v);if(!inside(q)||elevation(p,q.x,q.z)<14||gardenTrees.some(t=>Math.abs(t.x-q.x)<4.5&&Math.abs(t.z-q.z)<4.5))return;if(homes.some(h=>Math.abs(h.u-u)<h.w/2+2.5&&Math.abs(h.v-v)<h.d/2+2.5))return;gardenTrees.push({...q,height,r:hash(Math.round(u*7),Math.round(v*7),k+41+seed),s:hash(Math.round(v*7),Math.round(u*7),k+42+seed)});};
+  // Cross streets (with the widening where they meet the outer rows): is [ua,ub] × [va,vb] clear of them?
+  const crossClear=(ua,ub,va,vb,margin=3)=>!crossSpans.some(c=>{const lo=c.lo-(c.lo<0?4:0),hi=c.hi+(c.hi>0?4:0);return ub>c.u-2.7-margin&&ua<c.u+2.7+margin&&Math.max(va,vb)>lo&&Math.min(va,vb)<hi;});
+  // Distance from (u,v) to the nearest street surface edge (negative on it).
+  const roadGap=(u,v)=>{let g=Infinity;for(const row of rows){if(u<row.start-4||u>row.end+4)continue;g=Math.min(g,Math.abs(v-rowAt(row,u))-row.width/2);}
+   for(const c of crossSpans){const lo=c.lo-(c.lo<0?4:0),hi=c.hi+(c.hi>0?4:0);if(v>lo&&v<hi)g=Math.min(g,Math.abs(u-c.u)-2.7);}return g;};
+  // Near a homestead fence line (front, sides, yard back)?
+  const nearFence=(u,v,r)=>lots.some(l=>{if(l.fence==null)return false;const row=rows[l.rowIndex],d=(v-rowAt(row,u))*l.side-row.width/2,lu0=l.left??l.u-l.width/2,lu1=l.right??l.u+l.width/2,back=l.yardDepth??l.setback+l.houseDepth+14;
+   if(u<lu0-r||u>lu1+r||d<l.fence-r||d>back+r)return false;return Math.abs(d-l.fence)<r||Math.abs(d-back)<r||Math.abs(u-lu0)<r||Math.abs(u-lu1)<r;});
+  const pavementPlan=[],mainIndex=rows.findIndex(q=>q.main);
+  // Pavements (concrete slabs; drawn by street life): both sides of a town's main and panel-block streets,
+  // one side of a large village's centre stretch. d0..d1 from the road edge.
+  const pavements=pavementPlan;
+  if(type==='town'){for(const side of [-1,1])pavements.push({row:mainIndex,side,u0:rows[mainIndex].start+4,u1:rows[mainIndex].end-4,d0:.2,d1:2.4});
+   const mi=rows.findIndex(q=>q.role==='micro');if(mi>=0)for(const side of [-1,1])pavements.push({row:mi,side,u0:rows[mi].start+2,u1:rows[mi].end-2,d0:.2,d1:2.0});}
+  else if(type==='large'&&Number.isFinite(centreU))pavements.push({row:mainIndex,side:R(63)<.5?-1:1,u0:Math.max(rows[mainIndex].start+4,centreU-190),u1:Math.min(rows[mainIndex].end-4,centreU+190),d0:.2,d1:1.8});
+  const onPavement=(u,v)=>pavementPlan.some(q=>{const row=rows[q.row],d=(v-rowAt(row,u))*q.side-row.width/2;return u>q.u0-1&&u<q.u1+1&&d>q.d0-.8&&d<q.d1+.8;});
+  const tree=(u,v,height,seed)=>{const q=point(u,v);if(!inside(q)||elevation(p,q.x,q.z)<14||gardenTrees.some(t=>Math.abs(t.x-q.x)<4.5&&Math.abs(t.z-q.z)<4.5))return;if(homes.some(h=>Math.abs(h.u-u)<h.w/2+2.5&&Math.abs(h.v-v)<h.d/2+2.5))return;
+   if(roadGap(u,v)<1.2||nearFence(u,v,.75)||onPavement(u,v))return;gardenTrees.push({...q,height,r:hash(Math.round(u*7),Math.round(v*7),k+41+seed),s:hash(Math.round(v*7),Math.round(u*7),k+42+seed)});};
   const yawAt=(row,u,side,jitter)=>-angle-Math.atan((curve(u+1)-curve(u-1)+rowAt(row,u+1)-rowAt(row,u-1))/2)+(side<0?Math.PI:0)+jitter;
   // Place one building. w/d: footprint along/away from the street; perp turns a block end-on to the street.
   const vergeOf=li=>lerp(S.verge,R(55,li));
+  const family=visualFamily(p.seed,tx,tz);
+  // World → village (u, v) and the ground corners of a footprint placed at origin with yaw (for curved roads,
+  // where a building turned to the road is not aligned with the v offset).
+  const toUV=(wx,wz)=>{const dx=wx-x,dz=wz-z,uu=dx*co+dz*si;return {u:uu,v:-dx*si+dz*co-curve(uu)};};
+  const cornersUV=(fp,origin,yaw)=>{const c=Math.cos(yaw),sn=Math.sin(yaw),out=[];for(const [rx,rz,rw,rd] of fp.rects)for(const [sx,sz] of [[-1,-1],[1,-1],[1,1],[-1,1]]){const lx=rx+sx*rw/2,lz=rz+sz*rd/2;out.push(toUV(origin.x+c*lx+sn*lz,origin.z-sn*lx+c*lz));}return out;};
+  const distOf=(row,side,c)=>(c.v-rowAt(row,c.u))*side-row.width/2;
+  // Place one building by its real ground footprint (u along the street, v away from it); the model origin is
+  // offset so the footprint lands where planned. Spacing between buildings uses the eaves.
   function place(li,side,u,asset,{kind,setback,lotW,lotD,perp=false,jitter=0,slope=3.5,style,seed,fence=null}){
-   const row=rows[li],w=perp?asset.depth:asset.width,d=perp?asset.width:asset.depth;
-   const street=rowAt(row,u),v=street+side*(row.width/2+setback+d/2),q=point(u,v);
+   const row=rows[li],roof=R(30,seed),fp=artFootprint(p,family,asset,roof);
+   const w=perp?fp.gd:fp.gw,d=perp?fp.gw:fp.gd,bw=perp?fp.bd:fp.bw,bd=perp?fp.bw:fp.bd;
+   const street=rowAt(row,u),angle=yawAt(row,u,side,jitter)+(perp?Math.PI/2:0);
+   // Push the building back until its nearest ground corner keeps the planned setback.
+   let v=street+side*(row.width/2+setback+d/2),q=point(u,v),corners=cornersUV(fp,originOf(q,angle,fp),angle);
+   for(let k=0;k<3;k++){const deficit=setback-Math.min(...corners.map(c=>distOf(row,side,c)));if(deficit<=.03)break;v+=side*deficit;q=point(u,v);corners=cornersUV(fp,originOf(q,angle,fp),angle);}
    if(!inside(q))return null;
-   const corners=[point(u-w/2,v-d/2),point(u+w/2,v-d/2),point(u-w/2,v+d/2),point(u+w/2,v+d/2)].map(c=>elevation(p,c.x,c.z));
-   if(elevation(p,q.x,q.z)<14||Math.max(...corners)-Math.min(...corners)>slope)return null;
-   if(homes.some(h=>Math.abs(h.u-u)<(h.w+w)/2+1.5&&Math.abs(h.v-v)<(h.d+d)/2+1.5))return null;
-   if(crossSpans.some(c=>Math.abs(c.u-u)<w/2+4&&Math.min(street,v)<c.hi+1&&Math.max(street,v)>c.lo-1))return null;
-   const home={...q,u,v,w,d,h:asset.height,kind,assetId:asset.id,angle:yawAt(row,u,side,jitter)+(perp?Math.PI/2:0),roof:R(30,seed),shed:false,tint:.86+.14*R(37,seed)};
-   homes.push(home);
+   const heights=[point(u-w/2,v-d/2),point(u+w/2,v-d/2),point(u-w/2,v+d/2),point(u+w/2,v+d/2)].map(c=>elevation(p,c.x,c.z));
+   if(elevation(p,q.x,q.z)<14||Math.max(...heights)-Math.min(...heights)>slope)return null;
+   if(homes.some(h=>Math.abs(h.u-u)<(h.bw+bw)/2+1.2&&Math.abs(h.v-v)<(h.bd+bd)/2+1.2))return null;
+   if(!crossClear(u-bw/2,u+bw/2,street,v+side*d/2,1.3))return null;
+   const home={...originOf(q,angle,fp),u,v,w,d,bw,bd,mbw:fp.bw,mbd:fp.bd,h:asset.height,kind,assetId:asset.id,angle,roof,shed:false,tint:.86+.14*R(37,seed),rects:fp.rects};
    const neighbor=rows[li+side],available=neighbor?Math.abs(rowAt(neighbor,u)-street)*.5-row.width*.5-2:lotD;
    const depth=Math.max(setback+d+2,Math.min(available,lotD));
-   const lot={u,v,row:street,side,width:lotW,depth,kind,setback,fence,front:street+side*row.width/2,style,houseDepth:d,houseWidth:w,rowIndex:li};
-   lots.push(lot);lotGroups[li][side===1?1:0].push(lot);
+   // The plot stops short of a cross street (its side fence would stand on the road).
+   let left=u-lotW/2,right=u+lotW/2;const far=street+side*(row.width/2+depth);
+   for(const c of crossSpans){const lo=c.lo-(c.lo<0?4:0),hi=c.hi+(c.hi>0?4:0);if(Math.max(street,far)<lo||Math.min(street,far)>hi)continue;
+    if(c.u<u&&c.u+3.5>left)left=c.u+3.5;if(c.u>u&&c.u-3.5<right)right=c.u-3.5;}
+   if(right-left<w+1.5||corners.some(c=>c.u<left+.5||c.u>right-.5))return null;
+   const houseBack=Math.max(...corners.map(c=>distOf(row,side,c)));
+   const lot={u,v,row:street,side,width:right-left,left,right,depth,kind,setback,fence,front:street+side*row.width/2,style,houseDepth:d,houseWidth:w,houseBack,rowIndex:li};
+   homes.push(home);lots.push(lot);lotGroups[li][side===1?1:0].push(lot);
    return {home,lot};
   }
   // Licensed apartment models are mixed with the procedural panel blocks for variety.
@@ -189,35 +238,49 @@ function generateVillage(p,tx,tz){
     const placed=place(li,side,u,asset,{kind:villa?'villa':'house',setback,lotW:plotW,lotD,jitter:(.5-R(36,j+7))*.12,style,seed:j,fence});
     if(!placed)continue;
     const {lot}=placed,yard=setback+lot.houseDepth;
+    lot.yardDepth=Math.max(yard,lot.houseBack)+14; // the yard fence; outbuildings extend it when they stand further back
     if(!villa&&asset.id!=='farm-house'){
      const left=R(44,j)<.5?-1:1,kitchen=SETTLEMENT_BY_ID['sa-kitchen'],shed=SETTLEMENT_BY_ID['sa-shed'];
-     const outbuilding=(a,du,dv,turn)=>{const uu=u+du,vv=rowAt(row,uu)+side*(row.width/2+dv+a.depth/2),q=point(uu,vv);
-      if(!inside(q)||homes.some(o=>Math.abs(o.u-uu)<(o.w+a.width)/2+.8&&Math.abs(o.v-vv)<(o.d+a.depth)/2+.8))return;
-      homes.push({...q,u:uu,v:vv,w:turn?a.depth:a.width,d:turn?a.width:a.depth,h:a.height,kind:'outbuilding',assetId:a.id,angle:yawAt(row,uu,side,(.5-R(45,j))*.1)+(turn?Math.PI/2:0),roof:R(46,j),shed:true,tint:.86+.14*R(47,j)});};
-     if(style>.15)outbuilding(kitchen,left*(plotW/2-kitchen.width/2-1.5),yard+2+3*R(48,j),false);
-     if(style>.3&&lot.depth>yard+20)outbuilding(shed,-left*(plotW/2-shed.depth/2-1.5),yard+9+8*R(49,j),true);
+     // dv: distance of the outbuilding's near side from the road edge; it stays inside the yard fence.
+     const outbuilding=(a,du,dv,turn)=>{const fp=artFootprint(p,family,a,0),w=turn?fp.gd:fp.gw,d=turn?fp.gw:fp.gd,bw=turn?fp.bd:fp.bw,bd=turn?fp.bw:fp.bd;
+      const uu=u+du,vv=rowAt(row,uu)+side*(row.width/2+dv+d/2),q=point(uu,vv);
+      if(!inside(q)||homes.some(o=>Math.abs(o.u-uu)<(o.bw+bw)/2+.8&&Math.abs(o.v-vv)<(o.bd+bd)/2+.8))return;
+      if(uu-bw/2<lot.left+.6||uu+bw/2>lot.right-.6||!crossClear(uu-bw/2,uu+bw/2,vv-d/2,vv+d/2,1.5))return;
+      const angle=yawAt(row,uu,side,(.5-R(45,j))*.1)+(turn?Math.PI/2:0),origin=originOf(q,angle,fp),cs=cornersUV(fp,origin,angle);
+      if(cs.some(c=>c.u<lot.left+.5||c.u>lot.right-.5||distOf(row,side,c)<lot.setback+lot.houseDepth+.8))return;
+      homes.push({...origin,u:uu,v:vv,w,d,bw,bd,mbw:fp.bw,mbd:fp.bd,h:a.height,kind:'outbuilding',assetId:a.id,angle,roof:R(46,j),shed:true,tint:.86+.14*R(47,j),rects:fp.rects});
+      lot.yardDepth=Math.max(lot.yardDepth,Math.max(...cs.map(c=>distOf(row,side,c)))+2.2);};
+     const kw=artFootprint(p,family,kitchen,0).bw,sd=artFootprint(p,family,shed,0).bd;
+     if(style>.15)outbuilding(kitchen,left*(plotW/2-kw/2-1.5),yard+2.5+3*R(48,j),false);
+     if(style>.3&&lot.depth>yard+20)outbuilding(shed,-left*(plotW/2-sd/2-1.5),yard+6+6*R(49,j),true);
     }
     // Orchard behind the yard, a tree by the house, vegetable strips beyond (terrain mask).
-    if(lot.depth>yard+24&&style>.12){
+    if(lot.depth>lot.yardDepth+10&&style>.12){
      const rowsOf=style>.55?3:2,cols=Math.max(1,Math.floor((plotW-4)/6.5));
-     for(let a=0;a<rowsOf;a++)for(let b=0;b<cols;b++)if(R(50,j*13+a*5+b)<.82)tree(u+(b-(cols-1)/2)*6.5,rowAt(row,u)+side*(row.width/2+yard+14+a*6.5),4.2+3.2*R(51,j*13+a*5+b),j*13+a*5+b);
+     for(let a=0;a<rowsOf;a++)for(let b=0;b<cols;b++)if(R(50,j*13+a*5+b)<.82)tree(u+(b-(cols-1)/2)*6.5,rowAt(row,u)+side*(row.width/2+lot.yardDepth+3.5+a*6.5),4.2+3.2*R(51,j*13+a*5+b),j*13+a*5+b);
     }
     if(style>.6)tree(u+(R(52,j)-.5)*plotW*.6,rowAt(row,u)+side*(row.width/2+fence+Math.max(1.8,(setback-fence)*.5)),5.5+4*R(53,j),j+991);
     // A fruit tree, willow or lilac in front of the fence.
-    if(R(57,j)<.24)tree(u+(R(58,j)-.5)*plotW*.7,rowAt(row,u)+side*(row.width/2+fence*(.6+.25*R(59,j))),5+7*R(60,j),j+5003);
+    // (clear of the gas main, which runs 0.45 m in front of the nearest fence of the street)
+    if(R(57,j)<.24&&vergeOf(li)>3.2)tree(u+(R(58,j)-.5)*plotW*.7,rowAt(row,u)+side*(row.width/2+Math.min(vergeOf(li)-1.9,Math.max(1.3,fence*(.6+.25*R(59,j))))),5+7*R(60,j),j+5003);
    }
   }
-  // Roadside poplars and limes along the main street of larger places.
+  // Roadside poplars and limes along the main street of larger places: beyond the pavement, clear of fences.
   if(type==='large'||type==='town'){
-   const main=rows.find(q=>q.main);
+   const main=rows[mainIndex];
    for(const side of [-1,1])for(let u=main.start+8,n=0;u<main.end-8;u+=11+5*R(60,n),n++){
-    if(crossSpans.some(c=>Math.abs(c.u-u)<9&&c.lo<=0&&c.hi>=0)||lots.some(l=>l.rowIndex===rows.indexOf(main)&&l.side===side&&Math.abs(l.u-u)<2.5))continue;
-    if(R(61,n+side*500)<.72)tree(u,rowAt(main,u)+side*(main.width/2+1.8),9+6*R(62,n+side*500),7000+n+side*500);
+    if(crossSpans.some(c=>Math.abs(c.u-u)<9&&c.lo<=0&&c.hi>=0)||lots.some(l=>l.rowIndex===mainIndex&&l.side===side&&Math.abs(l.u-u)<2.5))continue;
+    const pave=pavements.find(q=>q.row===mainIndex&&q.side===side&&u>q.u0-1&&u<q.u1+1),d=pave?pave.d1+.9:1.8;
+    const lot=lots.find(l=>l.rowIndex===mainIndex&&l.side===side&&u>l.left-.5&&u<l.right+.5);
+    if(lot&&lot.fence!=null&&d>lot.fence-.9||lot&&lot.fence==null)continue;
+    if(R(61,n+side*500)<.72)tree(u,rowAt(main,u)+side*(main.width/2+d),9+6*R(62,n+side*500),7000+n+side*500);
    }
   }
+  // A building placed after a tree wins: drop trunks that ended up inside or against a footprint.
+  for(let i=gardenTrees.length-1;i>=0;i--){const t=gardenTrees[i],tu=toUV(t.x,t.z);if(homes.some(h=>Math.abs(h.u-tu.u)<h.w/2+1.2&&Math.abs(h.v-tu.v)<h.d/2+1.2))gardenTrees.splice(i,1);}
   const houseCount=homes.filter(q=>q.kind==='house'||q.kind==='villa').length;
   if(houseCount<(type==='farmstead'?2:8)||type==='town'&&!homes.some(q=>q.kind==='apartment'))continue;
-  return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,crossSpans,laneWidth,type,centreU,homes,lots,lotGroups,gardenTrees,point};
+  return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,crossSpans,laneWidth,type,centreU,homes,lots,lotGroups,gardenTrees,point,pavements:pavementPlan};
  }return null;
 }
 export function villageMask(v,x,z){
@@ -234,7 +297,7 @@ export function villageMask(v,x,z){
   let lo=0,hi=group.length;
   while(lo<hi){const mid=(lo+hi)>>1;if(group[mid].u<u)lo=mid+1;else hi=mid;}
   for(let j=Math.max(0,lo-1);j<Math.min(group.length,lo+1);j++){
-   const lot=group[j],edge=Math.abs(u-lot.u)-lot.width*.5,front=lot.fence??0;
+   const lot=group[j],edge=lot.left!=null?Math.max(lot.left-u,u-lot.right):Math.abs(u-lot.u)-lot.width*.5,front=lot.fence??0;
    const inside=(1-smooth(clamp01((edge+1)/3)))*(1-smooth(clamp01((dist-lot.depth+1)/4)))*smooth(clamp01((dist-front+1)/2));
    yard=Math.max(yard,inside);
    // The verge in front of a homestead's fence is village grass, not the surrounding field.

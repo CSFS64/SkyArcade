@@ -2,6 +2,7 @@
 //   node scripts/blender/kit-specs.mjs /tmp/kit-specs.json
 //   python3.13 scripts/blender/village-kit.py /tmp/kit-specs.json /tmp/village-kit-raw.glb   (pip install bpy; Python 3.13)
 //   npx @gltf-transform/cli meshopt /tmp/village-kit-raw.glb public/assets/models/village-kit/village-kit.glb --level high
+//   node scripts/blender/kit-footprints.mjs   (footprints for the settlement layout)
 import {writeFileSync} from 'node:fs';
 import {FAMILIES,originalVariant} from '../../public/village-visual.mjs';
 import {SETTLEMENT_ASSETS} from '../../public/settlement-catalog.mjs';
