@@ -292,7 +292,15 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     diffuseColor.rgb=mix(diffuseColor.rgb,leafc,leaf*.75);
     ${SCENE_PROFILE.walk?streetFinish(key,!!base):''}
     float holes=smoothstep(${holes.toFixed(2)},${(holes+.06).toFixed(2)},edgeNoise(w*5.7+11.))*(1.-smoothstep(thr+.2,thr+.8,e));
-    diffuseColor.a*=max(cov*(1.-holes),outside*.8);}`);
+    ${SCENE_PROFILE.walk&&k==='pv-litter'?`
+    // The signed edge is in metres. Break up the fringe with the same
+    // stationary noise as the other patches, leaving gaps for the sod.
+    float mulch=smoothstep(-.26,1.32,e+.92*(.46-n));
+    float fragments=smoothstep(.32,.72,edgeNoise(w*3.1+vPatch.z));
+    diffuseColor.rgb=mix(soil,diffuseColor.rgb*vec3(.61,.59,.54),.78);
+    diffuseColor.a*=mulch*(.48+.37*fragments);
+    `:`diffuseColor.a*=max(cov*(1.-holes),outside*.8);`}
+    }`);
   };
   m.customProgramCacheKey=()=>'patch-v2-'+k+'-'+key;
   m.userData.thermalClass=k==='pv-sand'||k==='pv-litter'||k==='pv-dirt'?THERMAL_CLASS.SOIL:k==='pv-asphalt'||k==='pv-road'?THERMAL_CLASS.ASPHALT:THERMAL_CLASS.CONCRETE;

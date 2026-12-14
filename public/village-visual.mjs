@@ -120,7 +120,7 @@ export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('normal',new THREE.BufferAttribute(nn,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(c,3));
    if(SCENE_PROFILE.walk&&r.color){
     paintedFrames(m);
-    g.setAttribute('frameMask',new THREE.BufferAttribute(new Uint8Array(n).fill(role==='frame'?1:0),1));
+    g.setAttribute('frameMask',new THREE.BufferAttribute(new Uint8Array(n).fill(role==='frame'?1:role==='sill'||role==='metal'?2:0),1));
    }
    const index=o.geometry.index?Uint32Array.from(o.geometry.index.array):Uint32Array.from({length:n},(_,i)=>i);g.setIndex(new THREE.BufferAttribute(index,1));
    (out.get(m)||out.set(m,[]).get(m)).push(g);
@@ -133,6 +133,7 @@ export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
  const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
  for(const {geometry:g,material} of [...parts,...lodParts]){
   g.translate(-mid.x,-bounds.min.y,-mid.z);
+  material.userData.finishOrigin?.set([mid.x,bounds.min.y,mid.z]);
   if(material.userData.interior){
    const bounds=paneBounds(g.attributes.position,g.attributes.normal,g.index.array);
    g.setAttribute('pane',new THREE.BufferAttribute(bounds,4));
@@ -156,23 +157,31 @@ export function walkDetailDistance(base,quality,retained=false,hysteresis=0){
 export function walkTreeCap(tris){
  return Math.min(WALK_LOD.treeCap,Math.floor(WALK_LOD.treeTriangles/Math.max(1,tris)));
 }
-// Keep the trim batch intact. One scalar identifies frames within it.
+// Keep the trim batch intact. Reuse one byte for plain trim, enamel frames and exposed sheet metal.
 function paintedFrames(m){
  if(m.userData.paintedFrames)return;
  m.userData.paintedFrames=true;
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  m.onBeforeCompile=function(shader,r){
   previous.call(this,shader,r);
-  shader.vertexShader='attribute float frameMask;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
+  const vary='varying float vTrimKind;\n';
+  shader.vertexShader=vary+'attribute float frameMask;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
+   vTrimKind=frameMask;
    #if defined(USE_INSTANCING) && defined(USE_COLOR)
     float owner=fract(dot(instanceMatrix[3].xz,vec2(.371,.219)));
     float floorId=floor((position.y-.7)/2.8);
     float paint=fract(owner+.381*floorId);
     vec3 enamel=paint<.17?vec3(.51,.67,.68):paint<.34?vec3(.78,.69,.54):vec3(1.,.994,.966);
-    vColor.rgb*=mix(vec3(1.),enamel,frameMask);
+    if(frameMask==1.)vColor.rgb*=enamel;
    #endif`);
+  shader.fragmentShader=vary+shader.fragmentShader
+   .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+    float trimFade=1.-smoothstep(7.,26.,length(vViewPosition));
+    if(vTrimKind>.5)roughnessFactor=mix(roughnessFactor,vTrimKind>1.5?.53:.65,trimFade);`)
+   .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
+    if(vTrimKind>1.5)metalnessFactor=.32*trimFade;`);
  };
- m.customProgramCacheKey=()=>key+'|painted-frames';
+ m.customProgramCacheKey=()=>key+'|painted-frames-v2';
 }
 
 // Material clones belonging to stationary cars only. Their geometry is already
@@ -242,15 +251,78 @@ const WEATHER_FS=`
   diffuseColor.rgb=mix(diffuseColor.rgb,dirt,clamp(amount,0.0,.72)*weatherStrength);
   diffuseColor.rgb*=.93+.14*blotch;}
 `;
+// Metric finish on residential kit pieces. Keep the Blender origin even when
+// kitParts centres a building including its off-centre porches and balconies.
+const FINISH_VARYING='varying vec3 vFinish;\n';
+const FINISH_VS=`
+ vec3 localWall=position+finishOrigin;
+ vFinish=vec3(abs(normal.z)>.5?localWall.x:localWall.z,localWall.y,normal.z);`;
+const FINISH_FS=`
+ float nearWall=1.-smoothstep(7.,37.,length(vViewPosition)/finishRange);
+ float fineGrain=0.;
+ float grainFade=1.-smoothstep(.45,1.45,28.*length(fwidth(vFinish.xy)));
+ if(nearWall>0.){
+  vec2 wall=vFinish.xy;
+  vec2 offset=vec2(vWeatherSeed*39.,0.);
+  float grain=wNoise(wall*28.+offset);
+  float irregular=wNoise(wall*4.6+offset);
+  fineGrain=(grain-.5)*nearWall*grainFade;
+  float wetFoot=(1.-smoothstep(.03,.51,wall.y+.18*(irregular-.5)))*nearWall;
+  diffuseColor.rgb*=1.+fineGrain*.19+nearWall*(irregular-.5)*.095;
+  diffuseColor.rgb*=1.-wetFoot*vec3(.23,.22,.20);
+  if(panelSize.x>0.){
+   // Seams and 1.5 m sills match b_panel in settlement-kit.py.
+   bool front=abs(vFinish.z)>.5;
+   float span=front?panelSize.x:panelSize.y;
+   float bay=front?3.2:span*.25;
+   vec2 unit=vec2(bay,2.8);
+   vec2 grid=(wall+vec2(span*.5,-.7))/unit;
+   vec2 edge=fract(grid)*unit;
+   vec2 border=min(edge,unit-edge);
+   float batch=wHash(floor(grid)+offset);
+   float seam=1.-smoothstep(.012,.109,min(border.x,border.y)+.033*(irregular-.5));
+   vec3 batchTint=mix(vec3(.916,.934,.947),vec3(1.082,1.057,1.016),batch);
+   diffuseColor.rgb*=mix(vec3(1.),batchTint*(1.-.16*seam),nearWall);
+   float centre=(floor(grid.x)+.5)*bay;
+   float stair=abs(fract(centre/panelSize.z)-.5)*panelSize.z;
+   bool opening=vFinish.z<0.?stair>=bay*.55:(grid.y<1.||mod(floor(grid.x),3.)!=1.);
+   if(front&&opening&&edge.y<.90){
+    float down=.9-edge.y;
+    float lip=abs(edge.x-bay*.5)+.04*(irregular-.5);
+    float drip=(1.-smoothstep(.01,.11,abs(lip-.75)))*(1.-smoothstep(.0,.82,down));
+    float under=(1.-smoothstep(.71,.92,lip))*(1.-smoothstep(.0,.24,down));
+    diffuseColor.rgb*=1.-nearWall*(.21*under+.23*drip*(.27+batch));
+   }
+  }
+ }`;
+const FINISH_NORMAL=`
+ #ifdef USE_NORMALMAP_TANGENTSPACE
+ if(nearWall>0.){
+  vec2 pores=texture2D(normalMap,vNormalMapUv*4.37+vWeatherSeed).xy*2.-1.;
+  normal=normalize(normal+(tbn[0]*pores.x+tbn[1]*pores.y)*(.32*nearWall));
+ }
+ #endif`;
 // kind: 0 wall, 1 metal roof (rust), 2 concrete/stone (moss and soot).
-export function weatherMaterial(m,{strength=1,kind=0}={}){
+export function weatherMaterial(m,{strength=1,kind=0,residential=null,panel=false}={}){
  if(!SCENE_PROFILE.walk||m.userData.weathered)return m;m.userData.weathered=true;
+ const origin=residential?(m.userData.finishOrigin=new Float32Array(3)):null;
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);
   shader.uniforms.weatherStrength={value:strength};shader.uniforms.weatherKind={value:kind};
   shader.vertexShader=WEATHER_VS_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>'+WEATHER_VS);
-  shader.fragmentShader=WEATHER_FS_PARS+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>'+WEATHER_FS);};
- m.customProgramCacheKey=()=>key+'|weather-v2-'+kind+'-'+strength;
+  shader.fragmentShader=WEATHER_FS_PARS+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>'+WEATHER_FS);
+  if(!residential)return;
+  const {width,depth,height}=residential;
+  const sections=Math.max(1,Math.round(width/(height>20?14:15)));
+  shader.uniforms.finishOrigin={value:origin};
+  shader.uniforms.finishRange=SCENE_PROFILE.range;
+  shader.uniforms.panelSize={value:new Float32Array([panel?width:0,depth,width/sections])};
+  shader.vertexShader=FINISH_VARYING+'uniform vec3 finishOrigin;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>'+FINISH_VS);
+  shader.fragmentShader=FINISH_VARYING+'uniform vec3 panelSize;uniform float finishRange;\n'+shader.fragmentShader
+   .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>'+FINISH_FS+'\n roughnessFactor=clamp(roughnessFactor+.18*fineGrain,.28,1.);')
+   .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>'+FINISH_NORMAL);
+ };
+ m.customProgramCacheKey=()=>key+'|weather-v3-'+kind+'-'+strength+(residential?'|residential':'');
  return m;
 }
 // The Blender mesh has a separate connected surface for each opening. Bake
@@ -361,12 +433,26 @@ export function interiorGlass(m){
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);
   shader.uniforms.interiorNight=INTERIOR_NIGHT;
+  shader.uniforms.glassRange=SCENE_PROFILE.range;
   shader.vertexShader=INTERIOR_VS_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>'+INTERIOR_VS);
-  shader.fragmentShader=INTERIOR_FS_PARS+shader.fragmentShader
+  shader.fragmentShader='uniform float glassRange;\n'+INTERIOR_FS_PARS+shader.fragmentShader
+   .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+    // Rain leaves a thin film inside the frame, concentrated at the lower corners.
+    float glassNear=1.-smoothstep(5.,21.,length(vViewPosition)/glassRange);
+    if(glassNear>0.){
+     vec2 xy=vec2(abs(vRoomNormal.z)>abs(vRoomNormal.x)?vRoomPos.x:vRoomPos.z,vRoomPos.y);
+     vec2 margin=min(xy-vPane.xy,vPane.zw-xy);
+     float film=1.-smoothstep(.056,.146,min(margin.x,margin.y));
+     float ledge=1.-smoothstep(.04,.23,xy.y-vPane.y);
+     float wash=rHash(vec3(floor((vPane.xy+vPane.zw)*5.+.37),vRoomSeed));
+     float dust=(film*.63+ledge*.37)*(.6+.4*wash);
+     roughnessFactor+=glassNear*(.08*(wash-.5)+.21*dust);
+     diffuseColor.rgb+=glassNear*dust*vec3(.038,.033,.026);
+    }`)
    .replace('#include <color_fragment>','#include <color_fragment>\n diffuseColor.rgb*=.06;')
    .replace('#include <opaque_fragment>',`{vec3 vd=normalize(vViewPosition);float cosT=abs(dot(normalize(normal),vd));float fres=.04+.96*pow(1.0-cosT,5.0);
      outgoingLight=outgoingLight+roomColor(vRoomPos,vRoomNormal)*(1.0-fres);}
  #include <opaque_fragment>`);};
- m.customProgramCacheKey=()=>key+'|interior-v2';
+ m.customProgramCacheKey=()=>key+'|interior-v3';
  return m;
 }

@@ -308,6 +308,36 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
  return {ready,blocksWalk:(x,z,r)=>stream?.blocksWalk(x,z,r)??false,isTileReady(x,z){return stream?.isTileReady(x,z)??false;},setLoadingPaused(on){stream?.setLoadingPaused(on);},setFrameCost(ms){stream?.setFrameCost(ms);},acceptAmbient(snapshot){stream?.acceptAmbient(snapshot);},get ambientSeq(){return stream?.ambientSeq??-1;},stats:()=>stream?stream.stats():({trees:forest?.total||0,near:forest?.nearby||0}),update(camera,seconds,epoch=Date.now()){sky.position.copy(camera.position);sky.material.uniforms.sunPosition.value.copy(light.direction.value).multiplyScalar(450000);cloudTime.value=((epoch%604800000)+604800000)%604800000/1000;refreshProbe(seconds);if(water){const u=water.material.uniforms;u.time.value=seconds*.32;u.sunDirection.value.copy(light.direction.value);u.sunColor.value.copy(light.sunColor.value).multiplyScalar(light.direct.value);u.waterColor.value.set(0x34443b).multiplyScalar(.08+.92*light.day.value);}if(streaming){if(water){water.position.x=Math.floor(camera.position.x/2000)*2000;water.position.z=Math.floor(camera.position.z/2000)*2000;}stream?.update(camera,seconds);}else forest?.update(camera,seconds);}};
 }
 
+// Blend two-sided card normals toward the crown envelope. Keep individual
+// leaves readable, but light an entire spray coherently in the afternoon sun.
+function crownMaterial(m,light,amp){
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ m.onBeforeCompile=function(shader,r){
+  previous.call(this,shader,r);
+  shader.uniforms.leafSun=light.direction;
+  shader.uniforms.leafDirect=light.direct;
+  shader.uniforms.leafColor=light.sunColor;
+  const varying='varying vec4 vCrown;\n';
+  shader.vertexShader=varying+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   vec3 envelope=vec3(position.x,.12+(position.y-.62)*.42,position.z);
+   vCrown.xyz=mat3(modelViewMatrix)*mat3(instanceMatrix)*envelope;
+   float exposed=smoothstep(.015,.19,length(position.xz)+.15*position.y);
+   float tone=fract(dot(instanceMatrix[3].xz,vec2(.031,.077)));
+   vCrown.w=.75+.23*exposed+.10*tone;`);
+  shader.fragmentShader=varying+'uniform vec3 leafSun,leafColor;uniform float leafDirect;\n'+shader.fragmentShader
+   .replace('#include <color_fragment>',`#include <color_fragment>
+    diffuseColor.rgb*=vCrown.w*mix(vec3(.86,.95,.98),vec3(1.06,1.,.94),vCrown.w);`)
+   .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+    normal=normalize(mix(normal,normalize(vCrown.xyz),.41));`)
+   .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+    float through=max(0.,dot(-normalize(vViewPosition),mat3(viewMatrix)*leafSun));
+    reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(1.,1.,.66)*leafColor*
+        (leafDirect*.22*through*through*vCrown.w);`);
+ };
+ m.customProgramCacheKey=()=>key+'|crown-1';
+ windMaterial(m,{amp,height:1});
+}
+
 // A separate pack-driven forest; only tiles in the terrain streaming window
 // have instance buffers. Retains the mature GLTF source assets and view-dependent LOD.
 export async function makeStreamForest(world,scene,renderer,weather){
@@ -339,7 +369,7 @@ export async function makeStreamForest(world,scene,renderer,weather){
    g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m){m.userData.thermalClass=treeThermalClass(m.name);setThermalFrame(m,{profile:THERMAL_PROFILE.TREE,min:[-size.x/size.y/2,0,-size.z/size.y/2],max:[size.x/size.y/2,1,size.z/size.y/2]});}pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
   if(!pieces.length)throw Error('No tree meshes '+id);const atlas=bakeTree(renderer,model,bounds,true),bill=new THREE.PlaneGeometry(atlas.span,atlas.span);bill.translate(0,.5,0);const mat=treeImpostor(atlas,weather),cap=SCENE_PROFILE.walk?walkTreeCap(tris):Math.min(48,Math.floor(260000/Math.max(1,tris)));
   if(SCENE_PROFILE.walk)for(const p of pieces){
-   if(p.material.name.startsWith('Orchard leaves'))windMaterial(p.material,{amp:.13,height:1});
+   if(p.material.name.startsWith('Orchard leaves'))crownMaterial(p.material,weather.light,.13);
   }
   const detailed=cap?pieces.map(p=>{const m=new THREE.InstancedMesh(p.g,p.material,cap);m.count=0;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.frustumCulled=false;m.receiveShadow=true;m.castShadow=true;scene.add(m);return m;}):[];
   sets.push({bill,mat,atlas,cap,detailed,pieces,selected:[]});
@@ -360,7 +390,7 @@ export async function makeStreamForest(world,scene,renderer,weather){
    const m=src.clone();
    if(label==='Orchard leaves'){
     m.color.setRGB(.81,.93,.77);delete m.userData.wind;
-    windMaterial(m,{amp:.17,height:1});
+    crownMaterial(m,weather.light,.17);
    }
    const mesh=new THREE.InstancedMesh(g,m,sets[0].cap);
    mesh.castShadow=mesh.receiveShadow=true;mesh.count=0;parts.push(mesh);

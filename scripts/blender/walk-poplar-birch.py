@@ -4,7 +4,7 @@ Procedural trunks and branches with real taper, bark textures (the Poly Haven tr
 the poplar, a generated birch bark with lenticels and a dark fissured base), and leaf sprigs cut from the
 tree_small_02 leaf photograph (same cards as orchard.glb; the game tints them per species). Run from the project root:
 
-  python3.13 scripts/blender/walk-poplar-birch.py
+  blender -b --python-exit-code 1 -P scripts/blender/walk-poplar-birch.py
 """
 import math
 import random
@@ -86,7 +86,9 @@ def birch_bark_image():
 
 
 class Tree:
-    def __init__(s, seed):
+    def __init__(s, seed, ring_interval=1.2, subdivide_twigs=False):
+        s.ring_interval = ring_interval
+        s.subdivide_twigs = subdivide_twigs
         s.rng = random.Random(seed)
         s.wood = ([], [], [])  # verts, faces, uvs (per face loops)
         s.twig = ([], [], [])
@@ -99,7 +101,7 @@ class Tree:
         ax.normalize()
         ref = Vector((0, 0, 1)) if abs(ax.z) < .9 else Vector((1, 0, 0))
         e1 = ax.cross(ref).normalized(); e2 = ax.cross(e1)
-        n = max(1, int(L / .6))
+        n = 1 if target is s.twig and not s.subdivide_twigs else max(1, int(L / s.ring_interval))
         rings = []
         for j in range(n + 1):
             t = j / n
@@ -120,7 +122,7 @@ class Tree:
                 uvs.append(((u0, f(va)), (u1, f(va)), (u1, f(vb)), (u0, f(vb))))
 
     def sprig(s, o, up, size):
-        """Two crossed curved leaf cards (orchard.glb layout of the leaf photograph)."""
+        """A folded leaf card (orchard.glb layout of the leaf photograph)."""
         verts, faces, uvs = s.leaves
         a = s.rng.uniform(-math.pi, math.pi)
         u = Vector((math.cos(a), math.sin(a), s.rng.uniform(-.6, .6))).normalized()
@@ -158,6 +160,14 @@ class Tree:
         for ob in obs: bpy.data.objects.remove(ob)
 
 
+def on_trunk(pts, h):
+    # Interpolate the actual bent leader so a thin branch never starts in air.
+    for a, b in zip(pts, pts[1:]):
+        if h <= b.z:
+            return a.lerp(b, (h - a.z) / (b.z - a.z))
+    return pts[-1]
+
+
 def poplar():
     """Populus nigra 'Italica': a straight trunk and a narrow column of steep branches."""
     T = Tree(57)
@@ -177,22 +187,24 @@ def poplar():
         t = h / H
         a = k * 2.399 + T.rng.uniform(-.3, .3)
         reach = 1.9 * math.sin(math.pi * min(1, t * 1.05)) ** .7 + .25
-        L = reach / math.sin(math.radians(18)) * .55
-        base = Vector((0, 0, h))
-        d = Vector((math.cos(a) * math.sin(math.radians(22)), math.sin(a) * math.sin(math.radians(22)), math.cos(math.radians(22))))
-        tip = base + d * L
-        tip.x *= 1; tip.y *= 1
+        base = on_trunk(trunk_pts, h)
+        out = Vector((math.cos(a), math.sin(a), 0))
+        side = Vector((-out.y, out.x, 0))
+        up = Vector((0, 0, 1))
+        # Unequal scaffold branches form streaks of foliage and gaps between fans.
+        reach *= T.rng.uniform(.61, .99) * (1 + .11 * math.cos(a + 1.5 * h))
+        rise = min(H - h, 1.25 + reach * T.rng.uniform(1.1, 1.6))
+        tip = base + out * reach + up * rise
         T.limb(T.twig, base, tip, .05 * (1 - t) + .02, .008, 5, circ=.4)
-        # Leaf sprigs along the outer two thirds of each branch.
-        for j in range(34):
-            q = T.rng.uniform(.25, 1.)
-            p = base + (tip - base) * q
-            p += Vector((T.rng.uniform(-.45, .45), T.rng.uniform(-.45, .45), T.rng.uniform(-.3, .5)))
-            T.sprig(p, Vector((0, 0, 1)), T.rng.uniform(.8, 1.25))
-    # Top shoots.
-    for j in range(90):
-        p = Vector((T.rng.uniform(-.6, .6), T.rng.uniform(-.6, .6), H * T.rng.uniform(.84, 1.0)))
-        T.sprig(p, Vector((0, 0, 1)), T.rng.uniform(.7, 1.0))
+        for j in range(4):
+            fork = base.lerp(tip, .26 + j * .21)
+            span = T.rng.uniform(.18, .52) * (-1 if j % 2 else 1)
+            end = fork + side * span + out * .18 + up * T.rng.uniform(.38, .89)
+            T.limb(T.twig, fork, end, .012, .003, 3, circ=.19)
+            for m in range(8):
+                p = fork.lerp(end, T.rng.random())
+                p += out * T.rng.uniform(-.21, .21) + side * T.rng.uniform(-.18, .18)
+                T.sprig(p, up, T.rng.uniform(.74, 1.21))
     bark = bark_material('Poplar bark', SRC / 'tree_small_02_diff_1k.jpg')
     twig = bark_material('Poplar twigs', SRC / 'tree_small_02_branch_diff_1k.jpg')
     leaves, _ = leaf_material('poplar', (.78, .88, .72))
@@ -217,26 +229,30 @@ def birch():
     for k in range(60):
         h = 4.2 + (H * .85 - 4.2) * k / 60
         t = (h - 4.2) / (H - 4.2)
-        a = k * 2.399
-        reach = 3.0 * math.sin(math.pi * min(1, .15 + t * .9)) + .3
-        base = lean * h
+        a = k * 2.399 + T.rng.uniform(-.37, .37)
+        reach = (.38 + 3.1 * math.sin(math.pi * (.15 + t * .9))) * T.rng.uniform(.68, 1.16)
+        base = on_trunk(pts, h)
         out = Vector((math.cos(a), math.sin(a), 0))
-        mid = base + out * reach * .55 + Vector((0, 0, reach * .45))
-        tip = base + out * reach + Vector((0, 0, reach * .25 - 1.2 * t * .2))
+        side = Vector((-out.y, out.x, 0))
+        up = Vector((0, 0, 1))
+        mid = base + out * reach * .52 + up * (.44 * reach + .98 * t)
+        tip = mid + out * reach * .48 + side * T.rng.uniform(-.49, .49) + up * (1.35 * t - .45)
         T.limb(T.twig, base, mid, .045 * (1 - t) + .015, .02, 5, circ=.3)
         T.limb(T.twig, mid, tip, .02, .006, 4, circ=.2)
-        # Pendulous twigs hanging from the branch with leaves along them.
-        for j in range(6):
-            q = mid + (tip - mid) * T.rng.uniform(0, 1)
-            drop = T.rng.uniform(.9, 2.2)
-            end = q + Vector((T.rng.uniform(-.2, .2), T.rng.uniform(-.2, .2), -drop))
-            T.limb(T.twig, q, end, .008, .003, 3, circ=.1)
-            for m in range(5):
-                p = q + (end - q) * (m + .5) / 5
-                T.sprig(p, Vector((0, 0, -1)), T.rng.uniform(.6, .85))
-        for j in range(14):
-            p = mid + (tip - mid) * T.rng.uniform(-.3, 1) + Vector((T.rng.uniform(-.6, .6), T.rng.uniform(-.6, .6), T.rng.uniform(-.3, .5)))
-            T.sprig(p, Vector((0, 0, 1)), T.rng.uniform(.65, .95))
+        # Fork into little fans before the twigs turn down. Adjacent shoots
+        # share a growing direction but have independent pendant lengths.
+        for j in range(5):
+            q = mid.lerp(tip, (j + T.rng.random()) / 5)
+            lateral = side * T.rng.uniform(.17, .68) * (-1 if j % 2 else 1)
+            bow = q + lateral + out * .24 + up * T.rng.uniform(-.18, .29)
+            end = bow + out * .18 + lateral * .22 - up * T.rng.uniform(.63, 2.27) * (1 - t * .38)
+            T.limb(T.twig, q, bow, .011, .007, 3, circ=.14)
+            T.limb(T.twig, bow, end, .007, .002, 3, circ=.1)
+            for m in range(3):
+                T.sprig(q.lerp(bow, T.rng.random()), up, T.rng.uniform(.72, 1.09))
+            for m in range(6):
+                p = bow.lerp(end, (m + T.rng.random()) / 6)
+                T.sprig(p, -up, T.rng.uniform(.62, .96) * (1 - m * .04))
     bark = bark_material('Birch bark', birch_bark_image())
     twig = bark_material('Birch twigs', SRC / 'tree_small_02_branch_diff_1k.jpg')
     leaves, _ = leaf_material('birch', (.95, 1., .72))
@@ -246,7 +262,7 @@ def birch():
 def willow():
     """Forked trunk, arched scaffold branches and hanging sprays of silver willow.
     The walking renderer borrows the poplar's bark and cut leaf textures."""
-    t = Tree(149)
+    t = Tree(149, ring_interval=.6, subdivide_twigs=True)
     up = Vector((0, 0, 1))
     fork = up * 3.7
     t.limb(t.wood, up * 0, fork, .32, .23, 10)

@@ -1,5 +1,25 @@
 // Summer Nostalgic Realism. World-space fragments, shared by all near tiles.
 // Reuse resident mip chains. These snippets are only compiled for walking.
+// One resident texture per walking scene. A tile can be compiled before
+// the walker is ready. A zero inverse width disables the extra blend.
+export function turfUniforms(scene){
+ return scene.userData.walkTurf??={
+  turfMask:{value:null},turfWindow:{value:new Float32Array(3)}
+ };
+}
+
+// The same 1 m sample drives soil exposure, herb density and blade colour.
+// R dry fraction, G exposed earth, B valid soft ground, A live cover.
+export function writeTurfSample(mask,offset,density,dry,clump,cover){
+ if(density<=0||cover>=1){mask.fill(0,offset,offset+4);return;}
+ const t=Math.max(0,Math.min(1,(.43-clump+.10*dry)/.34));
+ const bare=Math.min(1,t*t*(3-2*t)*.94+cover*.95);
+ const live=density*(1-.22*dry)*(1-bare)*(1-cover*.46);
+ mask[offset]=Math.round(dry*255);
+ mask[offset+1]=Math.round(bare*255);
+ mask[offset+2]=255;
+ mask[offset+3]=Math.round(live*255);
+}
 export const MEADOW_DETAIL = `
   float closeUp=1.-smoothstep(9.,43.,length(vViewPosition)/summerRange);
   if(closeUp>0.){
@@ -15,7 +35,20 @@ export const MEADOW_DETAIL = `
    turf=mix(turf,vec3(.196,.158,.077)*bladeLight,.46*straw*photoNearReady.x);
    vec3 loam=texture(photo_ground,vec3(grainUV/.97,4.)).rgb;
    turf=mix(turf,loam*vec3(.86,.81,.74),wear*.52*photoNearReady.z);
+   vec2 texel=(wp-turfWindow.xy+.5)*turfWindow.z;
+   vec4 cover=texture2D(turfMask,texel);
+   // Stay inside the moving window even the frame before it recentres.
+   float influence=(1.-smoothstep(17.,29.,length(vViewPosition)/summerRange))
+      *step(.001,turfWindow.z)*cover.b*(1.-roadCore)*(1.-rock);
+   float patchiness=(fleck-.5)*.42+(n4-.5)*.26+(bladeLight-1.)*.14;
+   float soil=smoothstep(.18,.83,cover.g+patchiness);
+   vec3 roots=mix(vec3(.081,.114,.041),vec3(.174,.151,.065),cover.r);
+   vec3 sod=mix(turf,roots*bladeLight,.54)*mix(1.,.85,cover.a);
+   float soilGrain=clamp(dot(loam,luma)/.13,.48,1.67);
+   vec3 dust=mix(vec3(.116,.087,.052),vec3(.178,.142,.095),n3)*soilGrain;
+   vec3 bankSoil=mix(sod,dust,soil*.88);
    diffuseColor.rgb=mix(diffuseColor.rgb,turf,closeUp*grassZone);
+   diffuseColor.rgb=mix(diffuseColor.rgb,bankSoil,influence*photoNearReady.x*photoNearReady.z);
    float bank=clamp(shoulder*1.5+bare*.42,0.,1.)*(1.-roadCore);
    float chips=clamp(dot(texture2D(photo_gravel,grainUV/1.23).rgb,luma)/max(photoRefRoad.z,.01),.4,1.84);
    vec3 gritColor=mix(vec3(.14,.115,.083),vec3(.174,.165,.148),fleck)*chips;

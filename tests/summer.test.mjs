@@ -1,3 +1,6 @@
+import {weatherMaterial,SCENE_PROFILE} from '../public/village-visual.mjs';
+import {SETTLEMENT_ASSETS} from '../public/settlement-catalog.mjs';
+import {MeshStandardMaterial,ShaderLib} from 'three';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -6,7 +9,7 @@ import {makeKit,villageLife} from '../public/village-life.mjs';
 import {streetFixtures,STREET_LIMITS} from '../public/street-art.mjs';
 import {groundCover} from '../public/ground-areas.mjs';
 import {overlaps} from '../public/placement.mjs';
-import {streetFinish} from '../public/summer-surfaces.mjs';
+import {streetFinish,turfUniforms,writeTurfSample} from '../public/summer-surfaces.mjs';
 import {inspectMeshMetadata} from '../scripts/check-art.mjs';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url));
 const world=JSON.parse(read('worlds/temperate-plains/manifest.json'));
@@ -96,4 +99,69 @@ test('worn streets reuse an intact surface only when its photograph is loaded',(
   assert.match(streetFinish(key,true),/texture2D\(intactRoad/);
   assert.doesNotMatch(streetFinish(key,false),/intactRoad/);
  }
+});
+
+test('the terrain and plants share a moving mask only within the same walking scene',()=>{
+ const scene={userData:{}},other={userData:{}};
+ const u=turfUniforms(scene);
+ u.turfWindow.value.set([9359,11015,1/80]);
+ assert.equal(turfUniforms(scene),u);
+ assert.deepEqual([...turfUniforms(other).turfWindow.value],[0,0,0]);
+ const buf=new Uint8Array(16);
+ writeTurfSample(buf,0,1,0,.8,0);
+ writeTurfSample(buf,4,1,0,.1,0);
+ writeTurfSample(buf,8,1,1,.8,0);
+ writeTurfSample(buf,12,1,0,.8,.6);
+ assert.deepEqual([...buf.slice(0,4)],[0,0,255,255]);
+ assert.ok(buf[5]>230&&buf[7]<25,'open earth has very little live grass');
+ assert.ok(buf[8]===255&&buf[11]<buf[3]&&buf[11]>buf[7],'dry grass is still standing');
+ assert.ok(buf[13]>buf[1]&&buf[15]<buf[3],'root collar exposes soil');
+ writeTurfSample(buf,12,1,0,.8,1);
+ assert.deepEqual([...buf.slice(12)],[0,0,0,0],'hard surfaces clear reused texels');
+});
+
+test('a root collar tapers into sod and cannot override paving in either order',()=>{
+ const roots=[0,0,6,6,0,1],path=[0,0,3,3,0,0];
+ const cover=[0,1,2,2.9,3].map(x=>groundCover(x,0,roots));
+ assert.equal(cover[0],.6);
+ assert.equal(cover[4],0);
+ assert.ok(cover.slice(1).every((n,i)=>n<cover[i]));
+ assert.equal(groundCover(0,0,[...roots,...path]),1);
+ assert.equal(groundCover(0,0,[...path,...roots]),1);
+});
+
+test('Blender canopy meshes retain the three instancing batches within their historic budgets',()=>{
+ for(const [name,budget] of [['birch',17922],['poplar',18726]]){
+  const b=read('public/assets/models/village-kit/'+name+'.glb');
+  const g=JSON.parse(b.subarray(20,20+b.readUInt32LE(12)));
+  assert.equal(g.meshes.flatMap(m=>m.primitives).length,3);
+  assert.ok(inspectMeshMetadata(g).triangles<=budget);
+  assert.ok(g.materials.some(m=>m.name.startsWith('Orchard leaves')&&m.pbrMetallicRoughness.baseColorTexture));
+ }
+});
+
+test('residential finishes follow the kit bays and keep flight materials untouched',()=>{
+ const residential=SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel9');
+ const original=SCENE_PROFILE.walk;
+ try{
+  for(const walk of [false,true]){
+   SCENE_PROFILE.walk=walk;
+   const material=weatherMaterial(new MeshStandardMaterial(),{residential,panel:true});
+   const shader={...ShaderLib.standard,uniforms:{}};
+   material.onBeforeCompile(shader);
+   if(!walk){
+    assert.equal(shader.fragmentShader,ShaderLib.standard.fragmentShader);
+    assert.equal(shader.uniforms.finishOrigin,undefined);
+    continue;
+   }
+   assert.equal(shader.uniforms.finishRange,SCENE_PROFILE.range);
+   assert.equal(shader.uniforms.finishOrigin.value,material.userData.finishOrigin);
+   const [width,depth,section]=shader.uniforms.panelSize.value;
+   assert.ok(Math.abs(width/3.2-13)<1e-5&&Math.abs(width/section-3)<1e-5);
+   assert.equal(depth,13);
+   assert.match(shader.vertexShader,/position\+finishOrigin/);
+   assert.match(shader.fragmentShader,/fineGrain/);
+   assert.match(shader.fragmentShader,/vec2 pores/);
+  }
+ }finally{SCENE_PROFILE.walk=original;}
 });

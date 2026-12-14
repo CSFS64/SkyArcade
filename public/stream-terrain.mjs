@@ -1,4 +1,4 @@
-import {MEADOW_DETAIL,MEADOW_NORMAL} from './summer-surfaces.mjs';
+import {MEADOW_DETAIL,MEADOW_NORMAL,turfUniforms} from './summer-surfaces.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {mapReference,SCENE_PROFILE} from './village-visual.mjs';
 import {makeAmbientTraffic} from './ambient-traffic.mjs';
@@ -59,7 +59,12 @@ export function streamTerrain(scene,renderer,world,forest,detail,normal,weather,
  const GROUND_LAYERS=['dirt','forest','lawn','mud','earth'],groundArray=makeGroundArray(surfaces,GROUND_LAYERS,renderer);
  const material=()=>{const m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,normalMap:normal,normalScale:new THREE.Vector2(.88,.88),envMapIntensity:.07,side:THREE.DoubleSide});
  m.userData.surfaceMask={value:blankMask};m.userData.maskReady={value:0};
- m.onBeforeCompile=s=>{s.uniforms.summerRange=SCENE_PROFILE.range;s.uniforms.surfaceMask=m.userData.surfaceMask;s.uniforms.maskReady=m.userData.maskReady;
+ m.onBeforeCompile=s=>{
+ if(SCENE_PROFILE.walk){
+  Object.assign(s.uniforms,turfUniforms(scene));
+  s.fragmentShader='uniform sampler2D turfMask;uniform vec3 turfWindow;\n'+s.fragmentShader;
+ }
+ s.uniforms.summerRange=SCENE_PROFILE.range;s.uniforms.surfaceMask=m.userData.surfaceMask;s.uniforms.maskReady=m.userData.maskReady;
  for(const key of ['asphalt','concrete','gravel','rock'])s.uniforms['photo_'+key]={value:surfaces[key]||detail};s.uniforms.photo_ground={value:groundArray};s.uniforms.walkProfile={value:SCENE_PROFILE.walk?1:0};s.uniforms.photoNearReady={value:new THREE.Vector3(surfaces.lawn?1:0,surfaces.mud?1:0,surfaces.earth?1:0)};s.uniforms.photoRoadReady={value:new THREE.Vector4(...['asphalt','concrete','gravel','dirt'].map(k=>surfaces[k]?1:0))};s.uniforms.photoGroundReady={value:new THREE.Vector2(surfaces.forest?1:0,surfaces.rock?1:0)};s.uniforms.photoRefRoad={value:new THREE.Vector4(...['asphalt','concrete','gravel','dirt'].map(mapReference))};s.uniforms.photoRefForest={value:mapReference('forest')};s.uniforms.photoRefRock={value:mapReference('rock')};s.uniforms.groundDetail={value:detail};s.uniforms.cloudTime=weather.time;s.uniforms.solarDirection=weather.light.direction;s.uniforms.solarDirect=weather.light.direct;s.vertexShader='varying vec3 tileWorld; varying vec3 terrainNormal; varying vec2 surfaceUV; varying float groundCloudShade; uniform float cloudTime; uniform vec3 solarDirection; uniform float solarDirect;\n'+weather.glsl+s.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
  tileWorld=(modelMatrix*vec4(transformed,1.0)).xyz; surfaceUV=uv; terrainNormal=normalize(mat3(modelMatrix)*normal);
  vec2 cloudHit=tileWorld.xz+max(0.0,2200.0-tileWorld.y)*solarDirection.xz/max(.08,solarDirection.y);

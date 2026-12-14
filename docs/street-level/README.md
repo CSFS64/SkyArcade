@@ -21,6 +21,21 @@ SkyArcade 的地面视角表现一座仍然有人生活的东欧小镇。路边�
 
 从小镇商店沿路肩步行，在围栏、楼门和儿童场地附近看草是否穿过硬地。转身观察树荫下的长椅、窗户和停放车辆，再走向镇外，检查远处农田和天空是否仍然开阔。切换画质并沿原路返回，检查植被切换和地面接缝。
 
+## 4,5 的近景对照
+
+左侧为 `6dc7fd8`，右侧为这次更新。两组均取自游戏的第一人称画布，世界时间固定在 15:10，分辨率为 1024 × 576。取景时隐藏界面，仅加载 4,5 这个区块，使用 Chromium 的 WebGL 软件渲染。截图适合检查材质和树形，远方景物、移动稳定性和帧率以正常游戏为准。
+
+| 原场景 | 更新后 |
+| --- | --- |
+| ![树根下的落叶](detail/grass-before.jpg) | ![草皮过渡到露土和落叶](detail/grass.jpg) |
+| ![路旁白桦](detail/birch-before.jpg) | ![透过白桦叶簇的天光](detail/birch.jpg) |
+| ![五层住宅的入口](detail/wall-before.jpg) | ![窗下的墙板、窗台与入口雨棚](detail/wall.jpg) |
+| ![树荫下的长椅](detail/bench-before.jpg) | ![杨树和楼前的草地](detail/bench.jpg) |
+
+- 地表和草叶读取同一张 80 × 80 的移动覆盖图。每格一米，四个通道依次存储干枯度、露土比例、软地面有效标记和草叶密度。高画质下，地表混合在 17 至 29 米之间淡出。更改采样间距或更新周期时，要给窗口移动留出余量。
+- 白桦和杨树分别为 15,620 和 15,872 个三角形，仍各用三个材质批次。两种模式使用同一套新模型烘焙远景树。近景的叶簇光照仅在步行时启用。
+- 住宅表面以 Blender 模型原点为基准。预制板楼沿用 `settlement-kit.py` 中 `b_panel` 的 3.2 米开间、2.8 米层高与 0.7 米基座。调整窗台、楼梯间或阳台位置时，需同步核对 `village-visual.mjs` 中的雨痕和板缝。金属窗台、刷漆窗框和普通构件共用一个批次。
+
 ## 4,5 的夏日下午
 
 以下机位使用默认地图，世界时间固定为 15:10。使用浏览器 WebGL 软件渲染，截取第一人称画布，隐藏界面，保留起点周围 3 × 3 个近景区块。左列为 `ba4b120`（960 × 540），右列为更新后（1280 × 720）。比较树位、地表和光影时以相同的视野为准。截图不用于比较帧率或移动中的抗锯齿效果。
@@ -74,6 +89,7 @@ SkyArcade 的地面视角表现一座仍然有人生活的东欧小镇。路边�
 ```sh
 python scripts/blender/street_atlas.py print.jpg
 blender -b --python-exit-code 1 -P scripts/blender/street-kit.py -- print.jpg public/assets/models/village-kit/street.glb
+blender -b --python-exit-code 1 -P scripts/blender/walk-poplar-birch.py
 blender -b --python-exit-code 1 -P scripts/blender/walk-poplar-birch.py -- --willow
 blender -b --python-exit-code 1 -P scripts/blender/walk-tree.py
 blender -b --python-exit-code 1 -P scripts/blender/walk-pine.py -- path/to/pine_sapling_small.gltf

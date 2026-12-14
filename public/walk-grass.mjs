@@ -1,3 +1,4 @@
+import {turfUniforms,writeTurfSample} from './summer-surfaces.mjs';
 import {SCENE_PROFILE} from './village-visual.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {nearGroundHeight,surfaceAt,fieldAt,villageForTile,hash,noise} from './countryside-layout.mjs';
@@ -6,8 +7,8 @@ import {vegetation,contains} from './world-pack.mjs';
 import {WIND,WIND_GLSL} from './wind.mjs';
 import {THERMAL_CLASS} from './thermal.mjs';
 // First person: a dense field of real grass blades around the walker (~26 m), bending in the shared wind.
-// Blades are instanced in 8 m patches; a height texture (exact ground, 1 m) and a mask texture (density and
-// colour from the surface: meadow, verge, yard; nothing on roads, courts, beds, pavements, driveways or inside
+// Blades are instanced in 8 m patches; a height texture (exact ground, 1 m) and a mask texture (live grass, dry fraction,
+// exposed soil and valid ground for meadow, verge, yard; nothing on roads, courts, beds, pavements, driveways or inside
 // buildings) are rebuilt around the walker every few metres. Beyond it the regular grass clumps continue.
 
 const PATCH=8,BLADES=4352,GRID=9,TEX=80; // 8 m patches, ~68 blades/m², 9×9 patches, 80 m textures at 1 m
@@ -69,6 +70,8 @@ export function makeWalkGrass(scene,world){
  const heights=new Float32Array(TEX*TEX),mask=new Uint8Array(TEX*TEX*4);
  const heightTex=new THREE.DataTexture(heights,TEX,TEX,THREE.RedFormat,THREE.FloatType);heightTex.minFilter=heightTex.magFilter=THREE.NearestFilter;heightTex.needsUpdate=true;
  const maskTex=new THREE.DataTexture(mask,TEX,TEX,THREE.RGBAFormat);maskTex.minFilter=maskTex.magFilter=THREE.LinearFilter;maskTex.colorSpace=THREE.NoColorSpace;maskTex.needsUpdate=true;
+ const {turfMask,turfWindow}=turfUniforms(scene);
+ turfMask.value=maskTex;
  const u={summerRange:SCENE_PROFILE.range,grassHeight:{value:heightTex},grassMask:{value:maskTex},grassOrigin:{value:new THREE.Vector3()},grassEye:{value:new THREE.Vector3()},...WIND};
  const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.9,side:THREE.DoubleSide});mat.userData.thermalClass=THERMAL_CLASS.GRASS;
  const grassSampling=`uniform float summerRange;uniform sampler2D grassHeight;uniform sampler2D grassMask;uniform vec3 grassOrigin;uniform vec3 grassEye;${WIND_GLSL}
@@ -92,7 +95,8 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
  vec3 transformed=vec3(local.x+side.x*width+bend.x,gH(wxz)+k*h,local.y+side.y*width+bend.y);
  // instanceMatrix carries only the patch offset (x,z); remove its y so the ground height is absolute.
  transformed.y-=instanceMatrix[3].y;
- vGrass=m.rgb*.25*(.86+.31*fract(bladeData.z*21.4));vGrassK=k;`)
+ float dry=clamp(m.r+.17*m.g+(bladeData.z-.5)*.2,0.,1.);
+ vGrass=mix(vec3(.082,.127,.036),vec3(.19,.155,.060),dry)*(.86+.31*fract(bladeData.z*21.4));vGrassK=k;`)
    .replace('#include <beginnormal_vertex>','vec3 objectNormal=vec3(0.0,1.0,0.0);');
   shader.fragmentShader='varying vec3 vGrass;varying float vGrassK;\n'+shader.fragmentShader.replace('#include <color_fragment>',
    '#include <color_fragment>\n diffuseColor.rgb=vGrass*mix(.58,1.36,vGrassK);')
@@ -109,7 +113,7 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
    vec2 wxz=instanceMatrix[3].xz+root;
    vec4 m=texture2D(grassMask,(wxz-grassOrigin.xz+.5)/${TEX}.0);
    float fade=1.-smoothstep(9.,16.,length(wxz-grassEye.xz)/summerRange);
-   float size=fade*smoothstep(.38,.72,m.a)*(1.-smoothstep(.115,.15,m.r*.25));
+   float size=fade*smoothstep(.38,.72,m.a)*(1.-smoothstep(.29,.67,m.r));
    size*=smoothstep(.18,.52,.48+.26*sin(wxz.x*.85+wxz.y*.43)+.2*sin(wxz.y*1.13)+.16*herbRoot.z);
    vec2 o=windAt(wxz,position.y/.4,herbRoot.z*6.28)*.086;
    vec3 transformed=vec3(root.x,gH(wxz),root.y)+(position+vec3(o.x,0.,o.y))*size;
@@ -150,24 +154,23 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
     for(let c=0;c<4;c++)mask[o*4+c]=priorMask[src+c];
     continue;
    }
-   let dens=0,r=.085,g=.105,b=.045; // linear albedo (stored ×4 in the mask)
+   mask.fill(0,o*4,o*4+4);
    const override=world.tiles?.[Math.floor(x/world.tileSize)+','+Math.floor(z/world.tileSize)];
    if(!override?.albedo&&!override?.vegetation&&contains(world,x,z)&&y>3){
     const forest=vegetation(world,x,z),v=villageAt(x,z),f=surfaceAt(world,x,z,fieldAt(world,x,z),y,forest,v);
     if(!(f.road>.12||f.court>.25||f.garden>.3||forest>.92||f.kind===2&&f.verge<.25&&f.yard<.3||blocked(v,x,z))){
      // Meadow and verges dense; yards trodden; dry stubble fields sparse and straw coloured; forest floor patchy.
-     dens=f.yard>.65?.86:f.verge>.3?1:forest>.45?.45:f.kind===1?.38:f.kind===3||f.kind===5?.92:.8;
-     const cover=areas.length?groundCover(x,z,areas):0;dens*=cover>=1?0:1-cover;
+     const dens=f.yard>.65?.86:f.verge>.3?1:forest>.45?.45:f.kind===1?.38:f.kind===3||f.kind===5?.92:.8;
+     const cover=areas.length?groundCover(x,z,areas):0;
      const n=noise(x/12,z/12,world.seed+361)*.65+noise(x/3,z/3,world.seed+363)*.35;
      // An underlying harvested field must not turn an entire yard to stubble.
      const dry=f.kind===1&&f.yard<.25&&f.verge<.25?.84:Math.min(1,Math.max(0,n-.44)*2.5);
      const clump=noise(x/2.8,z/2.8,world.seed+362);
-     dens*=Math.min(1,.46+clump*.95)*(1-.23*dry);
-     r=.082+.103*dry;g=.127+.026*dry;b=.036+.024*dry;
+     writeTurfSample(mask,o*4,dens,dry,clump,cover);
     }
    }
-   mask[o*4]=Math.min(255,r*1020);mask[o*4+1]=Math.min(255,g*1020);mask[o*4+2]=Math.min(255,b*1020);mask[o*4+3]=Math.min(255,dens*255);
   }
+  turfWindow.value.set([ox,oz,1/TEX]);
   heightTex.needsUpdate=maskTex.needsUpdate=true;u.grassOrigin.value.set(ox,base,oz);
  }
  return {
@@ -197,6 +200,10 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
    herbs.count=flowers;herbs.instanceMatrix.needsUpdate=true;
    mesh.count=n;mesh.instanceMatrix.needsUpdate=true;
   },
-  dispose(){scene.remove(mesh,herbs);herbs.dispose();herbs.geometry.dispose();herbMat.dispose();mesh.dispose();geo.dispose();mat.dispose();heightTex.dispose();maskTex.dispose();}
+  dispose(){
+   if(turfMask.value===maskTex){turfMask.value=null;turfWindow.value.fill(0);}
+   scene.remove(mesh,herbs);herbs.dispose();herbs.geometry.dispose();herbMat.dispose();
+   mesh.dispose();geo.dispose();mat.dispose();heightTex.dispose();maskTex.dispose();
+  }
  };
 }
