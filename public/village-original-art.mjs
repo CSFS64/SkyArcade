@@ -39,7 +39,7 @@ export function makeOriginalVillageArt(surfaces,kit=null){
   const tone={wall:spec.facadeTone,log:spec.facadeTone,roof:spec.roofTone,ridge:spec.roofTone};
   const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:tex[role]}:plain[role]!==undefined?{material:detail,color:kitColor(plain[role])}:null,role=>tone[role]??1);
   if(!k)return null;
-  return {id:keyFor(spec.family,spec.index,spec.compound),kit:true,scale:1,yaw:0,...k};
+  return {id:keyFor(spec.family,spec.index,spec.compound),kit:true,houseSpec:spec,scale:1,yaw:0,...k};
  }
 
  function build(spec){

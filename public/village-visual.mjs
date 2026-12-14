@@ -124,7 +124,13 @@ export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
  const parts=merge(collect(near)),lodParts=merge(collect(far));
  const bounds=new THREE.Box3();for(const p of parts){p.geometry.computeBoundingBox();bounds.union(p.geometry.boundingBox);}
  const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
- for(const p of [...parts,...lodParts])p.geometry.translate(-mid.x,-bounds.min.y,-mid.z);
+ for(const {geometry:g,material} of [...parts,...lodParts]){
+  g.translate(-mid.x,-bounds.min.y,-mid.z);
+  if(material.userData.interior){
+   const bounds=paneBounds(g.attributes.position,g.attributes.normal,g.index.array);
+   g.setAttribute('pane',new THREE.BufferAttribute(bounds,4));
+  }
+ }
  const shift=r=>({x:r.x-mid.x,z:r.z-mid.z,w:r.w,d:r.d}),fr=info.front;
  return {parts,lodParts,size,baseRects:(info.baseRects||[]).map(shift),
   anchors:fr?{front:{x0:fr.x0-mid.x,x1:fr.x1-mid.x,z:fr.z-mid.z,eave:fr.eave-bounds.min.y}}:undefined};
@@ -178,52 +184,105 @@ export function weatherMaterial(m,{strength=1,kind=0}={}){
  m.customProgramCacheKey=()=>key+'|weather-v1-'+kind+'-'+strength;
  return m;
 }
-// Interior mapping (fake rooms behind windows): rooms on a grid in the building's own coordinates, a
-// ray from the eye through the glass finds the side wall, floor, ceiling or back wall; curtains just
-// behind the pane; dim by day, some rooms lit warm at night. The real reflection stays on top.
-const INTERIOR_VS_PARS='varying vec3 vRoomPos;varying vec3 vRoomEye;varying vec3 vRoomNormal;\n';
+// The Blender mesh has a separate connected surface for each opening. Bake
+// its horizontal and vertical limits once, so that a curtain or partition
+// never cuts a window in two when the facade bay spacing changes.
+export function paneBounds(position,normal,index){
+ const n=position.count,parents=Uint32Array.from({length:n},(_,i)=>i);
+ function root(i){
+  while(parents[i]!==i){parents[i]=parents[parents[i]];i=parents[i];}
+  return i;
+ }
+ for(let i=0;i<index.length;i+=3){
+  const r=root(index[i]);
+  parents[root(index[i+1])]=r;
+  parents[root(index[i+2])]=r;
+ }
+ const out=new Float32Array(n*4),limits=new Map();
+ for(let i=0;i<n;i++){
+  const u=Math.abs(normal.getZ(i))>Math.abs(normal.getX(i))?position.getX(i):position.getZ(i);
+  const v=position.getY(i),r=root(i),b=limits.get(r);
+  if(!b)limits.set(r,[u,v,u,v]);
+  else{
+   b[0]=Math.min(b[0],u);b[1]=Math.min(b[1],v);
+   b[2]=Math.max(b[2],u);b[3]=Math.max(b[3],v);
+  }
+ }
+ for(let i=0;i<n;i++)out.set(limits.get(root(i)),i*4);
+ return out;
+}
+
+const ROOM_VARYINGS=`
+ varying vec3 vRoomPos;
+ varying vec3 vRoomEye;
+ varying vec3 vRoomNormal;
+ varying vec4 vPane;
+ varying float vRoomSeed;
+`;
+const INTERIOR_VS_PARS=ROOM_VARYINGS+'attribute vec4 pane;\n';
 const INTERIOR_VS=`
  {mat4 im=modelMatrix;
  #ifdef USE_INSTANCING
   im=modelMatrix*instanceMatrix;
  #endif
-  vRoomPos=transformed;vRoomEye=(inverse(im)*vec4(cameraPosition,1.0)).xyz;vRoomNormal=objectNormal;}`;
-const INTERIOR_FS_PARS=`varying vec3 vRoomPos;varying vec3 vRoomEye;varying vec3 vRoomNormal;uniform float interiorNight;
+  vRoomPos=transformed;
+  vRoomEye=(inverse(im)*vec4(cameraPosition,1.0)).xyz;
+  vRoomNormal=objectNormal;
+  vPane=pane;
+  vRoomSeed=fract(dot(im[3].xz,vec2(.117,.231)));}`;
+const INTERIOR_FS_PARS=ROOM_VARYINGS+`
+uniform float interiorNight;
 float rHash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 vec3 roomColor(vec3 pos,vec3 n){
- // Facade frame: a = along the wall, y = up, d = into the building.
- vec3 N=normalize(n);bool zFacing=abs(N.z)>abs(N.x);
- vec3 dirIn=normalize(pos-vRoomEye);
- vec3 P=zFacing?vec3(pos.x,pos.y,-pos.z*sign(N.z)):vec3(pos.z,pos.y,-pos.x*sign(N.x));
- vec3 D=zFacing?vec3(dirIn.x,dirIn.y,-dirIn.z*sign(N.z)):vec3(dirIn.z,dirIn.y,-dirIn.x*sign(N.x));
- if(D.z<=.001)return vec3(0.0);
- vec3 size=vec3(3.1,2.8,4.2);
- vec3 start=P+D*.002;
- vec3 cell=floor(vec3(start.x,start.y-.4,0.0)/vec3(size.x,size.y,1.0));
- float face=P.z;
- // Distances to the next side wall, floor/ceiling and back wall.
- float tx=((cell.x+step(0.0,D.x))*size.x-start.x)/D.x;
- float ty=((cell.y+step(0.0,D.y))*size.y+.4-start.y)/D.y;
- float tz=(face+size.z-start.z)/D.z;
- float t=min(min(tx,ty),tz);vec3 hit=start+D*t;
- float id=rHash(cell+vec3(face,0.0,7.0));
- vec3 wall=mix(vec3(.62,.58,.50),mix(vec3(.55,.62,.58),vec3(.68,.55,.46),fract(id*7.3)),.6);
- vec3 c;float shade;
- if(t==tz){c=wall*.92;shade=1.0;}
- else if(t==tx){c=wall*.78;shade=.85;}
- else if(D.y<0.0){c=mix(vec3(.30,.20,.12),vec3(.42,.36,.30),fract(id*3.1));shade=.75;}
- else{c=vec3(.80,.79,.76);shade=.9;}
- // Furniture silhouette near the back wall, darker toward the depth of the room.
- float depth=clamp((hit.z-face)/size.z,0.0,1.0);
- c*=mix(1.0,.55,depth);
- float lit=step(id,.38)*interiorNight;
- float day=1.0-interiorNight;
- vec3 light=vec3(.16)*day+vec3(1.0,.72,.42)*lit*.9+vec3(.012)*interiorNight;
- // Curtains: a band at the sides of each bay, 12 cm behind the glass.
- float tc=(face+.12-start.z)/D.z;vec2 cp=(start+D*tc).xy;
- float ax=fract(cp.x/size.x),cov=.12+.22*fract(id*11.7);
- if(ax<cov||ax>1.0-cov*.7){vec3 cc=mix(vec3(.72,.70,.62),mix(vec3(.55,.30,.25),vec3(.40,.48,.55),fract(id*5.9)),.5);return cc*(vec3(.14)*day+vec3(1.0,.75,.48)*lit*.55+vec3(.01));}
- return c*shade*light;
+ bool zFace=abs(n.z)>abs(n.x);
+ vec3 ray=normalize(pos-vRoomEye);
+ vec3 d=vec3(zFace?ray.x:ray.z,ray.y,-dot(ray,normalize(n)));
+ if(d.z<=.001)return vec3(0.);
+ vec2 paneSize=max(vPane.zw-vPane.xy,vec2(.06));
+ vec2 center=(vPane.xy+vPane.zw)*.5;
+ vec2 p=vec2(zFace?pos.x:pos.z,pos.y)-center;
+ float id=rHash(vec3(floor(center*10.+.37),floor(vRoomSeed*47.)));
+ bool shop=paneSize.x>3.&&paneSize.y>1.9;
+ vec2 halfRoom=max(vec2(1.6,1.4),paneSize*.5+.54);
+ vec2 t=(halfRoom-p*sign(d.xy))/max(abs(d.xy),vec2(.0001));
+ float depth=(shop?5.:3.6)/d.z;
+ float hit=min(depth,min(t.x,t.y));
+ vec2 q=(p+d.xy*hit)/halfRoom;
+ vec3 wall=mix(vec3(.58,.48,.36),vec3(.39,.5,.48),fract(id*7.3));
+ vec3 c=wall;
+ if(hit==depth){
+  // Framed print, sideboard and skirting, all on the back wall.
+  vec2 frame=abs(q-vec2(id-.5,.19));
+  if(frame.x<.26&&frame.y<.195)c=frame.x<.23&&frame.y<.16?vec3(.36,.32,.21):vec3(.11,.068,.043);
+  if(q.y<-.42&&abs(q.x+.23)<.59)c=vec3(.18,.106,.067);
+  if(q.y<-.91)c*=.36;
+ }else if(t.x<t.y)c*=.64;
+ else c=d.y>0.?vec3(.75,.71,.65):vec3(.19,.124,.073);
+ c*=mix(.9,.44,hit/depth);
+ float lit=(shop?1.:step(id,.4))*interiorNight;
+ vec3 light=vec3(.135)*(1.-interiorNight)+vec3(1.,.68,.38)*lit+vec3(.009);
+ if(shop){
+  // A row of stocked shelves set behind the display window.
+  vec2 s=p+d.xy*(1.12/d.z);
+  if(abs(s.x)<1.86&&s.y<.69&&s.y>-.99){
+   vec2 cell=s*vec2(7.,3.);
+   float k=rHash(vec3(floor(cell),id));
+   if(fract(cell.y)<.095)c=vec3(.34,.23,.14);
+   else if(fract(cell.x)<.88&&fract(cell.y)<.56+.33*k)
+    c=mix(vec3(.61,.23,.10),vec3(.26,.45,.29),k)*(.4+.6*step(.34,fract(cell.y)));
+  }
+ }else{
+  // Pleated fabric hangs 12 cm behind the glass, at different widths per household.
+  vec2 cloth=p+d.xy*(.12/d.z);
+  float u=cloth.x/paneSize.x+.5;
+  float fold=cos(cloth.x*48.+.35*sin(cloth.y*3.));
+  float coverage=.12+.29*fract(id*11.7)+.008*fold;
+  if(u<coverage||u>1.-coverage*.72){
+   vec3 linen=mix(vec3(.76,.68,.57),vec3(.34,.46,.5),fract(id*5.9));
+   c=linen*(.78+.21*fold)*mix(1.,.55,lit);
+  }
+ }
+ return c*light;
 }
 `;
 export function interiorGlass(m){
@@ -237,6 +296,6 @@ export function interiorGlass(m){
    .replace('#include <opaque_fragment>',`{vec3 vd=normalize(vViewPosition);float cosT=abs(dot(normalize(normal),vd));float fres=.04+.96*pow(1.0-cosT,5.0);
      outgoingLight=outgoingLight+roomColor(vRoomPos,vRoomNormal)*(1.0-fres);}
  #include <opaque_fragment>`);};
- m.customProgramCacheKey=()=>key+'|interior-v1';
+ m.customProgramCacheKey=()=>key+'|interior-v2';
  return m;
 }

@@ -11,7 +11,7 @@ SCENE_PROFILE.walk=true;
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
 import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
-import {chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,settlementLabels} from './visit-motion.mjs';
+import {marketArrival,chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,BODY_RADIUS,settlementLabels} from './visit-motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
@@ -30,9 +30,21 @@ async function api(path,body){
 }
 async function syncClock(){const start=performance.now(),c=await api('/api/clock');clock=c.mode==='frozen'?()=>c.epochMs:clockFromSample(c.epochMs,start,performance.now(),Number.isFinite(c.rate)?c.rate:1);}
 function resize(){if(!renderer)return;const w=Math.max(1,innerWidth),h=Math.max(1,innerHeight),scale=renderScale;renderer.setSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),false);camera.aspect=w/h;camera.updateProjectionMatrix();lighting.resize();}
-function pose(){camera.position.set(player.x,player.y+EYE_HEIGHT,player.z);camera.rotation.set(pitch,yaw,0,'YXZ');}
-function place(s){site=s;player={x:s.x,y:s.y,z:s.z,vy:0,grounded:true};yaw=s.yaw;pitch=0;pose();lighting.invalidateShadows();$('place').textContent=(settlementLabels[s.type]||s.type)+' · '+s.homes+' 栋建筑 · '+s.key;}
-const ground=(x,z)=>walkGround(world,x,z),blocked=(x,z)=>blocksResident(world,x,z);
+let eyeY;
+function pose(dt=0){
+ // Smooth only the eye over individual treads. The feet stay on the physical step.
+ eyeY=dt&&player.grounded&&Math.abs(eyeY-player.y)<.45?player.y+(eyeY-player.y)*Math.exp(-dt*16):player.y;
+ camera.position.set(player.x,eyeY+EYE_HEIGHT,player.z);camera.rotation.set(pitch,yaw,0,'YXZ');}
+function place(s){site=s;player={x:s.x,y:s.y,z:s.z,vy:0,grounded:true};yaw=s.yaw;pitch=s.pitch??0;pose();output?.resetHistory?.();lighting.invalidateShadows();$('place').textContent=(settlementLabels[s.type]||s.type)+' · '+s.homes+' 栋建筑 · '+s.key;}
+const ground=(x,z)=>walkGround(world,x,z),blocked=(x,z)=>blocksResident(world,x,z)||scenery.blocksWalk(x,z,BODY_RADIUS);
+function clearArrival(){
+ // Spawn selection runs before the worker has placed posts and fences.
+ if(!blocked(player.x,player.z))return;
+ for(let i=1;i<=12;i++)for(let j=0;j<12;j++){
+  const x=site.x+i*.36*Math.cos(j*Math.PI/6),z=site.z+i*.36*Math.sin(j*Math.PI/6);
+  if(!blocked(x,z)&&ground(x,z)>.15){place({...site,x,z,y:ground(x,z)});return;}
+ }
+}
 async function traffic(){if(!ready||!player||trafficBusy||document.hidden)return;trafficBusy=true;
  try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq});scenery.acceptAmbient(p.ambient);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
 }
@@ -56,7 +68,7 @@ async function next(){
  const deadline=performance.now()+60000;
  while(!scenery.isTileReady(target.x,target.z)&&performance.now()<deadline){await new Promise(r=>setTimeout(r,100));}
  if(!scenery.isTileReady(target.x,target.z)){place(old);setPanel('定居点加载失败','已返回上一个地点。请重试。',false);return;}
- setPanel('抵达新定居点','点击继续参观。',false);
+ clearArrival();setPanel('抵达新定居点','点击继续参观。',false);
 }
 $('next').onclick=()=>void next();
 function loop(now){
@@ -67,19 +79,20 @@ function loop(now){
  if(now-lastScaleCheck>2000){lastScaleCheck=now;const next=frameAvg>1/45?Math.max(.6,renderScale-.1):frameAvg<1/57?Math.min(1,renderScale+.05):renderScale;if(Math.abs(next-renderScale)>.001){renderScale=next;resize();}}
  if(lastPos&&dt>0){const v=Math.hypot(player.x-lastPos.x,player.z-lastPos.z)/dt;mySpeed+=(v-mySpeed)*Math.min(1,dt*6);}lastPos={x:player.x,z:player.z};
  aircraft?.update(dt);walkers?.update(dt);
- pose();if(document.hidden||now-lastDraw<1000/60)return;lastDraw=now;
+ pose(dt);if(document.hidden||now-lastDraw<1000/60)return;lastDraw=now;
  const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);updateWind(epoch/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
  if(now-lastHud>=1000){$('worldTime').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2';$('perf').textContent=Math.round(frames*1000/(now-lastHud))+' FPS · '+Math.round(frameMs)+' ms · '+Math.round(renderScale*100)+'% · '+(scenery.stats().pending??0)+' 场景任务';lastHud=now;frames=0;}
 }
 try{
  const health=await api('/api/health');world=health.world;revision=world.revision;
- site=chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
+ const market=new URLSearchParams(location.search).get('visit')==='market'?marketArrival(world):null;
+ site=market??chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
  await syncClock();renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
- scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize));camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.08,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
+ scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize));camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.08,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
  aircraft=remoteSet(scene,makeAircraftAvatar);walkers=remoteSet(scene,makeWalkerAvatar);
- place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}
+ place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;clearArrival();try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}
   try{walkGrass=makeWalkGrass(scene,world);}catch(e){console.warn('Grass field unavailable:',e.message);}lighting.register();
  ready=true;last=lastHud=performance.now();requestAnimationFrame(loop);setInterval(()=>syncClock().catch(console.warn),5000);setInterval(traffic,250);void traffic();addEventListener('resize',resize);
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;if(locked())document.exitPointerLock();setPanel('图形上下文丢失','请刷新页面重新进入。',true);});
- setPanel('居民参观','已到达随机定居点。点击进入第一人称。',false);
+ setPanel('居民参观',market?'已到达小镇商店。点击进入第一人称。':'已到达随机定居点。点击进入第一人称。',false);
 }catch(e){console.error(e);setPanel('加载失败',String(e.message||e)+' 请检查场景素材后刷新。',true);}

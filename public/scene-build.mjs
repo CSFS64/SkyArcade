@@ -26,5 +26,5 @@ export function buildForestData(world,t,maskData=null){
   return {list,matrices,shadows};
  });
 }
-export function buildSceneData(kind,world,t,mask){if(kind==='terrain')return buildTerrainData(world,t);if(kind==='forest')return buildForestData(world,t,mask);if(kind==='life'){const v=villageForTile(world,t.x,t.z);return v?villageLife(world,v):null;}throw Error('Unknown scene build type');}
+export function buildSceneData(kind,world,t,mask){if(kind==='terrain')return buildTerrainData(world,t);if(kind==='forest')return buildForestData(world,t,mask);if(kind==='life'){const v=villageForTile(world,t.x,t.z);return v?villageLife(world,v,{walk:t.walk}):null;}throw Error('Unknown scene build type');}
 export function sceneTransfers(kind,data){if(kind==='life')return data?[data.weeds.buffer,...Object.values(data.batches).flatMap(b=>[b.position.buffer,b.normal.buffer,b.uv.buffer,b.color.buffer])]:[];return kind==='terrain'?Object.values(data).map(a=>a.buffer):data.flatMap(e=>[e.matrices.buffer,e.shadows.buffer]);}

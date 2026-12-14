@@ -78,6 +78,7 @@ routes['/video-preflight.mjs']=['public/video-preflight.mjs','text/javascript; c
 routes['/hardware-acceleration.html']=['public/hardware-acceleration.html','text/html; charset=utf-8'];
 routes['/menu-media.mjs']=['public/menu-media.mjs','text/javascript; charset=utf-8'];
 routes['/building-assets.mjs']=['public/building-assets.mjs','text/javascript; charset=utf-8'];
+routes['/street-art.mjs']=['public/street-art.mjs','text/javascript; charset=utf-8'];
 routes['/yard-art.mjs']=['public/yard-art.mjs','text/javascript; charset=utf-8'];
 routes['/village-visual.mjs']=['public/village-visual.mjs','text/javascript; charset=utf-8'];
 routes['/road-art.mjs']=['public/road-art.mjs','text/javascript; charset=utf-8'];

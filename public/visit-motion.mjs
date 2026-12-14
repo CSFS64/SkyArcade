@@ -1,12 +1,54 @@
 // Resident exploration: deterministic scenery, local pedestrian motion, no flight session.
 import {contains} from './world-pack.mjs';
 import {villageForTile,nearGroundHeight} from './countryside-layout.mjs';
-import {BUILDING_ASSETS} from './building-assets.mjs';
-import {SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
+import {landing,localPoint,baseHeight,approach} from './street-art.mjs';
 export const EYE_HEIGHT=1.68, WALK_SPEED=1.65, RUN_SPEED=4.5, BODY_RADIUS=.28;
-const catalog={...Object.fromEntries(BUILDING_ASSETS.map(a=>[a.id,a])),...SETTLEMENT_BY_ID};
 export const settlementLabels={farmstead:'农庄',village:'村庄',large:'大型村庄',town:'城镇'};
-export function walkGround(world,x,z){return nearGroundHeight(world,x,z,0);}
+export function walkGround(world,x,z){
+ let y=nearGroundHeight(world,x,z,0);
+ const v=villageForTile(world,Math.floor(x/world.tileSize),Math.floor(z/world.tileSize));
+ if(!v)return y;
+ for(const a of v.homes){
+  if(!a.rects||a.rects.length<2)continue;
+  if(Math.abs(a.x-x)>42||Math.abs(a.z-z)>42)continue;
+  const [lx,lz]=localPoint(a,x,z);
+  for(let i=1;i<a.rects.length;i++){
+   const p=landing(a,i);if(!p)continue;
+   const [cx,cz,w,d]=a.rects[i],inset=lz-(cz-d/2);
+   if(inset>d||Math.abs(lx-cx)>w/2)continue;
+   if(inset<0){
+    if(inset < -5)continue;
+    const flight=approach(world,v,a,i);
+    if(flight&&Math.abs(lx-cx)<=flight.width/2){
+     const k=Math.floor(-inset/flight.run);
+     if(k<flight.count)y=Math.max(y,flight.top-k*flight.rise);
+    }
+    continue;
+   }
+   const steps=Math.round(p[1]/.16),step=Math.min(steps,1+Math.floor(inset/.30));
+   const stairWidth=a.assetId==='sa-club'?13:w*.8;
+   if(step<steps&&Math.abs(lx-cx)>stairWidth/2)continue;
+   y=Math.max(y,baseHeight(world,a)+p[1]*step/steps);
+  }
+ }
+ return y;
+}
+export function blocksHome(a,x,z,r=BODY_RADIUS){
+ const [lx,lz]=localPoint(a,x,z);
+ const rects=a.rects||[[0,0,a.w,a.d]];
+ for(let i=0;i<rects.length;i++){
+  const [cx,cz,w,d]=rects[i],dx=Math.abs(lx-cx);
+  if(dx>=w/2+r||Math.abs(lz-cz)>=d/2+r)continue;
+  const p=landing(a,i);
+  if(!p)return true;
+  const depth=cz+d/2-lz;
+  if(p[2].some(u=>Math.hypot(lx-cx-u,depth-p[3])<r+p[4]))return true;
+  if(a.assetId==='sa-shop'&&Math.abs(dx-2.106)<.68+r&&depth<.83+r)return true;
+  // The rail posts follow the outside edges of the stairs.
+  if(a.assetId!=='sa-club'&&Math.abs(dx-(w*.4-.08))<r+.025&&depth>d-.3*(Math.round(p[1]/.16)-1)-r)return true;
+ }
+ return false;
+}
 export function blocksResident(world,x,z,r=BODY_RADIUS){
  if(!contains(world,x,z))return true;
  const s=world.tileSize;
@@ -15,14 +57,24 @@ export function blocksResident(world,x,z,r=BODY_RADIUS){
   if(tx<world.bounds.minX||tx>world.bounds.maxX||tz<world.bounds.minZ||tz>world.bounds.maxZ)continue;
   const v=villageForTile(world,tx,tz);if(!v)continue;
   for(const a of v.homes){
-   const spec=catalog[a.assetId],w=spec?.width??a.w,d=spec?.depth??a.d;
-   const dx=x-a.x,dz=z-a.z;if(Math.abs(dx)>Math.hypot(w,d)/2+r||Math.abs(dz)>Math.hypot(w,d)/2+r)continue;
-   const c=Math.cos(a.angle),sn=Math.sin(a.angle),lx=c*dx-sn*dz,lz=sn*dx+c*dz;
-   if(Math.abs(lx)<w/2+r&&Math.abs(lz)<d/2+r)return true;
+   const extent=((a.mbw??a.w)+(a.mbd??a.d))*.5+r;
+   if(Math.abs(x-a.x)<=extent&&Math.abs(z-a.z)<=extent&&blocksHome(a,x,z,r))return true;
   }
   for(const a of v.gardenTrees){if(Math.hypot(x-a.x,z-a.z)<r+.25)return true;}
  }
  return false;
+}
+// A repeatable street-level starting point for visual comparison on the stock map.
+export function marketArrival(world){
+ const tx=-8,tz=-5,b=world.bounds;
+ if(world.generator!=='fictional-rolling-v1'||world.id!=='temperate-plains'||
+    tx<b.minX||tx>b.maxX||tz<b.minZ||tz>b.maxZ)return null;
+ const v=villageForTile(world,tx,tz),h=v?.homes.find(a=>a.assetId==='sa-shop');
+ if(!h)return null;
+ const c=Math.cos(h.angle),s=Math.sin(h.angle);
+ const x=h.x+1.3*c-10*s,z=h.z-1.3*s-10*c,y=walkGround(world,x,z);
+ if(!(y>.15)||blocksResident(world,x,z))return null;
+ return {x,y,z,yaw:Math.atan2(x-h.x,z-h.z),pitch:.16,key:tx+','+tz,tx,tz,type:v.type,homes:v.homes.length};
 }
 export function chooseSettlement(world,previous=null,rand=Math.random){
  if(world.generator!=='fictional-rolling-v1')return null;
