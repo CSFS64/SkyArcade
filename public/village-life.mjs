@@ -10,23 +10,28 @@ import {BUILDING_ASSETS} from './building-assets.mjs';
 import {makeClaims,rect,circle,segment,SOLID} from './placement.mjs';
 
 const linear=hex=>[(hex>>16)&255,(hex>>8)&255,hex&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
-export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp','slab','paver']);
+export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp','slab','paver','pv-paver','pv-asphalt','pv-concrete','pv-sand','pv-litter']);
+// Ground patches (pv-*): the vertex colour is [tint, signed distance to a soft edge packed as d/3+.5, seed].
+export const PATCH_MATERIALS=Object.freeze(['pv-paver','pv-asphalt','pv-concrete','pv-sand','pv-litter']);
+// Street furniture modelled in Blender (scripts/blender/street-props.py → village-kit/props.glb), placed as props.
+export const PROP_KINDS=Object.freeze(['bench','bench-plain','urn','bins','swing','slide','carousel','climber','sandbox','bars','garage-a','garage-b','garage-c','busstop','memorial','well','lamp-arm','lamppost','branch-a','branch-b','stump']);
 // Texture tile sizes in metres (u along, v up) used by the materials' maps.
-export const LIFE_TILES=Object.freeze({slab:[2.2,2.2],paver:[3,3],picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
+export const LIFE_TILES=Object.freeze({'pv-paver':[3,3],'pv-asphalt':[4,4],'pv-concrete':[2,2],'pv-sand':[2.5,2.5],'pv-litter':[3,3],slab:[2.2,2.2],paver:[3,3],picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
 const PICKET_PAINT=[0x4f7a45,0x3f6a96,0x8a5a36,0xb9b3a4,0x9a4535,0xe0dccd,0x5c8f8a,0xc2b07a];
 const SHEET_PAINT=[0x6e4330,0x35603f,0x35577f,0x7c3128,0xa3a8a6,0x5b5d5f];
 const GAS=0xd8b21e;
 
 // Geometry kit shared by the worker (street life) and the main thread (house connections).
-export function makeKit(world){
+// areas (optional): receives [x,z,w,d,yaw,round] of every ground patch, for the walking grass.
+export function makeKit(world,areas=null){
  const B={},ground=(x,z)=>nearGroundHeight(world,x,z,0);
  // Growable typed arrays per material (plain array pushes were the main cost).
  const batch=k=>B[k]??={n:0,cap:0,position:null,normal:null,uv:null,color:null};
  function reserve(t,add){if(t.n+add<=t.cap)return;const cap=Math.max(1024,(t.n+add)*2),grow=(a,w)=>{const b=new Float32Array(cap*w);if(a)b.set(a.subarray(0,t.n*w));return b;};t.position=grow(t.position,3);t.normal=grow(t.normal,3);t.uv=grow(t.uv,2);t.color=grow(t.color,3);t.cap=cap;}
  function tri(k,a,b,c,n,ua,ub,uc,col){
-  // On opposite sides of a street the winding of a ribbon reverses.
-  // Match its declared normal, including the vertical faces of kerbs.
-  if(k==='slab'||k==='paver'||k==='concrete'){
+  // On opposite sides of a street the winding of a ribbon reverses. Match the declared normal (single-sided
+  // materials show only front faces).
+  {
    const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2];
    if((y*w-z*v)*n[0]+(z*u-x*w)*n[1]+(x*v-y*u)*n[2]<0){
     [b,c]=[c,b];[ub,uc]=[uc,ub];
@@ -46,11 +51,11 @@ export function makeKit(world){
   const X=w/2,Z=d/2;
   const faces=[[[-X,0,Z],[X,0,Z],[X,h,Z],[-X,h,Z],[0,0,1],w,h],[[X,0,-Z],[-X,0,-Z],[-X,h,-Z],[X,h,-Z],[0,0,-1],w,h],
    [[X,0,Z],[X,0,-Z],[X,h,-Z],[X,h,Z],[1,0,0],d,h],[[-X,0,-Z],[-X,0,Z],[-X,h,Z],[-X,h,-Z],[-1,0,0],d,h],
-   [[-X,h,Z],[X,h,Z],[X,h,-Z],[-X,h,-Z],[0,1,0],w,d]];
+   [[-X,h,Z],[X,h,Z],[X,h,-Z],[-X,h,-Z],[0,1,0],w,d],[[-X,0,-Z],[X,0,-Z],[X,0,Z],[-X,0,Z],[0,-1,0],w,d]];
   for(const [a,b,cc,dd,n,fw,fh] of faces)quad(k,P(...a),P(...b),P(...cc),P(...dd),N(...n),[0,0],[fw/tu,0],[fw/tu,fh/tv],[0,fh/tv],col);
  }
  // Open tube between two points (pipes, wires, poles).
- function tube(k,p,q,r,hex,sides=6,r2=r){
+ function tube(k,p,q,r,hex,sides=6,r2=r,caps=false){
   const d=[q[0]-p[0],q[1]-p[1],q[2]-p[2]],len=Math.hypot(...d);if(len<1e-4)return;const a=d.map(x=>x/len);
   const ref=Math.abs(a[1])<.9?[0,1,0]:[1,0,0];
   let u=[a[1]*ref[2]-a[2]*ref[1],a[2]*ref[0]-a[0]*ref[2],a[0]*ref[1]-a[1]*ref[0]];const ul=Math.hypot(...u);u=u.map(x=>x/ul);
@@ -59,6 +64,33 @@ export function makeKit(world){
    const t0=i/sides*Math.PI*2,t1=(i+1)/sides*Math.PI*2,n0=u.map((x,j)=>Math.cos(t0)*x+Math.sin(t0)*w[j]),n1=u.map((x,j)=>Math.cos(t1)*x+Math.sin(t1)*w[j]);
    const A=p.map((x,j)=>x+n0[j]*r),Bp=p.map((x,j)=>x+n1[j]*r),C=q.map((x,j)=>x+n1[j]*r2),D=q.map((x,j)=>x+n0[j]*r2),nm=n0.map((x,j)=>(x+n1[j])/2);
    quad(k,A,Bp,C,D,nm,[i/sides,0],[(i+1)/sides,0],[(i+1)/sides,len],[i/sides,len],col);
+   if(caps){const na=a.map(x=>-x);tri(k,p,Bp,A,na,[.5,.5],[.5,.5],[.5,.5],col);tri(k,q,D,C,a,[.5,.5],[.5,.5],[.5,.5],col);}
+  }
+ }
+ // Ground patch on a ~1 m grid that follows the terrain; local -z is the front edge. soft: which edges
+ // [front, +x, back, -x] break up into soil (the grid runs `margin` beyond them; the shader cuts the edge).
+ function patch(k,cx,cz,w,d,yaw,{soft=[1,1,1,1],margin=.7,lift=.03,tint=1,seed=0,step=1.1,round=false}={}){
+  const c=Math.cos(yaw),s=Math.sin(yaw),t=batch(k),[tu,tv]=tile(k);
+  const x0=-w/2-(soft[3]?margin:0),x1=w/2+(soft[1]?margin:0),z0=-d/2-(soft[0]?margin:0),z1=d/2+(soft[2]?margin:0);
+  const nx=Math.max(1,Math.ceil((x1-x0)/step)),nz=Math.max(1,Math.ceil((z1-z0)/step)),cols=nx+1,V=[];
+  const edge=round?(lx,lz)=>Math.min(w,d)/2-Math.hypot(lx,lz):(lx,lz)=>Math.min(soft[0]?lz+d/2:3,soft[2]?d/2-lz:3,soft[3]?lx+w/2:3,soft[1]?w/2-lx:3);
+  if(areas)areas.push(cx,cz,w,d,yaw,round?1:0);
+  for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++){
+   const lx=x0+(x1-x0)*i/nx,lz=z0+(z1-z0)*j/nz,x=cx+c*lx+s*lz,z=cz-s*lx+c*lz,y=ground(x,z);
+   const gx=ground(x+.5,z)-ground(x-.5,z),gz=ground(x,z+.5)-ground(x,z-.5),l=Math.hypot(gx,1,gz);
+   V.push([[x,y+lift,z],[-gx/l,1/l,-gz/l],[x/tu,z/tv],[tint,Math.max(0,Math.min(1,edge(lx,lz)/3+.5)),seed]]);
+  }
+  const put=v=>{reserve(t,1);const i=t.n++;t.position.set(v[0],i*3);t.normal.set(v[1],i*3);t.uv.set(v[2],i*2);t.color.set(v[3],i*3);};
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const a=V[j*cols+i],b=V[(j+1)*cols+i],cc=V[j*cols+i+1],dd=V[(j+1)*cols+i+1];put(a);put(b);put(cc);put(b);put(dd);put(cc);}
+ }
+ // Kerb stones (1 m, 15 cm wide, top `h` above the ground) along a line, each following the ground.
+ function kerb(ax,az,bx,bz,{h=.13,w=.15}={}){
+  const len=Math.hypot(bx-ax,bz-az);if(len<.3)return;const n=Math.ceil(len/1),ux=(bx-ax)/len,uz=(bz-az)/len,px=-uz*w/2,pz=ux*w/2;
+  for(let i=0;i<n;i++){const t0=i*len/n+.006,t1=(i+1)*len/n-.006,x0=ax+ux*t0,z0=az+uz*t0,x1=ax+ux*t1,z1=az+uz*t1,g0=ground(x0,z0),g1=ground(x1,z1),lo=Math.min(g0,g1)-.12;
+   const col=linear(0xc9c5bb).map(v=>v*(.86+.16*hash(Math.round(x0*3),Math.round(z0*3),77))),T=(x,z,g,sx)=>[x+px*sx,g+h,z+pz*sx],B=(x,z,sx)=>[x+px*sx,lo,z+pz*sx];
+   quad('concrete',T(x0,z0,g0,1),T(x1,z1,g1,1),T(x1,z1,g1,-1),T(x0,z0,g0,-1),[0,1,0],[0,0],[.5,0],[.5,.08],[0,.08],col);
+   for(const sx of [1,-1])quad('concrete',B(x0,z0,sx),B(x1,z1,sx),T(x1,z1,g1,sx),T(x0,z0,g0,sx),[px*sx/(w/2),0,pz*sx/(w/2)],[0,0],[.5,0],[.5,.1],[0,.1],col);
+   for(const [x,z,g,sg] of [[x0,z0,g0,-1],[x1,z1,g1,1]])quad('concrete',B(x,z,1),B(x,z,-1),T(x,z,g,-1),T(x,z,g,1),[ux*sg,0,uz*sg],[0,0],[.08,0],[.08,.1],[0,.1],col);
   }
  }
  // Sagging cable between two points (parabolic approximation of a catenary).
@@ -76,11 +108,12 @@ export function makeKit(world){
   return u;
  }
  function finish(){for(const t of Object.values(B)){t.position=t.position.slice(0,t.n*3);t.normal=t.normal.slice(0,t.n*3);t.uv=t.uv.slice(0,t.n*2);t.color=t.color.slice(0,t.n*3);delete t.cap;}return B;}
- return {B,ground,tile,tri,quad,box,tube,cable,panel,finish};
+ return {B,ground,tile,tri,quad,box,tube,cable,panel,patch,kerb,finish};
 }
 
 export function villageLife(world,v,opts={}){
- const seed=world.seed,props=[],K=makeKit(world),{ground,tile,tri,quad,box,tube,cable,panel}=K;
+ const seed=world.seed,props=[],areas=opts.walk?[]:null,K=makeKit(world,areas),{ground,tile,tri,quad,box,tube,cable,panel,patch,kerb}=K;
+ const uvOf=(x,z)=>{const lx=x-v.x,lz=z-v.z,u=lx*v.co+lz*v.si;return {u,w:-lx*v.si+lz*v.co-v.curve(u)};};
  const H=(a,b,k)=>hash(Math.round(a*7.31),Math.round(b*3.17),seed+k);
  // Weeds near the camera: [x,y,z,rotation,scale,type] (0 nettle, 1 weed, 2 dandelion, 3 tall shrub).
  const weeds=[];const weed=(x,z,r,type,scale)=>weeds.push(x,ground(x,z)-.03,z,r*6.283,scale,type);
@@ -94,12 +127,14 @@ export function villageLife(world,v,opts={}){
  const links=new Map(),link=lot=>{let l=links.get(lot);if(!l){l={lot:v.lots.indexOf(lot),pole:null,gas:null};links.set(lot,l);}return l;};
 
  // ---- Occupancy: what stands where (see placement.mjs). Fixed things first; movable ones fit around them. ----
- const claims=makeClaims(),later=[];
+ const claims=makeClaims(),later=[],walls=[]; // walls: extra walking obstacles (street furniture outlines)
  for(const row of v.rows)for(let u=row.start;u<row.end;u+=5){const ue=Math.min(row.end,u+5),um=(u+ue)/2,q=v.point(um,v.rowAt(row,um));claims.add('road',rect(q.x,q.z,ue-u+.6,row.width+.3,rowYaw(row,um)));}
  for(const c of v.crossSpans){const lo=c.lo-(c.lo<0?4:0),hi=c.hi+(c.hi>0?4:0);for(let w=lo;w<hi;w+=5){const a=v.point(c.u,w),b=v.point(c.u,Math.min(hi,w+5));claims.add('road',segment(a.x,a.z,b.x,b.z,5.4));}}
  const homeRects=h=>(h.rects||[[0,0,h.w,h.d]]).map(([x,z,w,d])=>{const c=Math.cos(h.angle),sn=Math.sin(h.angle);return rect(h.x+c*x+sn*z,h.z-sn*x+c*z,w,d,h.angle);});
  for(const h of v.homes)for(const sh of homeRects(h))claims.add('building',sh,h);
  for(const t of v.gardenTrees||[])claims.add('trunk',circle(t.x,t.z,.4));
+ // Heating-main corridors (towns): poles and drives keep off; access roads may cross (the pipes arch over).
+ for(const mn of v.mains||[]){const row=v.rows[mn.row];for(let u=mn.u0;u<mn.u1;u+=5){const ue=Math.min(mn.u1,u+5),a=at(row,u,mn.d,mn.side),b=at(row,ue,mn.d,mn.side);claims.add('corridor',segment(a.x,a.z,b.x,b.z,1.8));}}
  // Continue the Blender stairs down sloping forecourts. Mark these before
  // choosing positions for benches and cars so the route stays clear.
  if(opts.walk)for(const h of v.homes){
@@ -171,7 +206,7 @@ export function villageLife(world,v,opts={}){
    // Mailbox on the wicket post, bench outside the fence.
    if(H(lot.u,lot.v,16)<.45){const q=at(row,w1+wicketSide*.2,fd-.12,side);box('metal',q.x,ground(q.x,q.z)+1.05,q.z,.32,.42,.16,rowYaw(row,lot.u),[0x2e5b9a,0x3d6b3c,0x8a8d8f][Math.floor(H(lot.u,lot.v,17)*3)]);}
    if(H(lot.u,lot.v,18)<.32)later.push(()=>{const bu=lot.u-wicketSide*(gateHalf+1.6+H(lot.u,lot.v,19)*2),q=at(row,bu,fd-.55,side),yaw=rowYaw(row,bu);
-    if(!fits(rect(q.x,q.z,1.7,.65,yaw)))return;claims.add('prop',rect(q.x,q.z,1.7,.65,yaw));props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw+(side>0?Math.PI:0),r:H(lot.u,lot.v,20)});});
+    if(!fits(rect(q.x,q.z,1.7,.65,yaw)))return;claims.add('prop',rect(q.x,q.z,1.7,.65,yaw));props.push({kind:'bench-plain',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw+(side>0?0:Math.PI),r:H(lot.u,lot.v,20)});});
    // A car parked along the road outside the fence, or nose-in on the driveway behind the gate (whichever fits).
    if(H(lot.u,lot.v,130)<.22)later.push(()=>{
     const inside=H(lot.u,lot.v,131)<.5,flip=H(lot.u,lot.v,133)<.5?Math.PI:0;
@@ -190,12 +225,8 @@ export function villageLife(world,v,opts={}){
    const home=homeFor(lot),yd=fd+2;
    if(H(lot.u,lot.v,23)<.18)later.push(()=>{
     const wu=lot.u+(H(lot.u,lot.v,24)-.5)*(lot.width-6),wd=lot.setback+lot.houseDepth+3+4*H(lot.u,lot.v,25),vv=v.rowAt(row,wu)+side*(row.width/2+wd);
-    {const q=v.point(wu,vv),y=ground(q.x,q.z),yaw=rowYaw(row,wu),sh=rect(q.x,q.z,2.0,1.9,yaw);if(!fits(sh,.3))return;claims.add('well',sh);
-     tube('concrete',[q.x,y,q.z],[q.x,y+.85,q.z],.62,0xb4b0a6,10);
-     for(const s of [-1,1]){const px=q.x+Math.cos(yaw)*s*.55,pz=q.z-Math.sin(yaw)*s*.55;box('wood',px,y,pz,.1,1.75,.1,yaw,0x6b5a46);}
-     const c=Math.cos(yaw),s=Math.sin(yaw),rp=(lx,ly,lz)=>[q.x+c*lx+s*lz,y+ly,q.z-s*lx+c*lz],col=linear(0x7a4a32);
-     for(const sd of [-1,1]){const n=[-s*sd*.6,.8,-c*sd*.6];quad('wood',rp(-.8,1.55,sd*.75),rp(.8,1.55,sd*.75),rp(.8,2.05,0),rp(-.8,2.05,0),n,[0,0],[1,0],[1,.4],[0,.4],col);}
-     tube('wood',rp(-.55,1.15,0),rp(.55,1.15,0),.09,0x5d4c3a,8);
+    {const q=v.point(wu,vv),y=ground(q.x,q.z),yaw=rowYaw(row,wu),sh=rect(q.x,q.z,2.2,1.6,yaw);if(!fits(sh,.3))return;claims.add('well',sh);
+     props.push({kind:'well',x:q.x,z:q.z,y,angle:yaw+(side>0?Math.PI:0),r:0});patch('pv-litter',q.x,q.z,2.6,2.6,yaw,{margin:1,lift:.02,seed:H(wu,vv,26)});
     }
    });
    if(H(lot.u,lot.v,26)<.3)later.push(()=>{
@@ -226,17 +257,16 @@ export function villageLife(world,v,opts={}){
    let u=null;
    for(const du of [0,1.2,-1.2,2.4,-2.4,3.6,-3.6,4.8,-4.8]){const uu=u0p+du;
     if(v.crossSpans.some(c=>Math.abs(c.u-uu)<5&&c.lo<=row.offset+1&&c.hi>=row.offset-1))continue;
-    const qq=at(row,uu,d,sideA);if(claims.free(circle(qq.x,qq.z,.3),['road','building','trunk','fence','gateway','pole'],{margin:.15})){u=uu;break;}}
+    const qq=at(row,uu,d,sideA);if(claims.free(circle(qq.x,qq.z,.3),['road','building','trunk','fence','gateway','pole','corridor'],{margin:.15})){u=uu;break;}}
    if(u==null)continue;
    const q=at(row,u,d,sideA),y=ground(q.x,q.z),yaw=rowYaw(row,u),top=y+9.2;claims.add('pole',circle(q.x,q.z,.3));
-   tube('concrete',[q.x,y-.2,q.z],[q.x,top,q.z],.13,0xb9b5aa,4,.085);
+   tube('concrete',[q.x,y-.2,q.z],[q.x,top,q.z],.13,0xb9b5aa,6,.085,true);
    // Cross-arm across the street direction with four insulators.
    const ax=Math.sin(yaw),az=Math.cos(yaw),arm=k=>[q.x+ax*k,top-.35,q.z+az*k];
    tube('metal',arm(-.8),arm(.8),.04,0x5a5c5e,4);
    const attach=[];for(const k of [-.7,-.25,.25,.7]){const p0=arm(k);tube('concrete',p0,[p0[0],p0[1]+.14,p0[2]],.035,0xe6e3dc,5);attach.push([p0[0],p0[1]+.14,p0[2]]);}
    const lamp=town?true:i%3===1;
-   if(lamp){const base=[q.x,top-1.3,q.z],pt=at(row,u,d-1.6,sideA),end=[pt.x,base[1]+.45,pt.z];tube('metal',base,end,.03,0x4a4c4e,4);
-    box('metal',end[0],end[1]-.12,end[2],.55,.14,.24,yaw,0x6a6d70);box('lamp',end[0],end[1]-.15,end[2],.42,.03,.17,yaw,0xffffff);props.push({kind:'lamp',x:end[0],y:end[1]-.15,z:end[2]});}
+   if(lamp){const cy=top-1.3,pt=at(row,u,d-1.78,sideA);props.push({kind:'lamp-arm',x:q.x,z:q.z,y:cy,angle:yaw+(sideA>0?0:Math.PI),r:0});props.push({kind:'lamp',x:pt.x,y:cy+.4,z:pt.z});}
    poles.push({u,attach,q,y,top});
    for(let k=0;k<4;k++){const a=k*1.57+H(u,k,47),rr=.25+.3*H(u,k,48);weed(q.x+Math.cos(a)*rr,q.z+Math.sin(a)*rr,H(u,k,49),H(u,k,50)<.5?0:1,.8+.5*H(u,k,51));}
   }
@@ -334,75 +364,169 @@ export function villageLife(world,v,opts={}){
    const k0=P(u,d0-.16,.16),k1=P(ue,d0-.16,.16),t0=P(u,d0,.16),t1=P(ue,d0,.16),f0=P(u,d0-.16,-.06),f1=P(ue,d0-.16,-.06),kc=[.78,.76,.72];
    quad('concrete',k0,k1,t1,t0,[0,1,0],[0,0],[len/2,0],[len/2,.08],[0,.08],kc);
    const nx=(k0[0]-t0[0])/.16,nz=(k0[2]-t0[2])/.16;quad('concrete',f0,f1,k1,k0,[nx,0,nz],[0,0],[len/2,0],[len/2,.11],[0,.11],kc);
+   // Back edge of the slabs down into the ground, and end faces where the pavement stops (cross streets, ends).
+   {const g0=P(u,d1,-.06),g1=P(ue,d1,-.06);quad('concrete',g0,g1,c,dd,[-nx,0,-nz],[0,0],[len/2,0],[len/2,.06],[0,.06],kc);}
+   const stops=uu=>uu<u0+.01||uu>u1-.01||v.crossSpans.some(c=>c.u>uu-4&&c.u<uu+4&&c.lo<=row.offset+1&&c.hi>=row.offset-1);
+   for(const [uu,dir] of [[u,-1],[ue,1]])if(stops(uu+dir*1.2)||(dir<0?u<=u0+.01:ue>=u1-.01)){
+    const a0=P(uu,d0-.16,-.06),a1=P(uu,d0-.16,.16),b0=P(uu,d1,-.06),b1=P(uu,d1,.07),m0=P(uu,d0,.16);
+    const ex=(P(uu+dir,d0,0)[0]-a0[0]),ez=(P(uu+dir,d0,0)[2]-a0[2]),el=Math.hypot(ex,ez)||1;
+    quad('concrete',a0,b0,b1,a1,[ex/el,0,ez/el],[0,0],[1,0],[1,.1],[0,.1],kc);void m0;
+   }
   }
  }
  for(const pv of v.pavements||[])pavement(v.rows[pv.row],pv.side,pv.u0,pv.u1,pv.d0,pv.d1);
- // Forecourts of public buildings and the church: paving stones from the road to the entrance.
- for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side,w=Math.min(lot.houseWidth+4,lot.width-1),d1=Math.max(1,lot.setback+(opts.walk?.12:-.7));
-  for(let u=lot.u-w/2;u<lot.u+w/2-.01;u+=2)for(let d=0;d<d1-.01;d+=2){const ue=Math.min(lot.u+w/2,u+2),de=Math.min(d1,d+2),P=(uu,dd)=>{const q=at(row,uu,dd,s);return [q.x,ground(q.x,q.z)+.06,q.z];};
-   quad('paver',P(u,d),P(ue,d),P(ue,de),P(u,de),[0,1,0],[u/3,d/3],[ue/3,d/3],[ue/3,de/3],[u/3,de/3],[1,1,1]);
-   const m=at(row,(u+ue)/2,(d+de)/2,s);claims.add('pavement',rect(m.x,m.z,ue-u,de-d,rowYaw(row,(u+ue)/2)));}}
+ // Building aprons (concrete strips round the walls; the outer edge breaks up into soil and grass).
+ const apron=(h,wide)=>{const r=(h.rects||[])[0];if(!r)return;const [cx,cz,w,d]=r,f=frame(h);
+  for(const [lx,lz,pw,pd,soft] of [[cx,cz-d/2-wide/2,w+2*wide,wide,[1,0,0,0]],[cx,cz+d/2+wide/2,w+2*wide,wide,[0,0,1,0]],[cx-w/2-wide/2,cz,wide,d,[0,0,0,1]],[cx+w/2+wide/2,cz,wide,d,[0,1,0,0]]]){
+   const q=f.P(lx,lz);patch('pv-concrete',q.x,q.z,pw,pd,f.yaw,{soft,margin:.45,lift:.04,tint:.97,seed:H(h.x,lx,140)});}};
+ if(opts.walk)for(const h of v.homes){if(h.kind==='outbuilding')continue;apron(h,h.kind==='apartment'||h.kind==='public'||h.kind==='church'?.85:.55);}
+ // Forecourts of public buildings and the church: square paving from the road (or the pavement) right up to
+ // the walls and round the front corners; a kerb where it meets the road, soil and leaves along the other edges.
+ for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side;
+  const pv=(v.pavements||[]).find(q=>v.rows[q.row]===row&&q.side===s&&lot.u>q.u0+3&&lot.u<q.u1-3),d0=pv?pv.d1:.15;let d1=lot.setback+Math.max(3,lot.houseDepth*.5);
+  let l0=Math.max(lot.u-lot.houseWidth/2-3,(lot.left??lot.u-lot.width/2)+.7),l1=Math.min(lot.u+lot.houseWidth/2+3,(lot.right??lot.u+lot.width/2)-.7);
+  // Keep clear of the neighbours' fences: narrow to the building, then shorten.
+  const area=()=>{const m=at(row,(l0+l1)/2,(d0+d1)/2,s);return rect(m.x,m.z,l1-l0,d1-d0,rowYaw(row,(l0+l1)/2));};
+  for(let k=0;k<20&&!claims.free(area(),['fence'],{margin:.35});k++){if(l1-l0>lot.houseWidth+1){l0+=.5;l1-=.5;}else d1=Math.max(lot.setback+.6,d1-1.5);}
+  if(!claims.free(area(),['fence'],{margin:.35}))continue;
+  const w=l1-l0,um=(l0+l1)/2;
+  const q=at(row,um,(d0+d1)/2,s),yaw=rowYaw(row,um)+(s>0?0:Math.PI);
+  patch('pv-paver',q.x,q.z,w,d1-d0,yaw,{soft:[0,1,1,1],margin:.8,lift:.035,seed:H(lot.u,lot.v,141)});
+  if(!pv){const a=at(row,l0,d0-.05,s),b=at(row,l1,d0-.05,s);kerb(a.x,a.z,b.x,b.z,{h:.1});}
+  for(let u=l0;u<l1-.01;u+=4){const ue=Math.min(l1,u+4),m=at(row,(u+ue)/2,(d0+d1)/2,s);claims.add('drive',rect(m.x,m.z,ue-u,d1-d0,rowYaw(row,(u+ue)/2)));}
+ }
+ // Courtyard of each block of flats: an asphalt walk along the entrance front (porches stand on it) with a
+ // kerb, a strip of lawn, then a kerbed driveway past the block with parking along it, joined to the street
+ // at the block ends. Lamp posts beside the drive; benches and urns at the entrances.
+ const free=(shape,kinds,margin=.1)=>claims.free(shape,kinds,{margin});
  for(const h of v.homes){
   if(h.kind!=='apartment')continue;
   const spec=catalog(h.assetId);if(!spec)continue;
-  // Real footprint: the wall line and the entrance porches (front at −z of the model).
-  const wallRect=(h.rects||[[0,0,spec.width,spec.depth]])[0],W=wallRect[2],D=wallRect[3],x0=wallRect[0]-W/2,z0=wallRect[1]-D/2,zf=Math.min(...(h.rects||[wallRect]).map(q=>q[1]-q[3]/2));
-  const f=frame(h),n=Math.max(1,Math.round(W/15)),r0=H(h.x,h.z,100);
-  // Asphalt apron along the entrance side (cars may stand on it), benches and a bin at each entrance, parked cars.
-  const A=f.P(x0-2,zf-4.6),Bp=f.P(x0+W+2,zf-4.6);strip('concrete',A.x,A.z,Bp.x,Bp.z,5,0x5d5d5b);
-  for(let k=0;k<n;k++){const ex=x0+(k+.5)*W/n;
-   for(const sx of [-1,1])if(H(h.x+k,sx,101)<.75)later.push(()=>{const q=f.P(ex+sx*2.4,zf-.9),sh=rect(q.x,q.z,1.7,.65,f.yaw);if(!fits(sh,.1))return;claims.add('prop',sh);props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+Math.PI,r:H(k,sx,102)});});
-   later.push(()=>{const b=f.P(ex+3.3,zf-.8),sh=circle(b.x,b.z,.3);if(!fits(sh,.1))return;claims.add('prop',sh);tube('metal',[b.x,ground(b.x,b.z),b.z],[b.x,ground(b.x,b.z)+.65,b.z],.2,0x4f5a52,8,.24);});
+  const lot=v.lots.filter(l=>l.kind==='apartment').reduce((best,l)=>!best||Math.hypot(l.u-h.u,l.v-h.v)<Math.hypot(best.u-h.u,best.v-h.v)?l:best,null);if(!lot)continue;const row=v.rows[lot.rowIndex];
+  const wallRect=(h.rects||[[0,0,spec.width,spec.depth]])[0],W=wallRect[2],D=wallRect[3],x0=wallRect[0]-W/2,z0=wallRect[1]-D/2,zp=Math.min(...(h.rects||[wallRect]).map(q=>q[1]-q[3]/2));
+  const f=frame(h),n=Math.max(1,Math.round(W/15)),r0=H(h.x,h.z,100),xm=x0+W/2;
+  const walk1=zp-1.0,drive0=walk1-1.0,drive1=drive0-5.6,dm=(drive0+drive1)/2;
+  const lrect=(lx,lz,w,d)=>{const q=f.P(lx,lz);return rect(q.x,q.z,w,d,f.yaw);};
+  {const q=f.P(xm,(z0+walk1)/2+.15);patch('pv-asphalt',q.x,q.z,W+3,z0-walk1+.3,f.yaw,{soft:[0,1,0,1],margin:.6,seed:H(h.x,h.z,142)});
+   const a=f.P(x0-1.5,walk1),b=f.P(x0+W+1.5,walk1);kerb(a.x,a.z,b.x,b.z);claims.add('drive',lrect(xm,(z0+walk1)/2,W+3,z0-walk1));}
+  // The drive: as long as the trees allow.
+  const keep=['building','trunk','pole','pipe','fence','fixture','well','road','pavement','gateway','corridor'];
+  let ext=9;while(ext>0&&!free(lrect(xm,dm,W+2*ext,5.6),keep))ext-=3;
+  if(ext>=0&&free(lrect(xm,dm,W+2*ext,5.6),keep)){
+   const q=f.P(xm,dm);patch('pv-asphalt',q.x,q.z,W+2*ext,5.6,f.yaw,{soft:[0,1,0,1],margin:.7,tint:.93,seed:H(h.x,h.z,143)});claims.add('drive',lrect(xm,dm,W+2*ext,5.6));
+   for(const [z,from,to] of [[drive0,x0-ext+1,x0+W+ext-1],[drive1,x0+2,x0+W-2]]){const a=f.P(from,z),b=f.P(to,z);kerb(a.x,a.z,b.x,b.z);}
+   // Spurs to the street from both ends, where they reach it without crossing anything.
+   for(const e of [-1,1]){
+    const E=f.P(e<0?x0-ext+2.5:x0+W+ext-2.5,dm),{u:uE}=uvOf(E.x,E.z);let done=false;
+    for(const shift of [0,2,-2,4,-4]){
+     const Rq=at(row,uE+shift,-.3,lot.side);
+     const len=Math.hypot(Rq.x-E.x,Rq.z-E.z);if(len<2||len>32)continue;
+     const sh=segment(E.x,E.z,Rq.x,Rq.z,5);if(!free(sh,['building','trunk','pole','pipe','fence','fixture','well','gateway'],.2))continue;
+     const yaw=Math.atan2(Rq.x-E.x,Rq.z-E.z),m={x:(E.x+Rq.x)/2,z:(E.z+Rq.z)/2};
+     patch('pv-asphalt',m.x,m.z,4.8,len,yaw,{soft:[0,1,0,1],margin:.7,tint:.93,seed:H(m.x,m.z,144)});claims.add('drive',sh);done=true;break;
+    }
+    void done;
+   }
+   // Parking along the near lane; lamp posts on the far side of the drive.
+   for(let x=x0+1.5;x<x0+W-1;x+=2.7){const r=H(h.x+x,h.z,103);if(r>.55)continue;later.push(()=>{const q=f.P(x,drive0-1.3),yaw=f.yaw+(r<.27?Math.PI/2:-Math.PI/2),sh=carShape(q.x,q.z,yaw);if(!fits(sh,.15))return;claims.add('car',sh);props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw,r:H(x,h.z,104)});});}
+   for(let x=x0+4;x<x0+W;x+=24){const q=f.P(x,drive1-.9);if(!free(circle(q.x,q.z,.35),[...SOLID,'drive','corridor']))continue;claims.add('pole',circle(q.x,q.z,.3));
+    props.push({kind:'lamppost',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+Math.PI,r:0});const t=f.P(x,drive1-.9+1.52);props.push({kind:'lamp',x:t.x,y:ground(q.x,q.z)+8.3,z:t.z});}
   }
-  for(let x=x0+1.5;x<x0+W-1;x+=2.7){const r=H(h.x+x,h.z,103);if(r>.55)continue;later.push(()=>{const q=f.P(x,zf-5.4),yaw=f.yaw+(r<.27?0:Math.PI),sh=carShape(q.x,q.z,yaw);if(!fits(sh,.15))return;claims.add('car',sh);props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw,r:H(x,h.z,104)});});}
-  // Behind every other block: a playground with swings, a slide, a sandbox and a climbing frame; drying posts.
-  if(r0<.55)later.push(()=>{const o=f.P(wallRect[0],z0+D+11.5),pg=rect(o.x,o.z,15,13,f.yaw);if(!fits(pg,.3))return;claims.add('fixture',pg);const yaw=f.yaw,c=Math.cos(yaw),s=Math.sin(yaw),L=(lx,ly,lz)=>[o.x+c*lx+s*lz,ground(o.x,o.z)+ly,o.z-s*lx+c*lz];
-   const paint=[0xc0392b,0x2e86c1,0xf1c40f,0x27ae60][Math.floor(H(h.x,h.z,105)*4)];
-   // Swing: A-frames and a top bar, two seats on chains.
-   for(const sx of [-1.6,1.6]){tube('metal',L(sx,0,-.9),L(sx,2.3,0),.04,paint,5);tube('metal',L(sx,0,.9),L(sx,2.3,0),.04,paint,5);}
-   tube('metal',L(-1.6,2.3,0),L(1.6,2.3,0),.045,paint,6);
-   for(const sx of [-.7,.7]){tube('wire',L(sx-.2,2.3,0),L(sx-.2,.5,0),.008,0x444444,3);tube('wire',L(sx+.2,2.3,0),L(sx+.2,.5,0),.008,0x444444,3);const q=L(sx,.45,0);box('wood',q[0],q[1],q[2],.5,.05,.3,yaw,0x8a5a36);}
-   // Slide: ladder posts and a chute.
-   {const q=L(5,0,0);box('metal',q[0],q[1],q[2],.9,1.5,.9,yaw,paint);const top=L(5,1.5,.45),bot=L(5,.15,3.2);tube('metal',top,bot,.32,0xb8bcbf,6);}
-   // Sandbox and a climbing dome of tubes.
-   {const q=L(-5.5,0,1);for(const [dx,dz,w,d] of [[0,-1,2.6,.12],[0,1,2.6,.12],[-1.25,0,.12,2],[1.25,0,.12,2]]){const p=L(-5.5+dx,0,1+dz);box('wood',p[0],p[1],p[2],w,.28,d,yaw,0x9a7a55);}void q;}
-   for(let i=0;i<6;i++){const a=i/6*Math.PI*2;tube('metal',L(0+Math.cos(a)*1.5,0,5+Math.sin(a)*1.5),L(0,2.1,5),.03,paint,4);}
-   for(const k of [0,1])props.push({kind:'seat',...(q=>({x:q[0],y:q[1],z:q[2]}))(L(-3+6*k,0,-3)),angle:yaw,r:H(k,h.x,106)});
-   for(const sx of [-6.5,-3])for(const sz of [-1.5,1.5]){const p=L(sx,0,sz+4.8);tube('metal',p,[p[0],p[1]+2.2,p[2]],.03,0x6b6f72,4);}
+  // Benches either side of each entrance and an urn, on the walk.
+  for(let k=0;k<n;k++){const ex=x0+(k+.5)*W/n;
+   for(const sx of [-1,1])if(H(h.x+k,sx,101)<.75)later.push(()=>{const q=f.P(ex+sx*2.5,z0-.9),sh=rect(q.x,q.z,1.95,.7,f.yaw);if(!fits(sh,.1))return;claims.add('prop',sh);walls.push(rect(q.x,q.z,1.9,.5,f.yaw));props.push({kind:'bench',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw,r:H(k,sx,102)});});
+   later.push(()=>{const b=f.P(ex+3.7,z0-.7),sh=circle(b.x,b.z,.3);if(!fits(sh,.1))return;claims.add('prop',sh);props.push({kind:'urn',x:b.x,z:b.z,y:ground(b.x,b.z),angle:H(k,h.x,108)*6.28,r:0});});
+  }
+  // Behind every other block: a playground on trodden sand (swing, slide, roundabout, arch ladder, sandbox with
+  // a canopy, pull-up bars) with benches; drying posts nearby.
+  if(r0<.6)later.push(()=>{const o=f.P(wallRect[0],z0+D+11.5),pg=rect(o.x,o.z,15,13,f.yaw);if(!free(pg,[...SOLID,'drive'],.3))return;claims.add('fixture',pg);
+   const L=(lx,lz)=>f.P(wallRect[0]+lx,z0+D+11.5+lz),put=(kind,lx,lz,turn=0)=>{const q=L(lx,lz);props.push({kind,x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+turn,r:0});};
+   patch('pv-sand',o.x,o.z,14,12,f.yaw,{margin:1.1,lift:.03,seed:H(h.x,h.z,145)});
+   put('swing',-3.6,-3.2);put('slide',4.2,-1.2,Math.PI/2);put('sandbox',-4.2,3.2);put('carousel',1.2,3.6);put('climber',5.4,4.4,Math.PI/2);
+   {const a=L(4.2+1.4,-1.2),b=L(1.2,3.6),c=L(5.4,4.4);walls.push(rect(a.x,a.z,5.2,1.3,f.yaw),circle(b.x,b.z,1.05),rect(c.x,c.z,1.1,2.6,f.yaw));for(const lx of [-5.35,-1.85]){const q=L(lx,-3.2);walls.push(rect(q.x,q.z,.15,2,f.yaw));}}
+   if(H(h.x,h.z,146)<.6)put('bars',-6.2,-.6,Math.PI/2);
+   for(const k of [0,1])put('bench',-2.5+5.5*k,-6.1,Math.PI);
+   for(const sx of [-6.5,-3])for(const sz of [-1.5,1.5]){const p=L(sx+16,sz+2);if(!free(circle(p.x,p.z,.2),[...SOLID,'drive']))continue;tube('metal',[p.x,ground(p.x,p.z),p.z],[p.x,ground(p.x,p.z)+2.2,p.z],.03,0x6b6f72,6,.03,true);}
   });
-  // Bin enclosure with three containers near the block end.
-  if(H(h.x,h.z,107)<.6)later.push(()=>{const bx=x0+W+4.5,bz=zf-1.6,o=f.P(bx,bz),yaw=f.yaw,y=ground(o.x,o.z),sh=rect(o.x,o.z,5.2,2.8,yaw);if(!fits(sh,.2))return;claims.add('fixture',sh);
-   box('concrete',o.x,y-.05,o.z,5,.15,2.6,yaw,0x9d998f);
-   for(const k of [-1,0,1]){const q=f.P(bx+k*1.55,bz+.2);box('metal',q.x,ground(q.x,q.z)+.1,q.z,1.35,1.05,1.0,yaw,0x3f6b46);}
-   const back=f.P(bx,bz+1.35);box('sheet',back.x,y,back.z,5,1.6,.05,yaw,0x6e7377);});
+  // Bin enclosure at the block end, open toward the drive.
+  if(H(h.x,h.z,107)<.7)later.push(()=>{for(const e of [1,-1]){const bx=e>0?x0+W+5:x0-5,o=f.P(bx,z0-1.2),sh=rect(o.x,o.z,5.4,2.8,f.yaw);if(!free(sh,[...SOLID,'drive'],.2))continue;claims.add('fixture',sh);
+   const pad=f.P(bx,z0-1.5);patch('pv-concrete',pad.x,pad.z,5.6,3.4,f.yaw,{margin:.5,lift:.045,tint:.9,seed:H(h.x,bx,147)});
+   walls.push(rect(o.x,o.z,5.1,2.5,f.yaw));props.push({kind:'bins',x:o.x,z:o.z,y:ground(o.x,o.z),angle:f.yaw,r:0});return;}});
  }
- // A row of garages beyond the end of the panel-block street.
+ // Lock-up garages beyond the end of the panel-block street, on an asphalt apron.
  const micro=v.rows.find(r=>r.role==='micro');
- if(micro){const side=H(micro.offset,v.x,110)<.5?-1:1,n=8+Math.floor(H(v.x,v.z,111)*8),u0=micro.end+12;
-  const yaw=rowYaw(micro,u0),doors=[0x5b6b57,0x6d4b3a,0x506b8a,0x8c8f91,0x7a6a3a];
-  for(let i=0;i<n;i++){const u=u0+i*3.3,q=at(micro,u,6,side),y=ground(q.x,q.z),back=at(micro,u,9,side),sh=rect(back.x,back.z,3.25,6,yaw);if(!fits(sh,.05))break;claims.add('fixture',sh);
-   box('concrete',back.x,y-.3,back.z,3.25,2.9,6,yaw,0xb5b0a4);
-   const d=at(micro,u,5.97,side);box('metal',d.x,y,d.z,2.6,2.2,.06,yaw,doors[Math.floor(H(u,i,112)*doors.length)]);
-   if(H(u,i,113)<.25)later.push(()=>{const c=at(micro,u,3.1,side),cy=yaw+(side>0?0:Math.PI),cs=carShape(c.x,c.z,cy);if(!fits(cs,.1))return;claims.add('car',cs);props.push({kind:'car',x:c.x,z:c.z,y:ground(c.x,c.z),angle:cy,r:H(u,i,114)});});}
+ if(micro){const side=H(micro.offset,v.x,110)<.5?-1:1,n=8+Math.floor(H(v.x,v.z,111)*8),u0=micro.end+12,yaw0=rowYaw(micro,u0)+(side>0?0:Math.PI);
+  const variant=['garage-a','garage-b','garage-c'][Math.floor(H(v.x,v.z,112)*3)];let last=u0,built=0;
+  for(let i=0;i<n;i++){const u=u0+i*3.3,back=at(micro,u,9,side),sh=rect(back.x,back.z,3.25,6,rowYaw(micro,u));if(!fits(sh,.05)||!claims.free(sh,['drive','corridor']))break;claims.add('fixture',sh);
+   const corners=[[-1.6,-3],[1.6,-3],[-1.6,3],[1.6,3]].map(([a,b])=>{const q=at(micro,u+a,9+b,side);return ground(q.x,q.z);});
+   walls.push(rect(back.x,back.z,3.3,6,rowYaw(micro,u)));props.push({kind:H(u,i,113)<.2?['garage-a','garage-b','garage-c'][Math.floor(H(u,i,114)*3)]:variant,x:back.x,z:back.z,y:Math.min(...corners),angle:yaw0,r:0});last=u;built++;
+   if(H(u,i,115)<.25)later.push(()=>{const c=at(micro,u,3.1,side),cy=rowYaw(micro,u)+(side>0?0:Math.PI),cs=carShape(c.x,c.z,cy);if(!fits(cs,.1))return;claims.add('car',cs);props.push({kind:'car',x:c.x,z:c.z,y:ground(c.x,c.z),angle:cy,r:H(u,i,116)});});}
+  if(built){const q=at(micro,(u0+last)/2,2.9,side);patch('pv-asphalt',q.x,q.z,last-u0+5,6.2,yaw0,{soft:[0,1,0,1],margin:.9,tint:.9,seed:H(v.x,v.z,148)});}
  }
- // Village centre: a concrete bus shelter on the main street and a war memorial obelisk.
+ // Village centre: a concrete bus shelter with a mosaic on the main street and a war memorial.
  if(Number.isFinite(v.centreU)&&v.type!=='farmstead'){const main=v.rows.find(r=>r.main),s=H(v.x,v.z,120)<.5?-1:1;
-  later.push(()=>{const dir=H(v.x,v.z,121)<.5?-1:1;let u=null,q=null;
-   for(const k of [0,1,2,3,4,5,6,7]){const uu=v.centreU+dir*(28+10*H(v.x,v.z,122)+k*6)*(k%2?-1:1),qq=at(main,uu,2.2+.7,s),sh=rect(qq.x,qq.z,6.2,3.4,rowYaw(main,uu));if(claims.free(sh,SOLID.filter(k2=>k2!=='pavement'),{margin:.2})){u=uu;claims.add('fixture',sh);break;}}
-   if(u==null)return;q=at(main,u,2.2,s);
-   const y=ground(q.x,q.z),yaw=rowYaw(main,u),c=Math.cos(yaw),sn=Math.sin(yaw);
-   const L=(lx,lz)=>({x:q.x+c*lx+sn*lz*s,z:q.z-sn*lx+c*lz*s});
-   const back=L(0,1.4),left=L(-2.2,.7),right=L(2.2,.7),roof=L(0,.65);
-   box('concrete',back.x,y,back.z,4.6,2.5,.15,yaw,0xd8d3c4);box('concrete',left.x,y,left.z,.15,2.5,1.5,yaw,0x6f9bbf);box('concrete',right.x,y,right.z,.15,2.5,1.5,yaw,0x6f9bbf);
-   box('concrete',roof.x,y+2.5,roof.z,5,.18,1.9,yaw,0xc9c4b6);const bench=L(0,1.1);box('wood',bench.x,y+.42,bench.z,3.8,.06,.38,yaw,0x7d5a3c);
-   const pad=L(0,.4);box('concrete',pad.x,y-.08,pad.z,6,.12,3.2,yaw,0x9f9b91);});
-  later.push(()=>{const dir=H(v.x,v.z,123)<.5?-1:1;let q=null,u=null;
-   for(const k of [0,1,2,3,4,5,6,7,8,9]){const uu=v.centreU+dir*(12+6*H(v.x,v.z,124)+k*5)*(k%2?-1:1);for(const dd of [3.2,4.5,6]){const qq=at(main,uu,dd,-s),sh=rect(qq.x,qq.z,5.2,5.2,rowYaw(main,uu));if(claims.free(sh,SOLID,{margin:.3})){q=qq;u=uu;claims.add('fixture',sh);break;}}if(q)break;}
-   if(q){const y=ground(q.x,q.z),yaw=rowYaw(main,u);box('concrete',q.x,y-.1,q.z,4.2,.35,4.2,yaw,0xa9a59b);box('concrete',q.x,y+.25,q.z,1.6,1.2,1.6,yaw,0xcfcabd);
-    tube('concrete',[q.x,y+1.45,q.z],[q.x,y+6.4,q.z],.5,0xe2ded2,4,.2);
-    for(let i=0;i<5;i++){const a=i/5*Math.PI*2+Math.PI/2,b=a+Math.PI/5;tube('metal',[q.x,y+6.75,q.z],[q.x+Math.cos(a)*.35,y+6.75+Math.sin(a)*.35,q.z],.05,0xb0302a,3);void b;}
-    for(const [dx,dz] of [[-1.6,1.9],[1.6,1.9],[-1.6,-1.9],[1.6,-1.9]]){weed(q.x+dx,q.z+dz,H(dx,dz,125),2,1.2);}}});
+  const slabY=(q,w,d,yaw)=>{const c=Math.cos(yaw),sn=Math.sin(yaw),hs=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>ground(q.x+c*a*w/2+sn*b*d/2,q.z-sn*a*w/2+c*b*d/2));return {hi:Math.max(...hs),lo:Math.min(...hs)};};
+  later.push(()=>{const dir=H(v.x,v.z,121)<.5?-1:1;let u=null;
+   for(const k of [0,1,2,3,4,5,6,7]){const uu=v.centreU+dir*(28+10*H(v.x,v.z,122)+k*6)*(k%2?-1:1),qq=at(main,uu,2.2+.7,s),sh=rect(qq.x,qq.z,6.2,3.4,rowYaw(main,uu));if(claims.free(sh,[...SOLID.filter(k2=>k2!=='pavement'),'drive','corridor'],{margin:.2})){u=uu;claims.add('fixture',sh);break;}}
+   if(u==null)return;const q=at(main,u,2.9,s),yaw=rowYaw(main,u)+(s>0?0:Math.PI),{hi,lo}=slabY(q,5.6,2.5,yaw);
+   if(hi-lo>.06)box('concrete',q.x,lo-.15,q.z,5.62,hi-lo+.15,2.52,yaw,0xa9a59a);
+   props.push({kind:'busstop',x:q.x,z:q.z,y:hi-.04,angle:yaw,r:0});{const c=Math.cos(yaw),sn=Math.sin(yaw),P=(lx,lz)=>({x:q.x+c*lx+sn*lz,z:q.z-sn*lx+c*lz}),b=P(0,1),l=P(-2.27,.25),r=P(2.27,.25);walls.push(rect(b.x,b.z,4.7,.2,yaw),rect(l.x,l.z,.2,1.35,yaw),rect(r.x,r.z,.2,1.35,yaw));}
+   const a=at(main,u,.2,s);patch('pv-asphalt',(a.x+q.x)/2,(a.z+q.z)/2,6.4,2.4,yaw,{soft:[0,1,0,1],margin:.6,tint:.92,seed:H(u,s,149)});});
+  later.push(()=>{const dir=H(v.x,v.z,123)<.5?-1:1;let q=null,u=null,dd=0;
+   for(const k of [0,1,2,3,4,5,6,7,8,9]){const uu=v.centreU+dir*(12+6*H(v.x,v.z,124)+k*5)*(k%2?-1:1);for(const d of [5.2,6.5,8]){const qq=at(main,uu,d,-s),sh=rect(qq.x,qq.z,7.6,7.6,rowYaw(main,uu));if(claims.free(sh,[...SOLID,'drive'],{margin:.3})){q=qq;u=uu;dd=d;claims.add('fixture',sh);break;}}if(q)break;}
+   if(!q)return;const yaw=rowYaw(main,u)+(-s>0?0:Math.PI),{hi,lo}=slabY(q,7.2,7.2,yaw);
+   if(hi-lo>.06)box('concrete',q.x,lo-.15,q.z,7.22,hi-lo+.15,7.22,yaw,0xa9a59a);
+   props.push({kind:'memorial',x:q.x,z:q.z,y:hi-.03,angle:yaw,r:0});{const c=Math.cos(yaw),sn=Math.sin(yaw),m={x:q.x+sn*.5,z:q.z+c*.5};walls.push(rect(m.x,m.z,2.1,2.1,yaw));}
+   patch('pv-paver',q.x,q.z,10.5,10.5,yaw,{margin:1,lift:.03,seed:H(u,s,150)});
+   if(dd>4){const m=at(main,u,(.15+dd-3.4)/2,-s);patch('pv-paver',m.x,m.z,2.6,dd-3.55,yaw,{soft:[0,1,0,1],margin:.6,seed:H(u,s,151)});}
+   for(const [dx,dz] of [[-4.3,4.6],[4.3,4.6],[-4.6,-4.3],[4.6,-4.3]]){weed(q.x+dx,q.z+dz,H(dx,dz,125),2,1.2);}});
  }
+ // Overhead heating mains along a town's panel-block street: two clad pipes on low concrete supports,
+ // rising into portal frames with a lattice girder wherever a drive or street crosses; concrete chambers
+ // where they go underground at the ends.
+ for(const mn of v.mains||[]){
+  const row=v.rows[mn.row],s=mn.side,P=(u,d,h)=>{const q=at(row,u,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
+  const hit=u=>{const q=at(row,u,mn.d,s);return !claims.free(circle(q.x,q.z,1.1),['road','drive','gateway','fixture','building','car']);};
+  const us=[];for(let u=mn.u0;u<=mn.u1;u+=1)us.push([u,hit(u)]);
+  const spans=[];for(const [u,b] of us){if(!b)continue;const last=spans[spans.length-1];if(last&&u-last[1]<=4)last[1]=u;else spans.push([u,u]);}
+  let u0=mn.u0,u1=mn.u1;for(const [a,b] of spans){if(a<=u0+4)u0=Math.max(u0,b+4);if(b>=u1-4)u1=Math.min(u1,a-4);}
+  if(u1-u0<20)continue;
+  const arches=spans.map(([a,b])=>[a-2.2,b+2.2]).filter(([a,b])=>a>u0+2&&b<u1-2);
+  const low=.85,high=5.6,clad=0xa8aba7,offs=[-.3,.3];
+  const yAt=(u,d)=>{for(const [a,b] of arches)if(u>=a&&u<=b)return Math.max(...[a,b,(a+b)/2].map(x=>P(x,d,0)[1]))+high;return P(u,d,0)[1]+low;};
+  for(const off of offs){
+   const d=mn.d+off;const pts=[];
+   let u=u0;pts.push(P(u,d,-.4));pts.push(P(u,d,low));
+   const stops=[];for(let x=u0+6;x<u1;x+=6)stops.push(x);for(const [a,b] of arches)stops.push(a,b);stops.push(u1);stops.sort((a,b)=>a-b);
+   for(const x of stops){const inA=arches.find(([a,b])=>Math.abs(x-a)<.01||Math.abs(x-b)<.01);
+    if(inA){const [a,b]=inA;if(Math.abs(x-a)<.01){const g=P(a,d,0);pts.push([g[0],g[1]+low,g[2]]);pts.push([g[0],yAt(a+.5,d),g[2]]);}else{const g=P(b,d,0);pts.push([g[0],yAt(b-.5,d),g[2]]);pts.push([g[0],g[1]+low,g[2]]);}}
+    else if(!arches.some(([a,b])=>x>a&&x<b)){const g=P(x,d,0);pts.push([g[0],g[1]+low,g[2]]);}}
+   pts.push(P(u1,d,-.4));
+   for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],len=Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]),torn=H(a[0],a[2],160+off)<.14;
+    tube('metal',a,b,.21,torn?0x7b6a55:clad,10,.21);
+    for(let t=1.2;t<len-.3;t+=1.2){const k=t/len,c=[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k],k2=(t+.04)/len,c2=[a[0]+(b[0]-a[0])*k2,a[1]+(b[1]-a[1])*k2,a[2]+(b[2]-a[2])*k2];tube('metal',c,c2,.218,0x8f928e,10,.218,true);}
+    if(Math.max(a[1]-ground(a[0],a[2]),b[1]-ground(b[0],b[2]))<2.5)claims.add('pipe',segment(a[0],a[2],b[0],b[2],1.1),'main');}
+  }
+  // Supports every 6 m (outside the arches) and portal frames with a lattice girder at each arch.
+  for(let x=u0+6;x<u1;x+=6){if(arches.some(([a,b])=>x>a-.5&&x<b+.5))continue;const g=P(x,mn.d,0),yaw=rowYaw(row,x);
+   box('concrete',g[0],g[1]-.3,g[2],.35,low-.2+.3,.35,yaw,0xa8a397);const t=P(x,mn.d,low-.2-.06);box('concrete',t[0],t[1],t[2],.3,.12,1.2,yaw,0xa39e92);}
+  for(const [a,b] of arches)for(const u of [a,b]){const yaw=rowYaw(row,u);
+   for(const dd of [-.75,.75]){const g=P(u,mn.d+dd,0);box('metal',g[0],g[1]-.2,g[2],.22,yAt(u+(u===a?.5:-.5),mn.d)-g[1]+.2-.25,.22,yaw,0x5c615f);box('concrete',g[0],g[1]-.25,g[2],.6,.35,.6,yaw,0xa39e92);}
+   const tp=P(u,mn.d,0),ty=yAt(u+(u===a?.5:-.5),mn.d)-.26;box('metal',tp[0],ty,tp[2],.2,.18,1.75,yaw,0x5c615f);}
+  for(const [a,b] of arches){for(const dd of [-.62,.62])for(const hh of [-.3,.32]){const A=P(a,mn.d+dd,0),B=P(b,mn.d+dd,0),y=yAt((a+b)/2,mn.d)+hh;tube('metal',[A[0],y,A[2]],[B[0],y,B[2]],.04,0x5c615f,6);}
+   for(let u=a;u<b-.01;u+=1.5){const u2=Math.min(b,u+1.5);for(const dd of [-.62,.62]){const A=P(u,mn.d+dd,0),B=P(u2,mn.d+dd,0),y=yAt((a+b)/2,mn.d);tube('metal',[A[0],y-.3,A[2]],[B[0],y+.32,B[2]],.025,0x5c615f,5);tube('metal',[B[0],y-.3,B[2]],[B[0],y+.32,B[2]],.025,0x5c615f,5);}}}
+  for(const u of [u0,u1]){const g=P(u,mn.d,0);box('concrete',g[0],g[1]-.2,g[2],1.6,.75,1.9,rowYaw(row,u),0xa8a397);box('metal',g[0],g[1]+.56,g[2],.7,.04,.7,rowYaw(row,u),0x55595a);claims.add('pipe',circle(g[0],g[2],1),'chamber');}
+ }
+ // Under the trees (walking view): leaf litter and bare soil out to about the crown, wider under groups, with a
+ // fallen branch or an old stump here and there.
+ if(opts.walk){const T=v.gardenTrees||[];for(const t of T){
+  const h=t.height??10,group=T.filter(o=>o!==t&&Math.abs(o.x-t.x)<9&&Math.abs(o.z-t.z)<9).length;
+  if(!claims.free(circle(t.x,t.z,.5),['road','building','pavement']))continue;
+  const R=Math.min(6.5,Math.max(1.6,h*(t.sp===2?.1:.21)*(group>=2?1.4:1)));
+  patch('pv-litter',t.x,t.z,2*R,2*R,(t.s||0)*6.283,{round:true,margin:R*.4,lift:.022,seed:t.r||0,tint:.95});
+  if(group>=2&&H(t.x,t.z,170)<.4)later.push(()=>{const a=H(t.x,t.z,171)*6.283,dd=1.2+R*.7*H(t.x,t.z,172),x=t.x+Math.cos(a)*dd,z=t.z+Math.sin(a)*dd,kind=H(t.x,t.z,173)<.22?'stump':H(t.x,t.z,174)<.5?'branch-a':'branch-b',sh=circle(x,z,kind==='branch-a'?1.2:.8);
+   if(!fits(sh,.1)||!claims.free(sh,['drive','corridor']))return;claims.add('prop',sh);props.push({kind,x,z,y:ground(x,z)-.03,angle:H(t.x,t.z,175)*6.283,r:0});});
+ }}
  // Movable things last, so they fit around everything fixed.
  for(const f of later)f();
  // Scattered weeds and dandelions across the verges.
@@ -411,7 +535,7 @@ export function villageLife(world,v,opts={}){
  if(opts.walk){
   // Transfer the same ground shapes that were used to build the visible tile.
   // Don't transfer the lot and model references from the placement audit.
-  obstacles=claims.all.filter(c=>['fence','well','pole','pipe'].includes(c.kind)).map(c=>c.shape);
+  obstacles=claims.all.filter(c=>['fence','well','pole','pipe'].includes(c.kind)).map(c=>c.shape).concat(walls);
   const clear=['road','pavement','building','gateway','fixture'];
   let n=0;
   for(let i=0;i<weeds.length;i+=6){
@@ -420,7 +544,7 @@ export function villageLife(world,v,opts={}){
   }
   weeds.length=n;
  }
- return {obstacles,links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
+ return {obstacles,areas:areas?new Float32Array(areas):null,links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
 }
 
 

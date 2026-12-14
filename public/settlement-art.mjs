@@ -66,9 +66,9 @@ const ANCHORS={'sa-villa':{front:{x0:-6,x1:6,z:-5,eave:6.6}}};
 // Blender-built versions (scripts/blender/settlement-kit.py, node 'sk-<id>' in village-kit.glb) of the
 // buildings people walk past; the rest (church, farm, elevator, tower) stay procedural. Wall and roof
 // paint per asset; untextured parts share the vertex-coloured detail material.
-const KIT_WALL={'sa-panel5':['panel',0xd8d4ca],'sa-panel5s':['panel',0xd4d0c4],'sa-panel9':['panel',0xe0dcd2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
+const KIT_WALL={'sa-brick5':['brick',0xc9b3a2],'sa-house2':['plaster',0xe6d4a4],'sa-panel5':['panel',0xd8d4ca],'sa-panel5s':['panel',0xd4d0c4],'sa-panel9':['panel',0xe0dcd2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
  'sa-club':['plaster',0xe5cf98],'sa-shop':['plaster',0xd9dfe0],'sa-church':['plaster',0xf1efe8],'sa-barn':['plaster',0xc9c6bb],'sa-hangar':['metalRoof',0xb7b9b3],'sa-store':['plaster',0xb3afa4],'sa-elevator':['panel',0xcac5b9],'sa-tower':['plaster',0xd8d4c8],'sa-council':['brick',0xc9b8a5],'sa-villa':['brick',0xc9b8a5],'sa-kitchen':['plaster',0xe9e6da],'sa-shed':['wood',0x8f7f69]};
-const KIT_ROOF={'sa-church':0x6c8a74,'sa-barn':0xaaa89f,'sa-hangar':0xb7b9b3,'sa-store':0xa3a59e,'sa-school':0x7d9480,'sa-council':0x8a4d3c,'sa-villa':0x6f3b2e,'sa-club':0x9b9d97,'sa-kitchen':0xa8a59b,'sa-shed':0x8c705d,'sa-panel5s':0xaeaca4};
+const KIT_ROOF={'sa-brick5':0x8c8f8a,'sa-house2':0x7f8380,'sa-church':0x6c8a74,'sa-barn':0xaaa89f,'sa-hangar':0xb7b9b3,'sa-store':0xa3a59e,'sa-school':0x7d9480,'sa-council':0x8a4d3c,'sa-villa':0x6f3b2e,'sa-club':0x9b9d97,'sa-kitchen':0xa8a59b,'sa-shed':0x8c705d,'sa-panel5s':0xaeaca4};
 const KIT_PLAIN={trim:0xeeebe2,frame:0xe8e6df,sill:0x9aa0a2,metal:0x8d9295,door:0x5a4836,dark:0x3d3a36,seam:0x8e8b82,sign:0x2f5aa8,flag:0x2d62b4,balcA:0xd2d0c8,balcB:0xb7c4c8,balcC:0xc8c3a8};
 export function makeSettlementArt(surfaces={},kit=null){
  const materials=new Map(),result=new Map();
@@ -222,6 +222,9 @@ export function makeSettlementArt(surfaces={},kit=null){
   'sa-panel5':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel5'),{floors:5}),
   'sa-panel5s':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel5s'),{floors:5,pitched:true}),
   'sa-panel9':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel9'),{floors:9,tall:true}),
+  // Without the Blender kit these two fall back to plain panel volumes of the same footprint.
+  'sa-brick5':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-brick5'),{floors:5,pitched:true}),
+  'sa-house2':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-house2'),{floors:2,pitched:true}),
   'sa-school':({box,hip,gable,baseRects})=>{
    const F=facadeMat('school'),roof=mat('metalRoof',0x7d9480,'metalRoof'),H=.6+3*3.6;
    baseRects.push({x:0,z:-8,w:54,d:14},{x:0,z:7,w:20,d:16});

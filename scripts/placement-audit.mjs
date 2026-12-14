@@ -18,6 +18,7 @@ const FORBID={
  pipe:['road','trunk','gateway','pole'],
  fence:['road','trunk'],
  trunk:['road','pavement'],
+ drive:['fence','fixture'],          // paving may run under buildings and round poles and trees
 };
 export function auditVillage(world,v){
  const life=villageLife(world,v,{audit:true}),claims=life.claims,bad=[];

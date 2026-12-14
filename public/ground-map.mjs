@@ -65,7 +65,7 @@ export function makeAerialTile(w,tx,tz,size){
    }
   }
   for(const [species,trees] of lists.entries())for(const t of trees){
-   const h=t.height??(10+t.r*9),r=h*(species===1?.22:.34),c=species===1?[43,65,44]:[61,85,48],light=8+16*t.r;
+   const h=t.height??(10+t.r*9),r=h*(species===1?.22:species===2?.11:species===3?.27:.34),c=species===1?[43,65,44]:species===3?[74,96,54]:[61,85,48],light=8+16*t.r;
    crown(t.x+h*.24,t.z+h*.29,r,[29,39,29],.61);
    crown(t.x,t.z,r,c,.95);
    crown(t.x-r*.23,t.z-r*.26,r*.65,c.map(v=>v+light),.9);

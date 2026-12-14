@@ -268,7 +268,7 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
   if(streaming){
    const [detail,landNormal]=await Promise.all(['/assets/ground-diff.jpg','/assets/ground-normal.jpg'].map(p=>loader.loadAsync(p)));detail.colorSpace=THREE.SRGBColorSpace;for(const t of [detail,landNormal]){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());}
    const surfaces={};await Promise.all(['asphalt','concrete','gravel','dirt','forest','rock','lawn','mud','earth'].map(async key=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+'.jpg');t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());surfaces[key]=t;}catch{console.warn('Optional grounded texture missing:',key);}}));
-   await Promise.all(['asphalt','concrete','gravel','dirt','wood','foundation','slab','paver','panel',...Object.keys(FACADE_TEXTURES)].flatMap(key=>(['wood','foundation','slab','paver','panel',...Object.keys(FACADE_TEXTURES)].includes(key)?['','Normal','Rough']:['Normal','Rough']).map(async suffix=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+(suffix?'-'+suffix.toLowerCase():'')+'.jpg');t.colorSpace=suffix?THREE.NoColorSpace:THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());surfaces[key+suffix]=t;}catch{console.warn('Optional PBR texture missing:',key+suffix);}})));
+   await Promise.all(['asphalt','concrete','gravel','dirt','wood','foundation','slab','paver','panel','patchAsphalt','litter',...Object.keys(FACADE_TEXTURES)].flatMap(key=>(['wood','foundation','slab','paver','panel','patchAsphalt','litter',...Object.keys(FACADE_TEXTURES)].includes(key)?['','Normal','Rough']:['Normal','Rough']).map(async suffix=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+(suffix?'-'+suffix.toLowerCase():'')+'.jpg');t.colorSpace=suffix?THREE.NoColorSpace:THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());surfaces[key+suffix]=t;}catch{console.warn('Optional PBR texture missing:',key+suffix);}})));
    let grass=null;try{const {scene:model}=await new GLTFLoader().loadAsync('/assets/models/grass_medium_01/tree.gltf');
     // The source lays 17 tufts out in a 5 m row; baked as is, each tuft became a speck. Gather the leafy ones into
     // one clump (the tall stems have dark seed heads that alone survive alpha mips at a distance).
@@ -301,12 +301,13 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
 export async function makeStreamForest(world,scene,renderer,weather){
  const loader=new GLTFLoader(),sets=[],chunks=new Map(),dummy=new THREE.Object3D(),hidden=new THREE.Matrix4().makeScale(0,0,0);
  let nearby=0,total=0,last=-Infinity,at=new THREE.Vector3(Infinity,Infinity,Infinity);
- for(const id of ['tree_small_02','pine_tree_01']){
+ // Species 0 broadleaf, 1 pine, 2 Lombardy poplar, 3 birch (the last two Blender-built, both views).
+ for(const id of ['tree_small_02','pine_tree_01','poplar','birch']){
   // Game-ready walk meshes. The original broadleaf exceeded the triangle budget
   // even at one instance, leaving a flat card right in front of the camera.
-  const tree=id==='pine_tree_01'?'pine':'orchard';
-  const url=SCENE_PROFILE.walk?'/assets/models/village-kit/'+tree+'.glb':'/assets/models/'+id+'/tree.gltf';
-  let compact=SCENE_PROFILE.walk;
+  const own=id==='poplar'||id==='birch',tree=id==='pine_tree_01'?'pine':own?id:'orchard';
+  const url=SCENE_PROFILE.walk||own?'/assets/models/village-kit/'+tree+'.glb':'/assets/models/'+id+'/tree.gltf';
+  let compact=SCENE_PROFILE.walk||own;
   const {scene:model}=await loader.loadAsync(url).catch(error=>{
    if(compact)throw error;
    // The full-size forest buffer is optional on a fresh checkout.
@@ -316,6 +317,8 @@ export async function makeStreamForest(world,scene,renderer,weather){
   if(compact)model.traverse(o=>{
    if(o.material?.name==='Orchard leaves'){
     o.material.transparent=false;o.material.depthWrite=true;o.material.alphaTest=.44;
+    // One leaf photograph for all broadleaves: darker for poplars, a light yellow-green for birches.
+    if(id==='poplar')o.material.color.setRGB(.74,.86,.7);else if(id==='birch')o.material.color.setRGB(.98,1.04,.7);
    }
   });
   model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3());if(size.y<.001)throw Error('Empty tree '+id);

@@ -37,7 +37,7 @@ async function readScene(path){
  const {scene}=await loader.parseAsync(glb.buffer,'');
  scene.updateMatrixWorld(true);return scene;
 }
-function asset(root,filter=null){
+function asset(root,filter=null,keep=false){
  const box=new Box3(),meshes=[];
  root.traverse(o=>{
   if(!o.isMesh)return;
@@ -47,7 +47,7 @@ function asset(root,filter=null){
  });
  if(!meshes.length)return null;
  const size=box.getSize(new Vector3()),mid=box.getCenter(new Vector3());
- const transform=new Matrix4().makeTranslation(-mid.x,-box.min.y,-mid.z);
+ const transform=keep?new Matrix4():new Matrix4().makeTranslation(-mid.x,-box.min.y,-mid.z);
  const triangles=[],p=new Vector3();
  for(const mesh of meshes){
   const g=mesh.geometry,m=transform.clone().multiply(mesh.matrixWorld);
@@ -55,11 +55,14 @@ function asset(root,filter=null){
   for(let i=0;i<N;i++)p.fromBufferAttribute(attr,g.index?g.index.getX(i):i).applyMatrix4(m).toArray(points,i*3);
   triangles.push(...batches(points,32));
  }
- return {triangles,size,mid,box};
+ return {triangles,size,mid,box,...(keep?{localBox:box.clone()}:{})};
 }
 export async function contactAssets(){
  await MeshoptDecoder.ready;
- const kit=await readScene('village-kit/village-kit.glb'),buildings=new Map(),vehicles=new Map(),yard=[];
+ const kit=await readScene('village-kit/village-kit.glb'),buildings=new Map(),vehicles=new Map(),yard=[],props=new Map();
+ // Blender street furniture keeps its authored origin (ground centre, or the pole axis for lamp arms).
+ const furniture=await readScene('village-kit/props.glb');
+ if(furniture)for(const node of furniture.children){const a=asset(node,null,true);if(a)props.set(node.name,a);}
  for(const node of kit.children){
   const near=node.getObjectByName(node.name+'-near'),a=asset(near);
   const f=JSON.parse(node.userData.kit).front;
@@ -86,5 +89,5 @@ export async function contactAssets(){
   const a=asset(root,spec.nodes?new RegExp(spec.nodes):null);
   if(a)yard.push({...spec,...a,scale:spec.height/a.size.y});
  }
- return {buildings,vehicles,yard};
+ return {buildings,vehicles,yard,props};
 }

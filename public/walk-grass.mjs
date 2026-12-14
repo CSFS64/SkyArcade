@@ -1,5 +1,6 @@
 import * as THREE from '/vendor/three.module.js';
 import {nearGroundHeight,surfaceAt,fieldAt,villageForTile,hash} from './countryside-layout.mjs';
+import {GROUND_AREAS,GROUND_AREAS_VERSION,groundCover} from './ground-areas.mjs';
 import {vegetation,contains} from './world-pack.mjs';
 import {WIND,WIND_GLSL} from './wind.mjs';
 import {THERMAL_CLASS} from './thermal.mjs';
@@ -56,7 +57,7 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
  };
  mat.customProgramCacheKey=()=>'walk-grass-v1';
  const geo=bladeGeometry(),mesh=new THREE.InstancedMesh(geo,mat,GRID*GRID);mesh.frustumCulled=false;mesh.receiveShadow=true;mesh.castShadow=false;mesh.count=0;scene.add(mesh);
- const m4=new THREE.Matrix4(),villages=new Map();let ox=NaN,oz=NaN;
+ const m4=new THREE.Matrix4(),villages=new Map();let ox=NaN,oz=NaN,seen=-1;
  const villageAt=(x,z)=>{const tx=Math.floor(x/world.tileSize),tz=Math.floor(z/world.tileSize),k=tx+','+tz;if(!villages.has(k))villages.set(k,villageForTile(world,tx,tz));return villages.get(k);};
  // Inside a building footprint, on a pavement or on a driveway of the village plan?
  function blocked(v,x,z){
@@ -70,6 +71,9 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
  }
  function rebuild(cx,cz){
   ox=Math.floor(cx/8)*8-TEX/2;oz=Math.floor(cz/8)*8-TEX/2;const base=nearGroundHeight(world,cx,cz);
+  // Street-life patches near this texture (paving keeps grass off; litter under trees thins it).
+  const near=[];for(const list of GROUND_AREAS.values())for(let i=0;i<list.length;i+=6){const r=Math.max(list[i+2],list[i+3]);if(list[i]+r>ox&&list[i]-r<ox+TEX&&list[i+1]+r>oz&&list[i+1]-r<oz+TEX)near.push(...list.subarray(i,i+6));}
+  const areas=new Float32Array(near);
   for(let j=0;j<TEX;j++)for(let i=0;i<TEX;i++){
    const x=ox+i,z=oz+j,o=j*TEX+i,y=nearGroundHeight(world,x,z);heights[o]=y-base;
    let dens=0,r=.085,g=.105,b=.045; // linear albedo (stored ×4 in the mask)
@@ -78,6 +82,7 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
     if(!(f.road>.12||f.court>.25||f.garden>.3||forest>.92||f.kind===2&&f.verge<.25&&f.yard<.3||blocked(v,x,z))){
      // Meadow and verges dense; yards trodden; dry stubble fields sparse and straw coloured; forest floor patchy.
      dens=f.yard>.65?.55:f.verge>.3?1:forest>.45?.45:f.kind===1?.38:f.kind===3||f.kind===5?.92:.8;
+     const cover=areas.length?groundCover(x,z,areas):0;dens*=cover>=1?0:1-cover;
      const n=hash(Math.floor(x/6),Math.floor(z/6),world.seed+361),dry=f.kind===1?.8:Math.max(0,n-.55)*1.6;
      r=.085+.08*dry;g=.105+.035*dry;b=.045+.025*dry;dens*=.8+.4*hash(Math.floor(x/3),Math.floor(z/3),world.seed+362);
     }
@@ -90,7 +95,7 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
   mesh,
   update(camera){
    const x=camera.position.x,z=camera.position.z;
-   if(!(Math.abs(x-(ox+TEX/2))<8&&Math.abs(z-(oz+TEX/2))<8))rebuild(x,z);
+   if(!(Math.abs(x-(ox+TEX/2))<8&&Math.abs(z-(oz+TEX/2))<8)||seen!==GROUND_AREAS_VERSION.value){seen=GROUND_AREAS_VERSION.value;rebuild(x,z);}
    u.grassEye.value.copy(camera.position);
    // Patches on the 8 m grid around the walker, within the dense radius.
    const px=Math.floor(x/PATCH),pz=Math.floor(z/PATCH),r=Math.floor(GRID/2);let n=0;

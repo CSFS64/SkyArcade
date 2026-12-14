@@ -82,3 +82,14 @@ The LADA 2107 uses UV4 for optional ambient occlusion on Details and Details_Tra
 
 ### Vehicle WebGL regression and yard fallback
 Run `npm start` and open `http://127.0.0.1:5180/vehicle-check.html`. The isolated browser page uses the production vehicle loader and fade shader, draws each of the ten models, and reports shader/link errors, GL errors, missing assets and draw calls. A successful result is PASS: 10/10 vehicles. Run `npm run assets:check` for offline metadata and UV warnings; it does not replace the browser test. UV checks now validate every geometry sharing a material, not just the channel number. The high-poly shrub_01 is replaced at runtime by the budget-approved shrub_02 geometry at shrub_01's configured height when available; no source asset is overwritten. The triangle and batch budgets are unchanged.
+
+## Street furniture, poplars and birches (Blender, first person)
+
+`scripts/blender/street-props.py` builds `public/assets/models/village-kit/props.glb` (meshopt): bin enclosure with steel and plastic containers, playground (swing, slide, roundabout, arch ladder, sandbox with canopy, pull-up bars), lock-up garages (three wall/gate variants), a concrete bus shelter with a tiled mosaic, a war memorial, a village well, benches, a litter urn, a lamp arm for the concrete poles and a free-standing lamp post (cobra heads; the lenses glow at night), a cloth flag that turns downwind and ripples, fallen branches and a stump. AO is baked in Cycles; paint chipping, rust and grime are written into the vertex colour; one material per surface role, UVs in metres.
+
+    python3.13 scripts/blender/street-props.py /tmp/props-raw.glb
+    npx @gltf-transform/cli meshopt /tmp/props-raw.glb public/assets/models/village-kit/props.glb --level high
+
+`scripts/blender/walk-poplar-birch.py` builds `poplar.glb` (Lombardy poplar) and `birch.glb` (silver birch with a generated bark texture), leaf cards from the tree_small_02 photograph. Roadside rows and courtyards use them; forests mix in birch.
+
+Ground patches (forecourts, courtyard walks and drives with kerbs, parking, aprons round buildings, playground sand, leaf litter under trees) follow the terrain on a 1 m grid; their edges are broken by noise into soil, leaves and grass. Additional CC0 Poly Haven surfaces: `asphalt_02` (patchAsphalt) and `forest_leaves_02` (litter), 1K colour/normal/roughness.

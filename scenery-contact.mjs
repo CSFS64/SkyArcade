@@ -20,7 +20,9 @@ function profile(points){
 // separate trunk so the gaps under and between crowns remain passable.
 const trunk=profile([[0,0],[.021,0],[.013,.45],[.003,.78],[0,.78]]);
 const crowns=[profile([[0,.32],[.16,.38],[.29,.57],[.26,.77],[.14,.91],[0,1]]),
- profile([[0,.13],[.18,.19],[.15,.45],[.095,.7],[0,1]])];
+ profile([[0,.13],[.18,.19],[.15,.45],[.095,.7],[0,1]]),
+ profile([[0,.1],[.07,.14],[.1,.45],[.08,.8],[0,1]]),          // Lombardy poplar: narrow column
+ profile([[0,.3],[.14,.36],[.2,.6],[.16,.85],[0,1]])];          // birch: light oval crown
 function trees(sweep,list,k){
  const {min,max}=sweep.bounds;
  for(const p of list){
@@ -55,7 +57,7 @@ function settlement(world,v,tx,tz,assets){
  const family=visualFamily(world.seed,tx,tz),items=[],placed=new Map(),street=[],skirts=[];
  const add=(type,a,m)=>{
   const size=a.size;
-  const box=new Box3(new Vector3(-size.x/2,0,-size.z/2),new Vector3(size.x/2,size.y,size.z/2)).applyMatrix4(m);
+  const box=(a.localBox?a.localBox.clone():new Box3(new Vector3(-size.x/2,0,-size.z/2),new Vector3(size.x/2,size.y,size.z/2))).applyMatrix4(m);
   items.push({type,box,m,triangles:a.triangles});
  };
  for(const h of v.homes){
@@ -91,6 +93,7 @@ function settlement(world,v,tx,tz,assets){
   const a=assets.vehicles.get(id);
   if(a)add('parked_vehicle',a,carMatrix(world,a,p.x,p.z,p.angle,true));
  }
+ for(const p of life.props){const a=assets.props?.get(p.kind);if(a)add('prop',a,matrix(p.x,p.y,p.z,p.angle,1));}
  const yard=new Map();
  populateYard(world,v,life,assets.yard,yard);
  for(const [a,positions] of yard)for(const p of positions)add('prop',a,matrix(p.x,p.y,p.z,p.angle,p.scale));
