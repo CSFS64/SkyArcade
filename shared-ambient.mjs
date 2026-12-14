@@ -1,7 +1,7 @@
 import {scenicRoadPaths,hash,villageForTile} from './public/countryside-layout.mjs';
 import {elevation,contains,hasTile} from './public/world-pack.mjs';
 import {VEHICLE_ART,visualJunctionOwner} from './public/vehicle-art.mjs';
-// Server-owned visual scenery only; no collision, physics or gameplay entities.
+// Server-owned traffic. Rendering and contact sample the same published poses.
 export const AMBIENT_TICK_MS=100,AMBIENT_SNAPSHOT_MS=200,AMBIENT_MAX_CARS=256;
 const REGION_LIMIT=128,HOLD_MS=20000,SEND_RADIUS=2800;
 export function makeSharedAmbient(world,available=VEHICLE_ART.map(a=>a.id)){
@@ -10,6 +10,7 @@ export function makeSharedAmbient(world,available=VEHICLE_ART.map(a=>a.id)){
  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t;
  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
  const nodeKey=p=>Math.round(p.x*100)+','+Math.round(p.z*100);
+ let previousCars=new Map(),duration=AMBIENT_SNAPSHOT_MS;
  let dirty=true,serial=0,lastTick=null,lastRegions=-Infinity,lastFill=-Infinity,lastPublish=-Infinity,seq=0,publication={seq:0,time:0,cars:[]};
  function add(key,t){
   tiles.delete(key);dirty=true;
@@ -193,6 +194,8 @@ export function makeSharedAmbient(world,available=VEHICLE_ART.map(a=>a.id)){
   }
 
   if(now-lastPublish>=AMBIENT_SNAPSHOT_MS){
+   previousCars=new Map(publication.cars.map(row=>[row[0],row]));
+   duration=clamp(Math.round(now)-publication.time,100,500);
    lastPublish=now;publication={seq:++seq,time:Math.round(now),cars:cars.filter(c=>!c.retire).map(c=>[c.id,c.asset.id,Math.round(c.pos.x*10)/10,Math.round(c.pos.z*10)/10,Math.round(c.yaw*1000)/1000])};
   }
  }
@@ -200,5 +203,23 @@ export function makeSharedAmbient(world,available=VEHICLE_ART.map(a=>a.id)){
   if(after===publication.seq)return undefined;
   return {seq:publication.seq,time:publication.time,cars:publication.cars.filter(c=>(c[2]-x)**2+(c[3]-z)**2<=SEND_RADIUS**2)};
  }
- return {advance,snapshot,stats:()=>({regions:regions.size,vehicles:cars.length,sequence:seq})};
+ // Follow the same delayed interpolation as ambient-traffic.mjs. Match by
+ // stable car ID so a replacement never sweeps across the old car's route.
+ function contactCars(from,to,begin,end){
+  const out=[];
+  for(const row of publication.cars){
+   const [id,model,x,z,yaw]=row;
+   if(x<Math.min(from.x,to.x)-25||x>Math.max(from.x,to.x)+25||
+      z<Math.min(from.z,to.z)-25||z>Math.max(from.z,to.z)+25)continue;
+   const prev=previousCars.get(id)??row;
+   const turn=Math.atan2(Math.sin(yaw-prev[4]),Math.cos(yaw-prev[4]));
+   const at=now=>{
+    const t=clamp((now-publication.time)/duration,0,1);
+    return [mix(prev[2],x,t),mix(prev[3],z,t),prev[4]+turn*t];
+   };
+   out.push([model,...at(begin),...at(end)]);
+  }
+  return out;
+ }
+ return {advance,snapshot,contactCars,stats:()=>({regions:regions.size,vehicles:cars.length,sequence:seq})};
 }

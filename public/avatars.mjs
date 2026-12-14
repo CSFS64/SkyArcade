@@ -1,3 +1,4 @@
+import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import * as THREE from '/vendor/three.module.js';
 import {THERMAL_CLASS} from './thermal.mjs';
 // Other players in the shared world: aircraft as seen from the ground, walkers as seen from the air
@@ -5,16 +6,37 @@ import {THERMAL_CLASS} from './thermal.mjs';
 
 function std(color,thermal,extra={}){const m=new THREE.MeshStandardMaterial({color,roughness:.6,...extra});m.userData.thermalClass=thermal;return m;}
 
-// Same proportions as the flight client's peer model (11 m span), with a spinning propeller disc.
-export function makeAircraftAvatar(color){
- const g=new THREE.Group(),body=std(color,THERMAL_CLASS.AIRCRAFT,{roughness:.45}),dark=std(0x294759,THERMAL_CLASS.ELECTRONICS),prop=std(0x222222,THERMAL_CLASS.ELECTRONICS,{transparent:true,opacity:.35,depthWrite:false});
- const part=(geo,m,x,y,z)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=true;g.add(o);return o;};
- part(new THREE.CapsuleGeometry(.65,5.7,4,12),body,0,0,0).rotation.x=Math.PI/2;
- part(new THREE.BoxGeometry(11,.16,1.6),body,0,.55,-.5);part(new THREE.BoxGeometry(3.2,.12,1.1),body,0,.2,2.8);part(new THREE.BoxGeometry(.15,1.15,1.2),body,0,.65,2.7);
- part(new THREE.SphereGeometry(.62,12,8),dark,0,.35,-.7);
- const disc=part(new THREE.CircleGeometry(1.1,24),prop,0,0,-3.55);disc.castShadow=false;
- const blade=part(new THREE.BoxGeometry(2.2,.12,.05),dark,0,0,-3.5);
- return {object:g,update(dt){blade.rotation.z+=dt*90;}};
+// Share the baked geometry + PBR maps, but keep a separate rotor transform per pilot.
+let prototype;
+export function loadAircraft(){
+ return prototype??=new GLTFLoader().loadAsync('/assets/models/aircraft/aircraft.glb').then(({scene})=>{
+  if(!scene.getObjectByName('Rotor'))throw Error('Aircraft has no rotor');
+  scene.traverse(o=>{
+   if(!o.isMesh)return;
+   o.castShadow=o.receiveShadow=true;
+   o.material.userData.thermalClass=THERMAL_CLASS.AIRCRAFT;
+  });
+  return scene;
+ }).catch(e=>{prototype=null;throw e;});
+}
+
+export function makeAircraftAvatar(){
+ const object=new THREE.Group();
+ let rotor,rate=0,disposed=false;
+ const ready=loadAircraft().then(source=>{
+  if(disposed)return;
+  const model=source.clone();
+  rotor=model.getObjectByName('Rotor');
+  object.add(model);
+ });
+ ready.catch(e=>console.error('Aircraft asset:',e));
+ return {object,ready,dispose(){disposed=true;object.clear();},
+  update(dt,speed,power=0){
+   // Visual throttle response only. Smooth changes and coast down when power is cut.
+   const target=32*Math.sqrt(THREE.MathUtils.clamp(power,0,1));
+   rate+=(target-rate)*(1-Math.exp(-dt*(target>rate?5:2.5)));
+   if(rotor)rotor.rotation.z=(rotor.rotation.z+rate*dt)%(2*Math.PI);
+  }};
 }
 
 // A resident on foot (1.75 m): jacket in the player's colour, a walk cycle driven by ground speed.
@@ -41,7 +63,7 @@ export function makeWalkerAvatar(color){
 // update(dt) eases each avatar toward its latest pose and runs its animation.
 export function remoteSet(scene,factory){
  const items=new Map(),q=new THREE.Quaternion(),up=new THREE.Vector3(0,1,0);
- function dispose(e){scene.remove(e.avatar.object);const mats=new Set();e.avatar.object.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});for(const m of mats)m.dispose();}
+ function dispose(e){scene.remove(e.avatar.object);if(e.avatar.dispose){e.avatar.dispose();return;}const mats=new Set();e.avatar.object.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});for(const m of mats)m.dispose();}
  return {
   get size(){return items.size;},
   sync(list,selfId=null){
@@ -51,11 +73,11 @@ export function remoteSet(scene,factory){
     let e=items.get(p.id);
     const target=Number.isFinite(p.qw)?new THREE.Quaternion(p.qx,p.qy,p.qz,p.qw):q.setFromAxisAngle(up,(p.yaw||0)+Math.PI).clone();
     if(!e){const avatar=factory(p.color??0xc04040);avatar.object.position.set(p.x,p.y,p.z);avatar.object.quaternion.copy(target);scene.add(avatar.object);e={avatar,p:new THREE.Vector3(),q:new THREE.Quaternion(),speed:0};items.set(p.id,e);}
-    e.p.set(p.x,p.y,p.z);e.q.copy(target);e.speed=Number.isFinite(p.speed)?p.speed:0;
+    e.p.set(p.x,p.y,p.z);e.q.copy(target);e.speed=Number.isFinite(p.speed)?p.speed:0;e.power=Number.isFinite(p.power)?p.power:0;
    }
    for(const [id,e] of items)if(!seen.has(id)){dispose(e);items.delete(id);}
   },
-  update(dt){const t=1-Math.exp(-dt*8);for(const e of items.values()){e.avatar.object.position.lerp(e.p,t);e.avatar.object.quaternion.slerp(e.q,t);e.avatar.update(dt,e.speed);}},
+  update(dt){const t=1-Math.exp(-dt*8);for(const e of items.values()){e.avatar.object.position.lerp(e.p,t);e.avatar.object.quaternion.slerp(e.q,t);e.avatar.update(dt,e.speed,e.power);}},
   dispose(){for(const e of items.values())dispose(e);items.clear();}
  };
 }

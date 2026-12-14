@@ -306,14 +306,20 @@ export async function makeStreamForest(world,scene,renderer,weather){
   // even at one instance, leaving a flat card right in front of the camera.
   const tree=id==='pine_tree_01'?'pine':'orchard';
   const url=SCENE_PROFILE.walk?'/assets/models/village-kit/'+tree+'.glb':'/assets/models/'+id+'/tree.gltf';
-  const {scene:model}=await loader.loadAsync(url);
-  if(SCENE_PROFILE.walk)model.traverse(o=>{
+  let compact=SCENE_PROFILE.walk;
+  const {scene:model}=await loader.loadAsync(url).catch(error=>{
+   if(compact)throw error;
+   // The full-size forest buffer is optional on a fresh checkout.
+   compact=true;
+   return loader.loadAsync('/assets/models/village-kit/'+tree+'.glb');
+  });
+  if(compact)model.traverse(o=>{
    if(o.material?.name==='Orchard leaves'){
     o.material.transparent=false;o.material.depthWrite=true;o.material.alphaTest=.44;
    }
   });
   model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3());if(size.y<.001)throw Error('Empty tree '+id);
-  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);if(SCENE_PROFILE.walk)g.translate(0,-bounds.min.y,0);
+  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);if(compact)g.translate(0,-bounds.min.y,0);
    else g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);
    g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m){m.userData.thermalClass=treeThermalClass(m.name);setThermalFrame(m,{profile:THERMAL_PROFILE.TREE,min:[-size.x/size.y/2,0,-size.z/size.y/2],max:[size.x/size.y/2,1,size.z/size.y/2]});}pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
   if(!pieces.length)throw Error('No tree meshes '+id);const atlas=bakeTree(renderer,model,bounds,true),bill=new THREE.PlaneGeometry(atlas.span,atlas.span);bill.translate(0,.5,0);const mat=treeImpostor(atlas,weather),cap=Math.min(48,Math.floor(260000/Math.max(1,tris)));

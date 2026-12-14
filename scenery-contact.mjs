@@ -1,0 +1,148 @@
+// Server-only, independent of camera LOD, frustum culling and client load order.
+import {Vector3,Matrix4,Box3,LatheGeometry,Vector2} from 'three';
+import {hasTile,elevation} from './public/world-pack.mjs';
+import {forestLists} from './public/scene-build.mjs';
+import {nearGroundHeight,footingHeights,villageForTile} from './public/countryside-layout.mjs';
+import {visualFamily,selectVisual,visualSkirt} from './public/village-visual.mjs';
+import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
+import {PARKED_CARS} from './public/vehicle-art.mjs';
+import {flightSweep,batches} from './flight-contact.mjs';
+import {contactAssets} from './contact-assets.mjs';
+
+const identity=new Matrix4();
+const matrix=(x,y,z,yaw,scale=1)=>new Matrix4().makeRotationY(yaw)
+ .scale(new Vector3(scale,scale,scale)).setPosition(x,y,z);
+function profile(points){
+ const g=new LatheGeometry(points.map(p=>new Vector2(...p)),10).toNonIndexed();
+ return batches(g.attributes.position.array,16);
+}
+// The leaf cards contain transparent areas; keep a tapered inner crown and a
+// separate trunk so the gaps under and between crowns remain passable.
+const trunk=profile([[0,0],[.021,0],[.013,.45],[.003,.78],[0,.78]]);
+const crowns=[profile([[0,.32],[.16,.38],[.29,.57],[.26,.77],[.14,.91],[0,1]]),
+ profile([[0,.13],[.18,.19],[.15,.45],[.095,.7],[0,1]])];
+function trees(sweep,list,k){
+ const {min,max}=sweep.bounds;
+ for(const p of list){
+  const h=p.height??10+p.r*9,r=h*.3;
+  if(p.y+h<min.y||p.y>max.y||p.x<min.x-r||p.x>max.x+r||p.z<min.z-r||p.z>max.z+r)continue;
+  const m=matrix(p.x,p.y,p.z,p.s*Math.PI*2,h);
+  sweep.mesh('tree',trunk,m);sweep.mesh('tree',crowns[k],m);
+ }
+}
+
+// Use the same four contact patches as the moving/parked vehicle renderers.
+function carMatrix(world,asset,x,z,yaw,parked){
+ const fx=Math.sin(yaw),fz=Math.cos(yaw),hl=parked?1.3:asset.length*.31;
+ const hw=parked?.75:asset.kind==='truck'?1:.78;
+ const sample=(l,w)=>nearGroundHeight(world,x+fx*l+fz*w,z+fz*l-fx*w);
+ const fl=sample(hl,-hw),fr=sample(hl,hw),bl=sample(-hl,-hw),br=sample(-hl,hw);
+ const f=new Vector3(fx*2*hl,(fl+fr-bl-br)/2,fz*2*hl).normalize();
+ const side=new Vector3(fz*2*hw,(fr+br-fl-bl)/2,-fx*2*hw);
+ const up=new Vector3().crossVectors(f,side).normalize();side.crossVectors(up,f);
+ return new Matrix4().makeBasis(side,up,f).multiply(matrix(0,0,0,asset.yaw,asset.scale))
+  .setPosition(x,(fl+fr+bl+br)/4+(parked?.02:.045),z);
+}
+function traffic(world,sweep,cars,assets){
+ for(const [id,x,z,yaw,ex,ez,eyaw] of cars){
+  const a=assets.vehicles.get(id);if(!a)continue;
+  const m=carMatrix(world,a,x,z,yaw,false),end=carMatrix(world,a,ex,ez,eyaw,false);
+  const delta=new Vector3().setFromMatrixPosition(end).sub(new Vector3().setFromMatrixPosition(m));
+  sweep.mesh('vehicle',a.triangles,m,delta,Math.atan2(Math.sin(eyaw-yaw),Math.cos(eyaw-yaw)));
+ }
+}
+function settlement(world,v,tx,tz,assets){
+ const family=visualFamily(world.seed,tx,tz),items=[],placed=new Map(),street=[],skirts=[];
+ const add=(type,a,m)=>{
+  const size=a.size;
+  const box=new Box3(new Vector3(-size.x/2,0,-size.z/2),new Vector3(size.x/2,size.y,size.z/2)).applyMatrix4(m);
+  items.push({type,box,m,triangles:a.triangles});
+ };
+ for(const h of v.homes){
+  const spec=selectVisual(family,h,world.seed,true);
+  const key=spec?'kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound):'sk-'+h.assetId;
+  const a=assets.buildings.get(key);if(!a)continue;
+  const scale=a.scale??1,w=Math.max(a.size.x,a.size.z)*scale,d=Math.min(a.size.x,a.size.z)*scale;
+  const foot=footingHeights(world,h.x,h.z,w,d,h.angle,0);
+  const y=spec?.wing?foot.center-.10:foot.high-.07;
+  const m=matrix(h.x,y,h.z,h.angle+(a.yaw??0),scale);
+  add('building',a,m);
+  const c=Math.cos(h.angle),s=Math.sin(h.angle);
+  const transform=(x,z)=>({x:h.x+c*x+s*z,z:h.z-s*x+c*z});
+  if(h.kind!=='outbuilding')for(const [x,z,w,d] of h.rects){
+   const b=visualSkirt({x,z,w,d},y+.012,(x,z)=>nearGroundHeight(world,x,z),transform);
+   for(const i of b.indices)skirts.push(...b.vertices.slice(3*i,3*i+3));
+  }
+  const f=a.front||{x0:-w/2+.35,x1:w/2-.35,z:-d/2+.3,eave:a.size.y*scale*.5};
+  const anchor=x=>{const q=transform(x,f.z);return [q.x,y,q.z];};
+  placed.set(h,{a:anchor(f.x0),b:anchor(f.x1),out:[-s,-c],eave:f.eave,y});
+ }
+ const life=villageLife(world,v);
+ const walls=life.links.map(l=>{
+  const lot=v.lots[l.lot];
+  return placed.get(v.homes.find(h=>(h.kind==='house'||h.kind==='villa')&&Math.abs(h.u-lot.u)<.01&&Math.abs(h.v-lot.v)<.01));
+ });
+ for(const group of [life.batches,houseLinks(world,v,life.links,walls)])for(const [k,b] of Object.entries(group)){
+  street.push({type:k==='wire'?'wire':'street',triangles:batches(b.position,48)});
+ }
+ street.push({type:'building',triangles:batches(new Float32Array(skirts))});
+ for(const p of life.props)if(p.kind==='car'){
+  const id=PARKED_CARS[Math.min(PARKED_CARS.length-1,Math.floor(p.r*PARKED_CARS.length))];
+  const a=assets.vehicles.get(id);
+  if(a)add('parked_vehicle',a,carMatrix(world,a,p.x,p.z,p.angle,true));
+ }
+ const yard=new Map();
+ populateYard(world,v,life,assets.yard,yard);
+ for(const [a,positions] of yard)for(const p of positions)add('prop',a,matrix(p.x,p.y,p.z,p.angle,p.scale));
+ return sweep=>{
+  for(const item of items)if(sweep.bounds.intersectsBox(item.box))sweep.mesh(item.type,item.triangles,item.m);
+  for(const group of street)sweep.mesh(group.type,group.triangles,identity);
+ };
+}
+function terrain(world,sweep){
+ const {min,max}=sweep.bounds,step=world.tileSize/(['gentle','uplands','countryside'].includes(world.relief)?96:64);
+ const points=[];
+ for(let i=Math.floor(min.x/step);i<=Math.floor(max.x/step);i++)for(let j=Math.floor(min.z/step);j<=Math.floor(max.z/step);j++){
+  const a=[i*step,elevation(world,i*step,j*step),j*step];
+  const b=[i*step,elevation(world,i*step,(j+1)*step),(j+1)*step];
+  const c=[(i+1)*step,elevation(world,(i+1)*step,j*step),j*step];
+  const d=[(i+1)*step,elevation(world,(i+1)*step,(j+1)*step),(j+1)*step];
+  points.push(...a,...b,...c,...b,...d,...c);
+ }
+ if(min.y<=0)points.push(min.x,0,min.z,max.x,0,min.z,min.x,0,max.z,max.x,0,min.z,max.x,0,max.z,min.x,0,max.z);
+ sweep.mesh('terrain',batches(new Float64Array(points)));
+}
+export async function makeSceneryContact(world){
+ const assets=await contactAssets(),cache=new Map();
+ function getTown(v,x,z){
+  const key=x+','+z;
+  const check=cache.get(key)??settlement(world,v,x,z,assets);
+  cache.delete(key);cache.set(key,check);
+  if(cache.size>6)cache.delete(cache.keys().next().value);
+  return check;
+ }
+ function contact(from,to,cars=[]){
+  const sweep=flightSweep(from,to),{min,max}=sweep.bounds,s=world.tileSize;
+  terrain(world,sweep);
+  const area={x0:min.x-7,x1:max.x+7,z0:min.z-7,z1:max.z+7};
+  for(let x=Math.floor(area.x0/s);x<=Math.floor(area.x1/s);x++)for(let z=Math.floor(area.z0/s);z<=Math.floor(area.z1/s);z++){
+   if(!hasTile(world,x,z))continue;
+   const key=x+','+z,v=villageForTile(world,x,z);
+   // An image mask replaces generated trees. Never hit an invisible procedural tree.
+   if(!world.tiles?.[key]?.vegetation){
+    const lists=forestLists(world,{x,z,lod:0},null,area);
+    for(let k=0;k<lists.length;k++)trees(sweep,lists[k],k);
+   }
+   if(!v||!v.homes.some(h=>h.x>=min.x-75&&h.x<=max.x+75&&h.z>=min.z-75&&h.z<=max.z+75))continue;
+   getTown(v,x,z)(sweep);
+  }
+  traffic(world,sweep,cars,assets);
+  return sweep.hit();
+ }
+ contact.warm=p=>{
+  const x=Math.floor(p.x/world.tileSize),z=Math.floor(p.z/world.tileSize);
+  const v=villageForTile(world,x,z);
+  if(v&&v.homes.some(h=>Math.hypot(h.x-p.x,h.z-p.z)<300))getTown(v,x,z);
+ };
+ return contact;
+}

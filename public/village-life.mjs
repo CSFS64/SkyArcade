@@ -459,3 +459,27 @@ export function houseLinks(world,v,links,walls){
  }
  return K.finish();
 }
+// Shared deterministic placement for rendering and aircraft contact.
+export function populateYard(world,v,life,yardArt,yard){
+ const addProp=(kind,u,w,seed)=>{
+  const pool=yardArt.filter(a=>a.kind===kind);if(!pool.length)return;
+  const a=pool[Math.min(pool.length-1,Math.floor(seed*pool.length))],q=v.point(u,w);
+  const list=yard.get(a)||[];list.push({...q,y:nearGroundHeight(world,q.x,q.z)-.035,angle:-v.angle+seed*Math.PI*2,scale:a.scale*(.85+.22*seed)});yard.set(a,list);
+ };
+ for(const lot of v.lots){
+  if(!isHomestead(lot.kind))continue;
+  const r=lot.style,side=lot.side,off=lot.width*.34,front=lot.front+side*((lot.fence??0)+Math.max(.8,(lot.setback-(lot.fence??0))*.45));
+  if(r>.16)addProp('plant',lot.u-off,front,r);
+  if(r>.60)addProp('plant',lot.u+off,front,1-r);
+  if(r>.35&&r<.8)addProp('planter',lot.u+off,front,r);
+  if(r>.83)addProp('seat',lot.u+off,front,r);
+  if(r<.25)addProp('container',lot.u-off,lot.v+side*lot.depth*.26,r);
+ }
+ // Yard life placed by village-life: benches at the gates, barrels, gas cylinders, chairs, tables, bins, ladders.
+ for(const p of life.props){
+  if(p.kind==='car')continue;
+  const pool=yardArt.filter(a=>a.kind===p.kind);if(!pool.length)continue;
+  const a=pool[Math.min(pool.length-1,Math.floor(p.r*pool.length))],list=yard.get(a)||[];
+  list.push({x:p.x,y:p.y-.02,z:p.z,angle:p.angle,scale:a.scale*(.94+.12*p.r)});yard.set(a,list);
+ }
+}

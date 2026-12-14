@@ -73,3 +73,5 @@ export function buildTrailQuads(points,half,width,out,start){
  }
  return v;
 }
+
+export const PARKED_CARS=Object.freeze(['lada-2107','lada-2107','trinity-03','gray-station-wagon','realistic-modern-car','compact-cargo-van']);

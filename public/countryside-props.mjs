@@ -12,7 +12,7 @@ import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
 import {makeProxyBuffers,appendProxy,boundsProxy} from './building-proxy.mjs';
-import {villageLife,houseLinks,LIFE_TILES} from './village-life.mjs';
+import {villageLife,houseLinks,LIFE_TILES,populateYard} from './village-life.mjs';
 import {picketPixels,chainPixels,leafyPixels,cornPixels,slabPixels,paverPixels} from './life-textures.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
@@ -81,7 +81,8 @@ export async function loadBuildingArt(renderer){
 }
 // Optional licensed props never replace required building meshes.
 // Parked cars reuse the civilian vehicle models already loaded by the traffic (see setParkedArt).
-export const PARKED_CARS=Object.freeze(['lada-2107','lada-2107','trinity-03','gray-station-wagon','realistic-modern-car','compact-cargo-van']);
+import {PARKED_CARS} from './vehicle-art.mjs';
+export {PARKED_CARS};
 export async function loadYardArt(){
  const loader=new GLTFLoader(),out=[];let shrubFallback=null;
  for(const a of YARD_ART){
@@ -485,27 +486,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   // Decorative front-garden plants, seating, containers and planters. 
   // Keep these small details near the camera; no additional gameplay data.
   if(yardArt.length){
-   const addProp=(kind,u,w,seed)=>{
-    const pool=yardArt.filter(a=>a.kind===kind);if(!pool.length)return;
-    const a=pool[Math.min(pool.length-1,Math.floor(seed*pool.length))],q=v.point(u,w);
-    const list=yard.get(a)||[];list.push({...q,y:nearGroundHeight(world,q.x,q.z)-.035,angle:-v.angle+seed*Math.PI*2,scale:a.scale*(.85+.22*seed)});yard.set(a,list);
-   };
-   for(const lot of v.lots){
-    if(!isHomestead(lot.kind))continue;
-    const r=lot.style,side=lot.side,off=lot.width*.34,front=lot.front+side*((lot.fence??0)+Math.max(.8,(lot.setback-(lot.fence??0))*.45));
-    if(r>.16)addProp('plant',lot.u-off,front,r);
-    if(r>.60)addProp('plant',lot.u+off,front,1-r);
-    if(r>.35&&r<.8)addProp('planter',lot.u+off,front,r);
-    if(r>.83)addProp('seat',lot.u+off,front,r);
-    if(r<.25)addProp('container',lot.u-off,lot.v+side*lot.depth*.26,r);
-   }
-   // Yard life placed by village-life: benches at the gates, barrels, gas cylinders, chairs, tables, bins, ladders.
-   for(const p of life.props){
-    if(p.kind==='car')continue;
-    const pool=yardArt.filter(a=>a.kind===p.kind);if(!pool.length)continue;
-    const a=pool[Math.min(pool.length-1,Math.floor(p.r*pool.length))],list=yard.get(a)||[];
-    list.push({x:p.x,y:p.y-.02,z:p.z,angle:p.angle,scale:a.scale*(.94+.12*p.r)});yard.set(a,list);
-   }
+   populateYard(world,v,life,yardArt,yard);
   }
   const furnishings=[];
   for(const [asset,items] of yard){
