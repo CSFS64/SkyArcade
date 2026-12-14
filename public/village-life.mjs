@@ -6,6 +6,7 @@
 import {nearGroundHeight,hash} from './countryside-layout.mjs';
 import {isHomestead,SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
 import {BUILDING_ASSETS} from './building-assets.mjs';
+import {makeClaims,rect,circle,segment,SOLID} from './placement.mjs';
 
 const linear=hex=>[(hex>>16)&255,(hex>>8)&255,hex&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
 export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp','slab','paver']);
@@ -83,6 +84,17 @@ export function villageLife(world,v,opts={}){
  // Per-lot connection data for the main thread: {lot index, pole service point, gas main}.
  const links=new Map(),link=lot=>{let l=links.get(lot);if(!l){l={lot:v.lots.indexOf(lot),pole:null,gas:null};links.set(lot,l);}return l;};
 
+ // ---- Occupancy: what stands where (see placement.mjs). Fixed things first; movable ones fit around them. ----
+ const claims=makeClaims(),later=[];
+ for(const row of v.rows)for(let u=row.start;u<row.end;u+=5){const ue=Math.min(row.end,u+5),um=(u+ue)/2,q=v.point(um,v.rowAt(row,um));claims.add('road',rect(q.x,q.z,ue-u+.6,row.width+.3,rowYaw(row,um)));}
+ for(const c of v.crossSpans){const lo=c.lo-(c.lo<0?4:0),hi=c.hi+(c.hi>0?4:0);for(let w=lo;w<hi;w+=5){const a=v.point(c.u,w),b=v.point(c.u,Math.min(hi,w+5));claims.add('road',segment(a.x,a.z,b.x,b.z,5.4));}}
+ const homeRects=h=>(h.rects||[[0,0,h.w,h.d]]).map(([x,z,w,d])=>{const c=Math.cos(h.angle),sn=Math.sin(h.angle);return rect(h.x+c*x+sn*z,h.z-sn*x+c*z,w,d,h.angle);});
+ for(const h of v.homes)for(const sh of homeRects(h))claims.add('building',sh,h);
+ for(const t of v.gardenTrees||[])claims.add('trunk',circle(t.x,t.z,.4));
+ // Movable things: tested against everything solid; skipped when they do not fit.
+ const fits=(shape,margin=.15,except=null)=>claims.free(shape,SOLID,{margin,except});
+ const carShape=(x,z,yaw)=>rect(x,z,2.05,4.6,yaw); // length along the model's z
+
  // ---- Fences and gates of each homestead ----
  const gates=[];
  for(let li=0;li<v.rows.length;li++)for(const sideIndex of [0,1]){
@@ -94,11 +106,12 @@ export function villageLife(world,v,opts={}){
    const paint=type==='picket'?PICKET_PAINT[Math.floor(H(lot.u,lot.v,12)*PICKET_PAINT.length)]:type==='chain'?0x8d918f:SHEET_PAINT[Math.floor(H(lot.u,lot.v,13)*SHEET_PAINT.length)];
    const height=type==='picket'?1.3+.3*H(lot.u,lot.v,14):type==='chain'?1.5:1.85+.2*H(lot.u,lot.v,14);
    const key=type==='villa'||type==='sheet'?'sheet':type;
-   const left=lot.u-lot.width/2+.15,right=lot.u+lot.width/2-.15,depth=Math.min(lot.depth-1,lot.setback+lot.houseDepth+(villa?6:14));
+   const left=(lot.left??lot.u-lot.width/2)+.15,right=(lot.right??lot.u+lot.width/2)-.15,depth=Math.min(lot.depth-1,villa?(lot.houseBack??lot.setback+lot.houseDepth)+6:lot.yardDepth??lot.setback+lot.houseDepth+14);
    // Gate (double leaf, about 3.2 m) on the driveway and a wicket beside it.
    const gateHalf=1.6,wicketSide=H(lot.u,lot.v,15)<.5?-1:1,w0=lot.u+wicketSide*(gateHalf+.15),w1=w0+wicketSide*1.0;
    const gateA=lot.u-gateHalf,gateB=lot.u+gateHalf,lo=Math.min(gateA,w0,w1)-.12,hi=Math.max(gateB,w0,w1)+.12;
-   const run=(u1,d1,u2,d2,kk=key,h=height,c=paint)=>{const a=at(row,u1,d1,side),b=at(row,u2,d2,side);return panel(kk,a.x,a.z,b.x,b.z,h,c,{lift:kk==='picket'?.08:.03});};
+   const run=(u1,d1,u2,d2,kk=key,h=height,c=paint)=>{const n=Math.max(1,Math.ceil(Math.abs(u2-u1)/2.5));let uo=0;
+    for(let i=0;i<n;i++){const a=at(row,u1+(u2-u1)*i/n,d1+(d2-d1)*i/n,side),b=at(row,u1+(u2-u1)*(i+1)/n,d1+(d2-d1)*(i+1)/n,side);claims.add('fence',segment(a.x,a.z,b.x,b.z,.14),lot);uo=panel(kk,a.x,a.z,b.x,b.z,h,c,{lift:kk==='picket'?.08:.03,u0:uo});}return uo;};
    const posts=(u1,d1,u2,d2,kk,h)=>{const len=Math.hypot(u2-u1,d2-d1),n=Math.max(1,Math.round(len/2.5));for(let i=0;i<=n;i++){const u=u1+(u2-u1)*i/n,d=d1+(d2-d1)*i/n,q=at(row,u,d,side),y=ground(q.x,q.z),yaw=rowYaw(row,u);
      if(kk==='picket')box('wood',q.x,y,q.z,.09,h+.1,.09,yaw,0x6e5a44);else if(kk==='villa')box('concrete',q.x,y,q.z,.42,h+.25,.42,yaw,0x9b4f3c);else box('metal',q.x,y,q.z,.06,h+.05,.06,yaw,0x55575a);}};
    // Front: fence, gate leaves (slightly taller, with a gap), wicket.
@@ -106,20 +119,27 @@ export function villageLife(world,v,opts={}){
    const gh=height+(type==='picket'?.1:0);
    run(gateA+.04,fd,lot.u-.02,fd,key,gh);run(lot.u+.02,fd,gateB-.04,fd,key,gh);run(Math.min(w0,w1)+.04,fd,Math.max(w0,w1)-.04,fd,key,gh);
    for(const u of [gateA-.06,gateB+.06,w1+wicketSide*.06]){const q=at(row,u,fd,side);box(type==='villa'?'concrete':'metal',q.x,ground(q.x,q.z),q.z,type==='villa'?.42:.1,gh+.25,type==='villa'?.42:.1,rowYaw(row,u),type==='villa'?0x9b4f3c:0x3e3f41);}
-   gates.push({row,side,u:lot.u,fd,gateA,gateB,lot});
+   gates.push({row,side,u:lot.u,fd,gateA,gateB,lo,hi,lot});
+   // Keep the way in clear: from the road through the gate and wicket into the driveway.
+   {const skew=Math.abs(Math.sin(rowYaw(row,lot.u)+Math.atan2(v.si,v.co))),inner=Math.max(fd+.6,Math.min(fd+5.5,lot.setback-.4-2.1*skew)),gq=(uu,dd)=>at(row,uu,dd,side),c0=gq(lot.u,(inner-.2)/2),yaw=rowYaw(row,lot.u);claims.add('gateway',rect(c0.x,c0.z,gateB-gateA+.6,inner+.2,yaw),lot);
+    const wq=gq((w0+w1)/2,(fd+1.6)/2);claims.add('gateway',rect(wq.x,wq.z,1.5,fd+1.8,yaw),lot);}
    // Weeds hug the fence on both sides (not across the gate), more where the owner cares less.
    const wild=.25+.6*(1-lot.style);
    for(let u=left;u<right;u+=.9){if(u>lo-.5&&u<hi+.5)continue;for(const off of [-.22,.3]){const r=H(u,lot.v+off,41);if(r>wild)continue;const q=at(row,u+(H(u,off,42)-.5)*.6,fd+off+(H(u,off,43)-.5)*.2,side),t=H(u,off,44);
     weed(q.x,q.z,H(u,off,45),t<.32?0:t<.62?1:t<.9?2:3,.7+.6*H(u,off,46));}}
    // Mailbox on the wicket post, bench outside the fence.
    if(H(lot.u,lot.v,16)<.45){const q=at(row,w1+wicketSide*.2,fd-.12,side);box('metal',q.x,ground(q.x,q.z)+1.05,q.z,.32,.42,.16,rowYaw(row,lot.u),[0x2e5b9a,0x3d6b3c,0x8a8d8f][Math.floor(H(lot.u,lot.v,17)*3)]);}
-   if(H(lot.u,lot.v,18)<.32){const bu=lot.u-wicketSide*(gateHalf+1.6+H(lot.u,lot.v,19)*2),q=at(row,bu,fd-.55,side);props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:rowYaw(row,bu)+(side>0?Math.PI:0),r:H(lot.u,lot.v,20)});}
-   // A car in front of the gate (along the road) or on the driveway behind it.
-   if(H(lot.u,lot.v,130)<.22){const inside=H(lot.u,lot.v,131)<.5,cu=inside?lot.u:lot.u+(H(lot.u,lot.v,132)<.5?-1:1)*(gateHalf+3),cd=inside?fd+3.2:Math.max(1.4,fd*.45),q=at(row,cu,cd,side);
-    props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:rowYaw(row,cu)+(inside?Math.PI/2:0)+(H(lot.u,lot.v,133)<.5?Math.PI:0),r:H(lot.u,lot.v,134)});}
+   if(H(lot.u,lot.v,18)<.32)later.push(()=>{const bu=lot.u-wicketSide*(gateHalf+1.6+H(lot.u,lot.v,19)*2),q=at(row,bu,fd-.55,side),yaw=rowYaw(row,bu);
+    if(!fits(rect(q.x,q.z,1.7,.65,yaw)))return;claims.add('prop',rect(q.x,q.z,1.7,.65,yaw));props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw+(side>0?Math.PI:0),r:H(lot.u,lot.v,20)});});
+   // A car parked along the road outside the fence, or nose-in on the driveway behind the gate (whichever fits).
+   if(H(lot.u,lot.v,130)<.22)later.push(()=>{
+    const inside=H(lot.u,lot.v,131)<.5,flip=H(lot.u,lot.v,133)<.5?Math.PI:0;
+    const tries=inside?[[lot.u,fd+3.4,0]]:[[lot.u+(H(lot.u,lot.v,132)<.5?-1:1)*(gateHalf+3.4),Math.max(1.45,fd*.45),Math.PI/2],[lot.u-(H(lot.u,lot.v,132)<.5?-1:1)*(gateHalf+3.4),Math.max(1.45,fd*.45),Math.PI/2]];
+    for(const [cu,cd,turn] of tries){const q=at(row,cu,cd,side),yaw=rowYaw(row,cu)+turn+flip,sh=carShape(q.x,q.z,yaw);
+     if(!fits(sh,.2,inside?c=>c.kind==='gateway'&&c.tag===lot:null))continue;claims.add('car',sh,inside?lot:null);props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw,r:H(lot.u,lot.v,134)});return;}});
    // Sides: the same fence near the street, then often chain-link or a low picket to the back of the yard.
    const sideKey=type==='sheet'&&H(lot.u,lot.v,21)<.5?'chain':key,sideH=sideKey==='chain'?1.5:height;
-   const prev=group[k-1],needLeft=!prev||Math.abs(prev.u+prev.width/2-(lot.u-lot.width/2))>1||!isHomestead(prev.kind);
+   const prev=group[k-1],needLeft=!prev||Math.abs((prev.right??prev.u+prev.width/2)-(lot.left??lot.u-lot.width/2))>1||!isHomestead(prev.kind);
    for(const [u,doIt] of [[right,true],[left,needLeft]])if(doIt){
     const mid=Math.min(depth,fd+4);run(u,fd,u,mid);run(u,mid,u,depth,sideKey,sideH,sideKey==='chain'?0x8d918f:paint);posts(u,fd,u,depth,sideKey==='chain'?'chain':type,sideH);
    }
@@ -127,26 +147,27 @@ export function villageLife(world,v,opts={}){
    if(H(lot.u,lot.v,22)<.7)run(left,depth,right,depth,'picket',1.1,type==='picket'?paint:0xb9b3a4);
    // Yard: well, woodpile and small props.
    const home=homeFor(lot),yd=fd+2;
-   if(H(lot.u,lot.v,23)<.18){
+   if(H(lot.u,lot.v,23)<.18)later.push(()=>{
     const wu=lot.u+(H(lot.u,lot.v,24)-.5)*(lot.width-6),wd=lot.setback+lot.houseDepth+3+4*H(lot.u,lot.v,25),vv=v.rowAt(row,wu)+side*(row.width/2+wd);
-    if(!occupied(wu,vv,2)){const q=v.point(wu,vv),y=ground(q.x,q.z),yaw=rowYaw(row,wu);
+    {const q=v.point(wu,vv),y=ground(q.x,q.z),yaw=rowYaw(row,wu),sh=rect(q.x,q.z,2.0,1.9,yaw);if(!fits(sh,.3))return;claims.add('well',sh);
      tube('concrete',[q.x,y,q.z],[q.x,y+.85,q.z],.62,0xb4b0a6,10);
      for(const s of [-1,1]){const px=q.x+Math.cos(yaw)*s*.55,pz=q.z-Math.sin(yaw)*s*.55;box('wood',px,y,pz,.1,1.75,.1,yaw,0x6b5a46);}
      const c=Math.cos(yaw),s=Math.sin(yaw),rp=(lx,ly,lz)=>[q.x+c*lx+s*lz,y+ly,q.z-s*lx+c*lz],col=linear(0x7a4a32);
      for(const sd of [-1,1]){const n=[-s*sd*.6,.8,-c*sd*.6];quad('wood',rp(-.8,1.55,sd*.75),rp(.8,1.55,sd*.75),rp(.8,2.05,0),rp(-.8,2.05,0),n,[0,0],[1,0],[1,.4],[0,.4],col);}
      tube('wood',rp(-.55,1.15,0),rp(.55,1.15,0),.09,0x5d4c3a,8);
     }
-   }
-   if(H(lot.u,lot.v,26)<.3){
-    const su=lot.u+(H(lot.u,lot.v,27)<.5?-1:1)*(lot.width/2-1.1),sd=fd+3+5*H(lot.u,lot.v,28),vv=v.rowAt(row,su)+side*(row.width/2+sd);
-    if(!occupied(su,vv,1)){const q=v.point(su,vv),y=ground(q.x,q.z),yaw=rowYaw(row,su)+Math.PI/2;
-     for(let i=0;i<4;i++)box('wood',q.x,y+i*.3,q.z,.95-.05*i,.3,2.2+.6*H(lot.u,lot.v,29),yaw,i%2?0x8b6b4b:0x9a7a55);}
-   }
+   });
+   if(H(lot.u,lot.v,26)<.3)later.push(()=>{
+    // Woodpile along a side fence (on its own side of it).
+    const su=H(lot.u,lot.v,27)<.5?left+.85:right-.85,sd=fd+3+5*H(lot.u,lot.v,28),vv=v.rowAt(row,su)+side*(row.width/2+sd),len=2.2+.6*H(lot.u,lot.v,29);
+    const q=v.point(su,vv),y=ground(q.x,q.z),yaw=rowYaw(row,su)+Math.PI/2,sh=rect(q.x,q.z,1.0,len,yaw);if(!fits(sh,.1))return;claims.add('prop',sh);
+    for(let i=0;i<4;i++)box('wood',q.x,y+i*.3,q.z,.95-.05*i,.3,len,yaw,i%2?0x8b6b4b:0x9a7a55);});
    // Yard clutter for the props pool (barrels, gas cylinder, plastic chair, table, ladder, bins).
    for(let i=0;i<3;i++){const p=H(lot.u,lot.v,30+i);if(p>.55)continue;
-    const kind=['barrel','gas','chair','table','bin','ladder','barrel','chair'][Math.floor(H(lot.u,lot.v,40+i)*8)];
-    const pu=lot.u+(H(lot.u,lot.v,50+i)-.5)*(lot.width-4),pd=yd+1.5+(lot.setback+lot.houseDepth+4-yd)*H(lot.u,lot.v,60+i),vv=v.rowAt(row,pu)+side*(row.width/2+pd);
-    if(occupied(pu,vv,.8))continue;const q=v.point(pu,vv);props.push({kind,x:q.x,z:q.z,y:ground(q.x,q.z),angle:H(lot.u,lot.v,70+i)*Math.PI*2,r:H(lot.u,lot.v,80+i)});}
+    later.push(()=>{const kind=['barrel','gas','chair','table','bin','ladder','barrel','chair'][Math.floor(H(lot.u,lot.v,40+i)*8)];
+     const pu=left+1.8+(right-left-3.6)*H(lot.u,lot.v,50+i),pd=yd+1.5+(lot.setback+lot.houseDepth+4-yd)*H(lot.u,lot.v,60+i),vv=v.rowAt(row,pu)+side*(row.width/2+pd);
+     const q=v.point(pu,vv),sh=circle(q.x,q.z,kind==='table'?.9:kind==='ladder'?1.0:.45);if(!fits(sh,.1))return;claims.add('prop',sh);
+     props.push({kind,x:q.x,z:q.z,y:ground(q.x,q.z),angle:H(lot.u,lot.v,70+i)*Math.PI*2,r:H(lot.u,lot.v,80+i)});});}
    lot.home=home;
   }
  }
@@ -160,9 +181,13 @@ export function villageLife(world,v,opts={}){
   const fenceD=s=>{const g=groupsOf(s).filter(l=>l.fence!=null);return g.length?g.reduce((a,l)=>a+l.fence,0)/g.length:3;};
   const d=Math.max(1.2,fenceD(sideA)*.45),poles=[],n=Math.max(1,Math.round(len/38));
   for(let i=0;i<=n;i++){
-   const u=row.start+len*i/n+(i>0&&i<n?(hash(i,Math.round(row.offset),seed+703)-.5)*6:0);
-   if(v.crossSpans.some(c=>Math.abs(c.u-u)<5&&c.lo<=row.offset+1&&c.hi>=row.offset-1))continue;
-   const q=at(row,u,d,sideA),y=ground(q.x,q.z),yaw=rowYaw(row,u),top=y+9.2;
+   const u0p=row.start+len*i/n+(i>0&&i<n?(hash(i,Math.round(row.offset),seed+703)-.5)*6:0);
+   let u=null;
+   for(const du of [0,1.2,-1.2,2.4,-2.4,3.6,-3.6,4.8,-4.8]){const uu=u0p+du;
+    if(v.crossSpans.some(c=>Math.abs(c.u-uu)<5&&c.lo<=row.offset+1&&c.hi>=row.offset-1))continue;
+    const qq=at(row,uu,d,sideA);if(claims.free(circle(qq.x,qq.z,.3),['road','building','trunk','fence','gateway','pole'],{margin:.15})){u=uu;break;}}
+   if(u==null)continue;
+   const q=at(row,u,d,sideA),y=ground(q.x,q.z),yaw=rowYaw(row,u),top=y+9.2;claims.add('pole',circle(q.x,q.z,.3));
    tube('concrete',[q.x,y-.2,q.z],[q.x,top,q.z],.13,0xb9b5aa,4,.085);
    // Cross-arm across the street direction with four insulators.
    const ax=Math.sin(yaw),az=Math.cos(yaw),arm=k=>[q.x+ax*k,top-.35,q.z+az*k];
@@ -195,42 +220,49 @@ export function villageLife(world,v,opts={}){
    const runs={};
    for(const s of [-1,1]){
     const g=groupsOf(s).filter(l=>isHomestead(l.kind)&&l.fence!=null).sort((a,b)=>a.u-b.u),out=[];let cur=null;
-    for(const lot of g){const a=lot.u-lot.width/2,b=lot.u+lot.width/2;
+    for(const lot of g){const a=lot.left??lot.u-lot.width/2,b=lot.right??lot.u+lot.width/2;
      const crossing=cur&&v.crossSpans.find(c=>c.u>cur.end-1&&c.u<a+1&&c.lo<=row.offset+1&&c.hi>=row.offset-1);
      if(cur&&a-cur.end<(crossing?28:12)){cur.lots.push(lot);cur.end=b;if(crossing)cur.crossings.push(crossing.u);}
      else{cur={lots:[lot],start:a,end:b,crossings:[]};out.push(cur);}}
     runs[s]=out.filter(r=>r.lots.length>=2);
     for(const r of runs[s]){
      const d=Math.max(.9,Math.min(...r.lots.map(l=>l.fence))-.45),ph=2.15,node=(u,h)=>{const q=at(row,u,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
-     r.d=d;const u0=r.start+.6,u1=r.end-.6;
+     r.d=d;const clearAt=uu=>{const q=at(row,uu,d,s);return claims.free(circle(q.x,q.z,.35),['road','building','trunk','gateway','pole','pipe','fence'],{margin:.1});};
+     let u0=r.start+.6,u1=r.end-.6;for(let k=0;k<6&&!clearAt(u0);k++)u0+=.6;for(let k=0;k<6&&!clearAt(u1);k++)u1-=.6;if(u1-u0<6||!clearAt(u0)||!clearAt(u1))continue;
      // Arches: gates (with the wicket) and cross streets.
-     const arches=[];for(const lot of r.lots){const gt=gates.find(x=>x.lot===lot);if(gt)arches.push([Math.min(gt.gateA,gt.gateB)-.5,Math.max(gt.gateA,gt.gateB)+.5,4.3]);}
+     const arches=[];for(const lot of r.lots){const gt=gates.find(x=>x.lot===lot);if(gt)arches.push([gt.lo-.45,gt.hi+.45,4.3]);}
      for(const cu of r.crossings)arches.push([cu-5,cu+5,5.6]);arches.sort((a,b)=>a[0]-b[0]);
      const pts=[node(u0,0),node(u0,ph)];
      for(const [a0,a1,ah] of arches){if(a0<u0+.5||a1>u1-.5)continue;pts.push(node(a0,ph),node(a0,ah),node(a1,ah),node(a1,ph));}
      pts.push(node(u1,ph));
      for(let i=1;i<pts.length;i++)tube('metal',pts[i-1],pts[i],.033,GAS,6);
      // Underground riser: concrete base and a valve; an end cap.
-     {const q=at(row,u0,d,s),y=ground(q.x,q.z);box('concrete',q.x,y-.1,q.z,.55,.28,.55,rowYaw(row,u0),0xa9a59b);box('metal',q.x,y+.9,q.z,.12,.16,.12,rowYaw(row,u0),0xb02a22);
+     {const q=at(row,u0,d,s),y=ground(q.x,q.z);claims.add('pipe',circle(q.x,q.z,.35),'riser');box('concrete',q.x,y-.1,q.z,.55,.28,.55,rowYaw(row,u0),0xa9a59b);box('metal',q.x,y+.9,q.z,.12,.16,.12,rowYaw(row,u0),0xb02a22);
       const e=node(u1,ph);box('metal',e[0],e[1]-.05,e[2],.09,.09,.09,0,0x8a7a20);}
      // Posts: every ~5 m outside the arches, and one at each arch foot.
      const inArch=u=>arches.some(([a0,a1])=>u>a0-.35&&u<a1+.35);
-     const post=u=>{const q=at(row,u,d,s),y=ground(q.x,q.z);tube('metal',[q.x,y,q.z],[q.x,y+ph-.04,q.z],.022,0x4c4e50,5);box('concrete',q.x,y-.15,q.z,.22,.2,.22,0,0x9f9b91);box('metal',q.x,y+ph-.06,q.z,.14,.05,.1,rowYaw(row,u),0x4c4e50);};
-     for(let u=u0+2.5;u<u1-1;u+=5)if(!inArch(u))post(u);
-     for(const [a0,a1] of arches)if(a0>=u0+.5&&a1<=u1-.5){post(a0-.3);post(a1+.3);}
+     const blocked=(uu)=>{const q=at(row,uu,d,s);return !claims.free(circle(q.x,q.z,.15),['road','building','trunk','gateway','pole','pipe'],{margin:.1});};
+     const post=(u,tag='post')=>{const q=at(row,u,d,s),y=ground(q.x,q.z);claims.add('pipe',circle(q.x,q.z,.15),tag);tube('metal',[q.x,y,q.z],[q.x,y+ph-.04,q.z],.022,0x4c4e50,5);box('concrete',q.x,y-.15,q.z,.22,.2,.22,0,0x9f9b91);box('metal',q.x,y+ph-.06,q.z,.14,.05,.1,rowYaw(row,u),0x4c4e50);};
+     // Arch feet first (they carry the arches), then the line posts every ~5 m, nudged off anything in the way.
+     const foot=(uu,dir)=>{for(let k=0;k<4;k++){const x=uu+dir*k*.4;if(!blocked(x))return post(x);}};
+     for(const [a0,a1] of arches)if(a0>=u0+.5&&a1<=u1-.5){foot(a0-.3,-1);foot(a1+.3,1);}
+     post(u1,'end'); // the end cap sits on its own post
+     for(let u=u0+2.5;u<u1-1;u+=5){if(inArch(u))continue;const uu=[0,.7,-.7,1.4,-1.4].map(du=>u+du).find(x=>!inArch(x)&&!blocked(x));if(uu!=null)post(uu);}
      for(const lot of r.lots)link(lot).gas={d,h:ph,row:v.rows.indexOf(row),side:s,forbid:[lot.u-3.4,lot.u+3.4]};
+     // Keep the branch corridors clear (house links pick a wall point near one end of the front wall).
+     for(const lot of r.lots)for(const sg of [-1,1]){const uu=lot.u+sg*(lot.houseWidth/2-.9);if(uu>lot.u-3.4&&uu<lot.u+3.4)continue;const d1=Math.max(d+.5,lot.setback-.1),m=at(row,uu,(d+d1)/2,s);claims.add('branch',rect(m.x,m.z,.8,d1-d,rowYaw(row,uu)));}
     }
    }
    // High crossings where both sides have a run.
    for(const ra of runs[-1]||[])for(const rb of runs[1]||[]){
     const lo=Math.max(ra.start,rb.start)+8,hi=Math.min(ra.end,rb.end)-8;if(hi<=lo)continue;
     for(let u=lo+(hi-lo)/2;u<=hi;u+=160){
-     const clear=uu=>!gates.some(gt=>gt.row===row&&uu>Math.min(gt.gateA,gt.gateB)-2&&uu<Math.max(gt.gateA,gt.gateB)+2);
+     const clear=uu=>!gates.some(gt=>gt.row===row&&uu>gt.lo-2&&uu<gt.hi+2)&&[[-1,ra.d],[1,rb.d]].every(([sd,dd])=>{const q=at(row,uu,dd,sd);return claims.free(circle(q.x,q.z,.2),['road','building','trunk','gateway','pole','pipe','fence'],{margin:.1});});
      let cu=u;for(let k=0;k<12&&!clear(cu);k++)cu+=1.5;if(!clear(cu))continue;
      const a=at(row,cu,ra.d,-1),b=at(row,cu,rb.d,1),ya=ground(a.x,a.z),yb=ground(b.x,b.z);
      const A=[a.x,ya+2.15,a.z],B2=[b.x,yb+2.15,b.z],A2=[a.x,ya+5.8,a.z],Bt=[b.x,yb+5.8,b.z];
      tube('metal',A,A2,.033,GAS,6);tube('metal',A2,Bt,.033,GAS,6);tube('metal',Bt,B2,.033,GAS,6);
-     for(const [q,y] of [[a,ya],[b,yb]]){tube('metal',[q.x,y,q.z],[q.x,y+5.8,q.z],.03,0x4c4e50,5);box('concrete',q.x,y-.15,q.z,.3,.25,.3,0,0x9f9b91);}
+     for(const [q,y] of [[a,ya],[b,yb]]){claims.add('pipe',circle(q.x,q.z,.2),'crossing');tube('metal',[q.x,y,q.z],[q.x,y+5.8,q.z],.03,0x4c4e50,5);box('concrete',q.x,y-.15,q.z,.3,.25,.3,0,0x9f9b91);}
     }
    }
   }
@@ -256,33 +288,34 @@ export function villageLife(world,v,opts={}){
    const P=(uu,d,h)=>{const q=at(row,uu,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
    const a=P(u,d0,.08),b=P(ue,d0,.08),c=P(ue,d1,.07),dd=P(u,d1,.07),col=[1,1,1],len=ue-u,wid=d1-d0;
    quad('slab',a,b,c,dd,[0,1,0],[u,0],[u+len,0],[u+len,wid],[u,wid],col);
+   {const m=at(row,(u+ue)/2,(d0+d1)/2,s);claims.add('pavement',rect(m.x,m.z,len,d1-d0+.2,rowYaw(row,(u+ue)/2)));}
    // Kerb: top and the face toward the road, from just below the ground to 15 cm.
    const k0=P(u,d0-.16,.16),k1=P(ue,d0-.16,.16),t0=P(u,d0,.16),t1=P(ue,d0,.16),f0=P(u,d0-.16,-.06),f1=P(ue,d0-.16,-.06),kc=[.78,.76,.72];
    quad('concrete',k0,k1,t1,t0,[0,1,0],[0,0],[len/2,0],[len/2,.08],[0,.08],kc);
    const nx=(k0[0]-t0[0])/.16,nz=(k0[2]-t0[2])/.16;quad('concrete',f0,f1,k1,k0,[nx,0,nz],[0,0],[len/2,0],[len/2,.11],[0,.11],kc);
   }
  }
- {const main=v.rows.find(r=>r.main);
-  if(town){for(const s of [-1,1])pavement(main,s,main.start+4,main.end-4,.2,2.4);const micro=v.rows.find(r=>r.role==='micro');if(micro)for(const s of [-1,1])pavement(micro,s,micro.start+2,micro.end-2,.2,2.0);}
-  else if(v.type==='large'&&Number.isFinite(v.centreU)){const s=H(v.x,v.z,140)<.5?-1:1;pavement(main,s,Math.max(main.start+4,v.centreU-190),Math.min(main.end-4,v.centreU+190),.2,1.8);}
- }
+ for(const pv of v.pavements||[])pavement(v.rows[pv.row],pv.side,pv.u0,pv.u1,pv.d0,pv.d1);
  // Forecourts of public buildings and the church: paving stones from the road to the entrance.
- for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side,w=Math.min(lot.houseWidth+4,lot.width-1),d1=Math.max(1,lot.setback-.15);
+ for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side,w=Math.min(lot.houseWidth+4,lot.width-1),d1=Math.max(1,lot.setback-.7);
   for(let u=lot.u-w/2;u<lot.u+w/2-.01;u+=2)for(let d=0;d<d1-.01;d+=2){const ue=Math.min(lot.u+w/2,u+2),de=Math.min(d1,d+2),P=(uu,dd)=>{const q=at(row,uu,dd,s);return [q.x,ground(q.x,q.z)+.06,q.z];};
-   quad('paver',P(u,d),P(ue,d),P(ue,de),P(u,de),[0,1,0],[u,d],[ue,d],[ue,de],[u,de],[1,1,1]);}}
+   quad('paver',P(u,d),P(ue,d),P(ue,de),P(u,de),[0,1,0],[u,d],[ue,d],[ue,de],[u,de],[1,1,1]);
+   const m=at(row,(u+ue)/2,(d+de)/2,s);claims.add('pavement',rect(m.x,m.z,ue-u,de-d,rowYaw(row,(u+ue)/2)));}}
  for(const h of v.homes){
   if(h.kind!=='apartment')continue;
   const spec=catalog(h.assetId);if(!spec)continue;
-  const W=spec.width,D=spec.depth,f=frame(h),n=Math.max(1,Math.round(W/15)),r0=H(h.x,h.z,100);
-  // Asphalt apron along the entrance side, benches and a bin at each entrance, parked cars.
-  const A=f.P(-W/2-2,-D/2-4.5),Bp=f.P(W/2+2,-D/2-4.5);strip('concrete',A.x,A.z,Bp.x,Bp.z,5,0x5d5d5b);
-  for(let k=0;k<n;k++){const ex=-W/2+(k+.5)*W/n;
-   for(const sx of [-1,1]){if(H(h.x+k,sx,101)<.75){const q=f.P(ex+sx*2.2,-D/2-1.4);props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+Math.PI,r:H(k,sx,102)});}}
-   const b=f.P(ex+3.1,-D/2-1.2);tube('metal',[b.x,ground(b.x,b.z),b.z],[b.x,ground(b.x,b.z)+.65,b.z],.2,0x4f5a52,8,.24);
+  // Real footprint: the wall line and the entrance porches (front at −z of the model).
+  const wallRect=(h.rects||[[0,0,spec.width,spec.depth]])[0],W=wallRect[2],D=wallRect[3],x0=wallRect[0]-W/2,z0=wallRect[1]-D/2,zf=Math.min(...(h.rects||[wallRect]).map(q=>q[1]-q[3]/2));
+  const f=frame(h),n=Math.max(1,Math.round(W/15)),r0=H(h.x,h.z,100);
+  // Asphalt apron along the entrance side (cars may stand on it), benches and a bin at each entrance, parked cars.
+  const A=f.P(x0-2,zf-4.6),Bp=f.P(x0+W+2,zf-4.6);strip('concrete',A.x,A.z,Bp.x,Bp.z,5,0x5d5d5b);
+  for(let k=0;k<n;k++){const ex=x0+(k+.5)*W/n;
+   for(const sx of [-1,1])if(H(h.x+k,sx,101)<.75)later.push(()=>{const q=f.P(ex+sx*2.4,zf-.9),sh=rect(q.x,q.z,1.7,.65,f.yaw);if(!fits(sh,.1))return;claims.add('prop',sh);props.push({kind:'seat',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+Math.PI,r:H(k,sx,102)});});
+   later.push(()=>{const b=f.P(ex+3.3,zf-.8),sh=circle(b.x,b.z,.3);if(!fits(sh,.1))return;claims.add('prop',sh);tube('metal',[b.x,ground(b.x,b.z),b.z],[b.x,ground(b.x,b.z)+.65,b.z],.2,0x4f5a52,8,.24);});
   }
-  for(let x=-W/2+1.5;x<W/2-1;x+=2.7){const r=H(h.x+x,h.z,103);if(r>.55)continue;const q=f.P(x,-D/2-6);props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:f.yaw+(r<.27?0:Math.PI),r:H(x,h.z,104)});}
+  for(let x=x0+1.5;x<x0+W-1;x+=2.7){const r=H(h.x+x,h.z,103);if(r>.55)continue;later.push(()=>{const q=f.P(x,zf-5.4),yaw=f.yaw+(r<.27?0:Math.PI),sh=carShape(q.x,q.z,yaw);if(!fits(sh,.15))return;claims.add('car',sh);props.push({kind:'car',x:q.x,z:q.z,y:ground(q.x,q.z),angle:yaw,r:H(x,h.z,104)});});}
   // Behind every other block: a playground with swings, a slide, a sandbox and a climbing frame; drying posts.
-  if(r0<.55){const o=f.P(0,D/2+11),yaw=f.yaw,c=Math.cos(yaw),s=Math.sin(yaw),L=(lx,ly,lz)=>[o.x+c*lx+s*lz,ground(o.x,o.z)+ly,o.z-s*lx+c*lz];
+  if(r0<.55)later.push(()=>{const o=f.P(wallRect[0],z0+D+11.5),pg=rect(o.x,o.z,15,13,f.yaw);if(!fits(pg,.3))return;claims.add('fixture',pg);const yaw=f.yaw,c=Math.cos(yaw),s=Math.sin(yaw),L=(lx,ly,lz)=>[o.x+c*lx+s*lz,ground(o.x,o.z)+ly,o.z-s*lx+c*lz];
    const paint=[0xc0392b,0x2e86c1,0xf1c40f,0x27ae60][Math.floor(H(h.x,h.z,105)*4)];
    // Swing: A-frames and a top bar, two seats on chains.
    for(const sx of [-1.6,1.6]){tube('metal',L(sx,0,-.9),L(sx,2.3,0),.04,paint,5);tube('metal',L(sx,0,.9),L(sx,2.3,0),.04,paint,5);}
@@ -294,39 +327,46 @@ export function villageLife(world,v,opts={}){
    {const q=L(-5.5,0,1);for(const [dx,dz,w,d] of [[0,-1,2.6,.12],[0,1,2.6,.12],[-1.25,0,.12,2],[1.25,0,.12,2]]){const p=L(-5.5+dx,0,1+dz);box('wood',p[0],p[1],p[2],w,.28,d,yaw,0x9a7a55);}void q;}
    for(let i=0;i<6;i++){const a=i/6*Math.PI*2;tube('metal',L(0+Math.cos(a)*1.5,0,5+Math.sin(a)*1.5),L(0,2.1,5),.03,paint,4);}
    for(const k of [0,1])props.push({kind:'seat',...(q=>({x:q[0],y:q[1],z:q[2]}))(L(-3+6*k,0,-3)),angle:yaw,r:H(k,h.x,106)});
-   for(const sx of [-9,-3])for(const sz of [-1.5,1.5]){const p=L(sx,0,sz+7);tube('metal',p,[p[0],p[1]+2.2,p[2]],.03,0x6b6f72,4);}
-  }
+   for(const sx of [-6.5,-3])for(const sz of [-1.5,1.5]){const p=L(sx,0,sz+4.8);tube('metal',p,[p[0],p[1]+2.2,p[2]],.03,0x6b6f72,4);}
+  });
   // Bin enclosure with three containers near the block end.
-  if(H(h.x,h.z,107)<.6){const o=f.P(W/2+5,-D/2-2),yaw=f.yaw,y=ground(o.x,o.z);box('concrete',o.x,y-.05,o.z,5,.15,2.6,yaw,0x9d998f);
-   for(const k of [-1,0,1]){const q=f.P(W/2+5+k*1.55,-D/2-1.8);box('metal',q.x,ground(q.x,q.z)+.1,q.z,1.35,1.05,1.0,yaw,0x3f6b46);}
-   const back=f.P(W/2+5,-D/2-.65);box('sheet',back.x,y,back.z,5,1.6,.05,yaw,0x6e7377);}
+  if(H(h.x,h.z,107)<.6)later.push(()=>{const bx=x0+W+4.5,bz=zf-1.6,o=f.P(bx,bz),yaw=f.yaw,y=ground(o.x,o.z),sh=rect(o.x,o.z,5.2,2.8,yaw);if(!fits(sh,.2))return;claims.add('fixture',sh);
+   box('concrete',o.x,y-.05,o.z,5,.15,2.6,yaw,0x9d998f);
+   for(const k of [-1,0,1]){const q=f.P(bx+k*1.55,bz+.2);box('metal',q.x,ground(q.x,q.z)+.1,q.z,1.35,1.05,1.0,yaw,0x3f6b46);}
+   const back=f.P(bx,bz+1.35);box('sheet',back.x,y,back.z,5,1.6,.05,yaw,0x6e7377);});
  }
  // A row of garages beyond the end of the panel-block street.
  const micro=v.rows.find(r=>r.role==='micro');
  if(micro){const side=H(micro.offset,v.x,110)<.5?-1:1,n=8+Math.floor(H(v.x,v.z,111)*8),u0=micro.end+12;
   const yaw=rowYaw(micro,u0),doors=[0x5b6b57,0x6d4b3a,0x506b8a,0x8c8f91,0x7a6a3a];
-  for(let i=0;i<n;i++){const u=u0+i*3.3,q=at(micro,u,6,side),y=ground(q.x,q.z);if(occupied(u,v.rowAt(micro,u)+side*(micro.width/2+9),2))break;
-   const back=at(micro,u,9,side);box('concrete',back.x,y-.3,back.z,3.25,2.9,6,yaw,0xb5b0a4);
+  for(let i=0;i<n;i++){const u=u0+i*3.3,q=at(micro,u,6,side),y=ground(q.x,q.z),back=at(micro,u,9,side),sh=rect(back.x,back.z,3.25,6,yaw);if(!fits(sh,.05))break;claims.add('fixture',sh);
+   box('concrete',back.x,y-.3,back.z,3.25,2.9,6,yaw,0xb5b0a4);
    const d=at(micro,u,5.97,side);box('metal',d.x,y,d.z,2.6,2.2,.06,yaw,doors[Math.floor(H(u,i,112)*doors.length)]);
-   if(H(u,i,113)<.25){const c=at(micro,u,3.2,side);props.push({kind:'car',x:c.x,z:c.z,y:ground(c.x,c.z),angle:yaw+Math.PI/2,r:H(u,i,114)});}}
+   if(H(u,i,113)<.25)later.push(()=>{const c=at(micro,u,3.1,side),cy=yaw+(side>0?0:Math.PI),cs=carShape(c.x,c.z,cy);if(!fits(cs,.1))return;claims.add('car',cs);props.push({kind:'car',x:c.x,z:c.z,y:ground(c.x,c.z),angle:cy,r:H(u,i,114)});});}
  }
  // Village centre: a concrete bus shelter on the main street and a war memorial obelisk.
  if(Number.isFinite(v.centreU)&&v.type!=='farmstead'){const main=v.rows.find(r=>r.main),s=H(v.x,v.z,120)<.5?-1:1;
-  {const u=v.centreU+(H(v.x,v.z,121)<.5?-1:1)*(28+10*H(v.x,v.z,122)),q=at(main,u,2.2,s),y=ground(q.x,q.z),yaw=rowYaw(main,u),c=Math.cos(yaw),sn=Math.sin(yaw);
+  later.push(()=>{const dir=H(v.x,v.z,121)<.5?-1:1;let u=null,q=null;
+   for(const k of [0,1,2,3,4,5,6,7]){const uu=v.centreU+dir*(28+10*H(v.x,v.z,122)+k*6)*(k%2?-1:1),qq=at(main,uu,2.2+.7,s),sh=rect(qq.x,qq.z,6.2,3.4,rowYaw(main,uu));if(claims.free(sh,SOLID.filter(k2=>k2!=='pavement'),{margin:.2})){u=uu;claims.add('fixture',sh);break;}}
+   if(u==null)return;q=at(main,u,2.2,s);
+   const y=ground(q.x,q.z),yaw=rowYaw(main,u),c=Math.cos(yaw),sn=Math.sin(yaw);
    const L=(lx,lz)=>({x:q.x+c*lx+sn*lz*s,z:q.z-sn*lx+c*lz*s});
    const back=L(0,1.4),left=L(-2.2,.7),right=L(2.2,.7),roof=L(0,.65);
    box('concrete',back.x,y,back.z,4.6,2.5,.15,yaw,0xd8d3c4);box('concrete',left.x,y,left.z,.15,2.5,1.5,yaw,0x6f9bbf);box('concrete',right.x,y,right.z,.15,2.5,1.5,yaw,0x6f9bbf);
    box('concrete',roof.x,y+2.5,roof.z,5,.18,1.9,yaw,0xc9c4b6);const bench=L(0,1.1);box('wood',bench.x,y+.42,bench.z,3.8,.06,.38,yaw,0x7d5a3c);
-   const pad=L(0,.4);box('concrete',pad.x,y-.08,pad.z,6,.12,3.2,yaw,0x9f9b91);}
-  {const u=v.centreU+(H(v.x,v.z,123)<.5?-1:1)*(12+6*H(v.x,v.z,124)),q=at(main,u,Math.max(4,(v.lotGroups[v.rows.indexOf(main)][s>0?1:0][0]?.fence??5)+1),-s),y=ground(q.x,q.z),yaw=rowYaw(main,u);
-   if(!occupied(u,v.rowAt(main,u)-s*(main.width/2+6),3)){box('concrete',q.x,y-.1,q.z,4.2,.35,4.2,yaw,0xa9a59b);box('concrete',q.x,y+.25,q.z,1.6,1.2,1.6,yaw,0xcfcabd);
+   const pad=L(0,.4);box('concrete',pad.x,y-.08,pad.z,6,.12,3.2,yaw,0x9f9b91);});
+  later.push(()=>{const dir=H(v.x,v.z,123)<.5?-1:1;let q=null,u=null;
+   for(const k of [0,1,2,3,4,5,6,7,8,9]){const uu=v.centreU+dir*(12+6*H(v.x,v.z,124)+k*5)*(k%2?-1:1);for(const dd of [3.2,4.5,6]){const qq=at(main,uu,dd,-s),sh=rect(qq.x,qq.z,5.2,5.2,rowYaw(main,uu));if(claims.free(sh,SOLID,{margin:.3})){q=qq;u=uu;claims.add('fixture',sh);break;}}if(q)break;}
+   if(q){const y=ground(q.x,q.z),yaw=rowYaw(main,u);box('concrete',q.x,y-.1,q.z,4.2,.35,4.2,yaw,0xa9a59b);box('concrete',q.x,y+.25,q.z,1.6,1.2,1.6,yaw,0xcfcabd);
     tube('concrete',[q.x,y+1.45,q.z],[q.x,y+6.4,q.z],.5,0xe2ded2,4,.2);
     for(let i=0;i<5;i++){const a=i/5*Math.PI*2+Math.PI/2,b=a+Math.PI/5;tube('metal',[q.x,y+6.75,q.z],[q.x+Math.cos(a)*.35,y+6.75+Math.sin(a)*.35,q.z],.05,0xb0302a,3);void b;}
-    for(const [dx,dz] of [[-1.6,1.9],[1.6,1.9],[-1.6,-1.9],[1.6,-1.9]]){weed(q.x+dx,q.z+dz,H(dx,dz,125),2,1.2);}}}
+    for(const [dx,dz] of [[-1.6,1.9],[1.6,1.9],[-1.6,-1.9],[1.6,-1.9]]){weed(q.x+dx,q.z+dz,H(dx,dz,125),2,1.2);}}});
  }
+ // Movable things last, so they fit around everything fixed.
+ for(const f of later)f();
  // Scattered weeds and dandelions across the verges.
  for(const row of v.rows){if(row.role!=='street')continue;for(let u=row.start;u<row.end;u+=1.7)for(const s of [-1,1]){const r=H(u,s,52);if(r>.45)continue;const q=at(row,u+(H(u,s,53)-.5)*1.5,.6+2.6*H(u,s,54),s);weed(q.x,q.z,H(u,s,55),r<.3?2:1,.6+.6*H(u,s,56));}}
- return {links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified};
+ return {links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
 }
 
 
