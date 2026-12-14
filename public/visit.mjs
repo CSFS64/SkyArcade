@@ -3,6 +3,8 @@ import {decorate} from './scenery.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {makeWalkOutput} from './walk-output.mjs';
 import {makeWalkSky} from './walk-sky.mjs';
+import {makeWalkGrass} from './walk-grass.mjs';
+import {updateWind} from './wind.mjs';
 import {SCENE_PROFILE} from './village-visual.mjs';
 // First-person scenery profile: weathered facades, rooms behind windows, real buildings in the first LOD ring.
 SCENE_PROFILE.walk=true;
@@ -12,7 +14,7 @@ import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
 import {chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,settlementLabels} from './visit-motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
-let walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
+let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
 // Native resolution; dynamic resolution (60–100%) keeps the frame rate, TAA hides the scaling.
 let renderScale=1,frameAvg=1/60,lastScaleCheck=0;
 let ready=false,loading=true,jump=false,yaw=0,pitch=0,last=0,lastDraw=0,lastHud=0,frames=0,frameMs=0,trafficBusy=false;
@@ -66,7 +68,7 @@ function loop(now){
  if(lastPos&&dt>0){const v=Math.hypot(player.x-lastPos.x,player.z-lastPos.z)/dt;mySpeed+=(v-mySpeed)*Math.min(1,dt*6);}lastPos={x:player.x,z:player.z};
  aircraft?.update(dt);walkers?.update(dt);
  pose();if(document.hidden||now-lastDraw<1000/60)return;lastDraw=now;
- const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
+ const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);updateWind(epoch/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
  if(now-lastHud>=1000){$('worldTime').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2';$('perf').textContent=Math.round(frames*1000/(now-lastHud))+' FPS · '+Math.round(frameMs)+' ms · '+Math.round(renderScale*100)+'% · '+(scenery.stats().pending??0)+' 场景任务';lastHud=now;frames=0;}
 }
 try{
@@ -75,7 +77,8 @@ try{
  await syncClock();renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
  scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize));camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.08,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
  aircraft=remoteSet(scene,makeAircraftAvatar);walkers=remoteSet(scene,makeWalkerAvatar);
- place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}lighting.register();
+ place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}
+  try{walkGrass=makeWalkGrass(scene,world);}catch(e){console.warn('Grass field unavailable:',e.message);}lighting.register();
  ready=true;last=lastHud=performance.now();requestAnimationFrame(loop);setInterval(()=>syncClock().catch(console.warn),5000);setInterval(traffic,250);void traffic();addEventListener('resize',resize);
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;if(locked())document.exitPointerLock();setPanel('图形上下文丢失','请刷新页面重新进入。',true);});
  setPanel('居民参观','已到达随机定居点。点击进入第一人称。',false);

@@ -1,3 +1,4 @@
+import {WIND,WIND_GLSL} from './wind.mjs';
 import {ROAD_FILES} from './road-art.mjs';
 import {FACADE_TEXTURES} from './village-visual.mjs';
 import {loadBuildingArt,loadYardArt} from './countryside-props.mjs';
@@ -132,12 +133,13 @@ function bakeTree(renderer,model,bounds,withNormals=false){
 // One camera-facing impostor per distant tree, with three baked elevation views.
 // No crossed planes or separate floating horizontal canopy are rendered.
 function treeImpostor(atlas,weather=null){
- const uniforms=Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog),{sideMap:{value:atlas.side},obliqueMap:{value:atlas.oblique},topMap:{value:atlas.top},normalSide:{value:atlas.normalSide||atlas.side},normalOblique:{value:atlas.normalOblique||atlas.oblique},normalTop:{value:atlas.normalTop||atlas.top},normalReady:{value:atlas.normalSide?1:0}});
+ const uniforms=Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog),WIND,{sideMap:{value:atlas.side},obliqueMap:{value:atlas.oblique},topMap:{value:atlas.top},normalSide:{value:atlas.normalSide||atlas.side},normalOblique:{value:atlas.normalOblique||atlas.oblique},normalTop:{value:atlas.normalTop||atlas.top},normalReady:{value:atlas.normalSide?1:0}});
  if(weather){uniforms.cloudTime=weather.time;uniforms.solarDirection=weather.light.direction;uniforms.skyDay=weather.light.day;uniforms.solarDirect=weather.light.direct;uniforms.solarColor=weather.light.sunColor;}
  if(weather?.light?.thermalOn)for(const k of ['thermalOn','thermalAir','thermalBase','thermalNight','thermalInterior','thermalSolar','thermalHeat','thermalSun','thermalDirect','thermalSunI'])uniforms[k]=weather.light[k];
  return new THREE.ShaderMaterial({uniforms,fog:true,side:THREE.DoubleSide,toneMapped:true,vertexShader:`
  ${weather?`uniform float cloudTime; uniform vec3 solarDirection; uniform float skyDay; uniform float solarDirect; ${weather.glsl}`:''}
  varying vec2 treeUv; varying float elevation; varying float treeTint; varying vec3 treeRight; varying vec3 treeUp; varying vec3 treeToward;
+ ${WIND_GLSL}
  #include <fog_pars_vertex>
  void main(){
   mat4 transform=modelMatrix*instanceMatrix;
@@ -148,6 +150,8 @@ function treeImpostor(atlas,weather=null){
   right=length(right)>0.0001?normalize(right):vec3(1.0,0.0,0.0);
   vec3 up=normalize(cross(toward,right));
   vec3 world=center+size*(right*position.x+up*(position.y-0.5));
+  // Crowns sway in the breeze (first person; strength is 0 in the flight view).
+  world.xz+=windAt(center.xz,clamp(position.y,0.0,1.0),center.x*.13+center.z*.07)*size*.03;
   vec4 mvPosition=viewMatrix*vec4(world,1.0);
   gl_Position=projectionMatrix*mvPosition;
   treeUv=uv; treeRight=right; treeUp=up; treeToward=toward; elevation=asin(clamp(toward.y,0.0,1.0));

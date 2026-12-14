@@ -1,3 +1,4 @@
+import {windMaterial} from './wind.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
@@ -243,6 +244,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const tiltF=new THREE.Vector3(),tiltR=new THREE.Vector3(),tiltU=new THREE.Vector3(),tiltM=new THREE.Matrix4(),tiltQ=new THREE.Quaternion();
  let parkedArt=[];
  function makeNearSets(){nearSets=NEAR.map(cfg=>cfg.ids.map((id,i)=>{const asset=yardArt.find(a=>a.id===id)||parkedArt.find(a=>a.id===id);if(!asset)return null;
+  if(cfg===NEAR[0]&&SCENE_PROFILE.walk)for(const p of asset.parts)windMaterial(p.material,{amp:.16,height:1}); // weeds sway
   const meshes=asset.parts.map(p=>{const m=new THREE.InstancedMesh(p.geometry,p.material,cfg.caps[i]);m.count=0;m.frustumCulled=false;m.castShadow=cfg.shadow;m.receiveShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return m;});
   return {asset,meshes};}));}
  // Vegetable gardens behind the yards, generated around the camera from the plot layout: rows of
@@ -465,7 +467,7 @@ export function makeGroundCover(scene,world,grass=null){
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geo.setIndex(indices);
  // Grass cards take the ground's lighting (normals up), not the dark side-lit look of vertical quads.
  geo.setAttribute('normal',new THREE.Float32BufferAttribute(new Float32Array(points.length).map((_,i)=>i%3===1?1:0),3));
- const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.FrontSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
+ const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.FrontSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;if(SCENE_PROFILE.walk)windMaterial(mat,{amp:.22,height:1});const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
  mesh.count=0;mesh.visible=false;mesh.receiveShadow=true;mesh.castShadow=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);
  let last='',lastCount=0;
  return {get count(){return lastCount;},update(camera){const x=camera.position.x,z=camera.position.z,h=elevation(world,x,z);if(camera.position.y-h>90||!contains(world,x,z)){mesh.visible=false;last='';lastCount=0;return;}
