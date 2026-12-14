@@ -10,7 +10,7 @@ import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
-import {DEFAULTS,normalizeSettings,readAxis,readButton,buttonDown,choosePad,mouseAxes,mixGameInputs,automaticInputMode,INPUT_ACTIONS,HOLD_ACTIONS,eventBinding,actionForBinding,bindingLabel,releaseBinding,bindingAxis} from './controller.mjs';
+import {DEFAULTS,normalizeSettings,readAxis,readButton,buttonDown,choosePad,mouseAxes,mixGameInputs,automaticInputMode,INPUT_ACTIONS,HOLD_ACTIONS,eventBinding,actionForBinding,permittedKeyMap,bindingLabel,releaseBinding,bindingAxis} from './controller.mjs';
 import {makeVideoPreview,normalizePresentation,makeImageBalance,formatFlightDistance,linkQualityDisplay,formatSignalTelemetry,VIDEO_BASELINE,fitVideoViewport} from './video-preview.mjs';
 import {endScreenTiming,endCountdown,isCrash} from './game-end.mjs';
 import {thermalClimate} from './thermal.mjs';
@@ -51,14 +51,15 @@ let throttle=.65, needsRestart=false, resetting=false, endAt=null, endCapture=fa
 const desiredPos=new THREE.Vector3(),desiredRot=new THREE.Quaternion();
 const pos=new THREE.Vector3(), rot=new THREE.Quaternion(), euler=new THREE.Euler(0,0,0,'YXZ');
 const forward=new THREE.Vector3(), targetQ=new THREE.Quaternion();
-let ownAircraft,externalView=false;
+let ownAircraft,externalView=false,externalViewAllowed=false;
 function cameraPose(){
  camera.position.copy(pos);camera.quaternion.copy(rot);
  if(!ownAircraft)return;
  const model=ownAircraft.object;
- model.visible=externalView;
+ const showExternal=externalViewAllowed===true&&externalView;
+ model.visible=showExternal;
  model.position.copy(pos);model.quaternion.copy(rot);
- if(externalView){
+ if(showExternal){
   camera.translateZ(8.1);camera.translateY(2.15);camera.rotateX(-.22);
  }
 }
@@ -96,7 +97,7 @@ addEventListener('resize',clearMouse);
 const allPads=()=>Array.from(navigator.getGamepads?.()||[]).filter(p=>p?.connected);
 const selectedPad=()=>choosePad(allPads(),prefs)||choosePad(allPads(),{device:''});
 function syncInputMode(){const mode=automaticInputMode(allPads());if(!prefs.autoMode||prefs.mode===mode)return false;prefs=normalizeSettings({...prefs,mode});clearMouse();keys.clear();cancelBindingCapture();return true;}
-function activeKeyMap(){return prefs.keyMaps[prefs.mode];}
+function activeKeyMap(){return permittedKeyMap(prefs.keyMaps[prefs.mode],externalViewAllowed);}
 function updateKeyHelp(){
  const k=activeKeyMap(),pair=(a,b)=>bindingLabel(k[a])+' / '+bindingLabel(k[b]);
  $('help').textContent=(prefs.mode==='mouse'?'鼠标方向 · ':'')+pair('pitchUp','pitchDown')+' 俯仰 · '+pair('rollLeft','rollRight')+' 横滚 · '+pair('yawLeft','yawRight')+' 偏航 · '+pair('throttleIncrease','throttleDecrease')+' 油门 · '+bindingLabel(k.thermalSwitch)+' 红外 · '+bindingLabel(k.paletteNext)+' 调色板 · '+bindingLabel(k.restart)+' 重飞 · '+bindingLabel(k.pause)+' 暂停';
@@ -107,6 +108,7 @@ function cancelBindingCapture(){bindingCapture=null;$('bindingCapture').hidden=t
 function renderBindings(){
  const grid=$('keyBindings'),map=activeKeyMap();grid.replaceChildren();
  for(const [action,label] of Object.entries(INPUT_ACTIONS)){
+  if(action==='cameraToggle'&&!externalViewAllowed)continue;
   const name=document.createElement('span');name.textContent=label;
   const b=document.createElement('button');b.type='button';b.className='binding-key';b.textContent=bindingLabel(map[action]);b.setAttribute('aria-label',label+'：'+b.textContent);
   b.onclick=()=>{bindingCapture={mode:prefs.mode,action};$('bindingCapture').hidden=false;$('bindingCaptureText').textContent='正在设置：'+label+'。按下键盘按键或组合键'+(prefs.mode==='mouse'?'，也可在下方捕获鼠标键':'')+'。';$('captureMouse').hidden=prefs.mode!=='mouse';$('bindingError').textContent='';$('bindingCapture').scrollIntoView({block:'nearest'});};
@@ -116,7 +118,11 @@ function renderBindings(){
 }
 function completeBinding(value){
  if(!bindingCapture)return;
- const {mode,action}=bindingCapture,map=prefs.keyMaps[mode],other=actionForBinding(map,value);
+ const {mode,action}=bindingCapture;
+ if(action==='cameraToggle'&&!externalViewAllowed){cancelBindingCapture();return;}
+ const map={...prefs.keyMaps[mode]},other=actionForBinding(permittedKeyMap(map,externalViewAllowed),value);
+ // A hidden developer action must not reserve an otherwise usable key.
+ if(!externalViewAllowed&&value&&map.cameraToggle===value)map.cameraToggle=null;
  if(other&&other!==action){$('bindingError').textContent='已绑定至 '+INPUT_ACTIONS[other]+'，请先修改或禁用该功能。';return;}
  prefs=normalizeSettings({...prefs,keyMaps:{...prefs.keyMaps,[mode]:{...map,[action]:value}}});
  cancelBindingCapture();renderBindings();applySettings();
@@ -394,6 +400,7 @@ function handleAction(action,repeat=false){
  if(action==='restart'){if(endAt!==null){if(endNoticeAt!==null)openEndMenu();}else if(!needsRestart)resetting=true;return;}
  if(paused||endAt!==null||needsRestart)return;
  if(action==='cameraToggle'){
+  if(!externalViewAllowed)return;
   externalView=!externalView;cameraPose();sceneOutput.resetHistory?.();return;
  }
  if(action==='thermalSwitch'){setThermalView(!thermalView);return;}
@@ -486,4 +493,4 @@ function updateTelemetry(now,ended=false){
 }
 function loop(now){requestAnimationFrame(loop);if(preparingScene||transferActive){last=now;lastPerfFrame=null;return;}if(livePresentation()&&lastPerfFrame!==null&&now-lastPerfFrame>50){perfLongFrames.push({at:Math.round(now),ms:Math.round(now-lastPerfFrame),pending:scenery.stats().pending??0,previous:previousFrameState,stages:Object.fromEntries(Object.entries(frameStages).map(([k,v])=>[k,Math.round(v*10)/10])),hidden:document.hidden,focused:document.hasFocus()});if(perfLongFrames.length>120)perfLongFrames.shift();}frameStages={};lastPerfFrame=livePresentation()?now:null;let dt=Math.min(.08,(now-last)/1000);last=now;if(livePresentation()||endCapture)step(dt);if(livePresentation()&&presentation.video.linkMode==='dynamic'&&gameVideoQuality)videoPreview.updateQuality(gameVideoQuality.sample(now,pos,flight,presentation.video));const showHud=hudLayout.active||endAt!==null||livePresentation();if(showHud!==hudVisible||(showHud&&endAt===null&&now-lastHud>=HUD_INTERVAL_MS)){const hudDt=Math.min(.25,Math.max(0,(now-lastHud)/1000));lastHud=now;hudVisible=showHud;compass.update(rot,hudDt,showHud);rollHud.update(rot,showHud);}updateEndScreen(now);updateThermalOsd(now,showHud);pollThermalButtons();if(!livePresentation()&&!endCapture)warmWorld(now);if(!livePresentation()){measuringFps=false;frames=0;fps=0;lastFps=now;if(!endCapture)return;}else if(!measuringFps){measuringFps=true;frames=0;fps=0;lastFps=now;}peers?.update(dt);ownAircraft?.update(dt,0,flight.power??throttle);walkerAvatars?.update(dt);if((endCapture||livePresentation())&&now-lastDraw>=1000/renderLimit){lastDraw=now-(now-lastDraw)%(1000/renderLimit);const epoch=worldClock(now),light=timedStage('lighting',()=>lighting.update(epoch,now/1000));timedStage('sceneryUpdate',()=>scenery.update(camera,now/1000,epoch));timedStage('materialRegister',()=>lighting.register());$('worldClock').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2'+(clockMode==='frozen'?' · 已固定':'');if(new URLSearchParams(location.search).get('lighting')==='1')$('worldClock').textContent+=' · '+sceneOutput.mode+' · 日照 '+light.elevation.toFixed(1)+'° · 阴影 '+lighting.shadowMaps()+'/3';if(thermalView)sceneOutput.setThermalAir(lighting.thermalClimate?.airC);sceneOutput.setGrade(balance.settings(grade.settings()),now);gpuProfiler?.poll();gpuProfiler?.begin();try{timedStage('renderSubmit',()=>sceneOutput.render(scene,camera));}finally{gpuProfiler?.end();}scenery.setFrameCost(frameStages.renderSubmit??0);previousFrameState={at:Math.round(now),heading:flight.heading,thermal:thermalView,triangles:(sceneOutput.stats??renderer.info.render).triangles,calls:(sceneOutput.stats??renderer.info.render).calls,programs:renderer.info.programs?.length??null,gpu:gpuProfiler?.report()};if(endCapture)copyEndFrame(canvas);if(endAt===null)timedStage('videoCapture',()=>videoPreview.capture(performance.now()));if(sceneOutput.gradeSupported&&!thermalView)timedStage('imageBalance',()=>balance.sample(grade.settings(),now));if(livePresentation())frames++;}if(livePresentation())timedStage('videoPresent',()=>videoPreview.present(now));if(livePresentation()&&!launching&&(videoPreview.stats().mode==='failed'||!presentation.video.enabled)){stopForVideoFailure();return;}const fpsSample=livePresentation()&&now-lastFps>=1000;if(fpsSample){fps=frames*1000/(now-lastFps);frames=0;lastFps=now;}if(livePresentation()&&now-lastTelemetry>=250)updateTelemetry(now);if(fpsSample&&document.body.classList.contains('show-diagnostics')){$('renderstats').textContent=`${renderer.domElement.width} × ${renderer.domElement.height} | ${(sceneOutput.stats??renderer.info.render).triangles.toLocaleString()} 三角面 | ${(sceneOutput.stats??renderer.info.render).calls} 绘制 | ${scenery.stats().near} 树木${scenery.stats().tiles!==undefined?' | '+scenery.stats().tiles+' 瓦片 · '+scenery.stats().pending+' 排队 · '+scenery.stats().failures+' 错误 · '+(scenery.stats().hamlets??0)+' 村落':''}`;const vs=videoPreview.stats();$('videoDiagnostics').textContent=vs.mode==='avc'||vs.mode==='approx'?`${vs.fps.toFixed(1)} 视频帧/秒 | ${vs.age.toFixed(0)} 毫秒画面延迟 | ${vs.mode==='avc'?vs.decodeAge.toFixed(0)+' 毫秒解码延迟 | ':''}${vs.discarded+(vs.workerDrops??0)} 丢帧/周期 | ${(vs.intervalMs??0).toFixed(1)} 毫秒帧间隔${vs.mode==='avc'?' | 编码 '+(vs.encodeMs??0).toFixed(1)+' 毫秒 / 解码 '+(vs.decodeMs??0).toFixed(1)+' ms':''}`:'视频：'+({avc:'编码',approx:'预览',raw:'原始',starting:'启动中',suspended:'已暂停'}[vs.mode]||'未知');if(vs.gameQuality!==null&&vs.linkMode==='dynamic')$('videoDiagnostics').textContent+=' | 游戏画质 '+Math.round(vs.gameQuality*100)+'%';$('renderstats').textContent+=' | 长帧 '+perfLongFrames.length+' · 渲染提交峰值 '+Math.round(perfStages.renderSubmit?.max??0)+' ms';$('gradeStatus').textContent=sceneOutput.gradeSupported?'画面调色：'+(grade.settings().enabled?'开启':'关闭'):'直接渲染';}}
 await menuMedia.waitForEntry();
-try{const health=await api('/api/health',undefined,false);worldRevision=health.world.revision;compass.setWeather(health.weather);await syncPresentation();if(document.hidden)videoPreview.suspend();setInterval(()=>syncPresentation().catch(()=>{}),5000);await syncClock();setInterval(()=>syncClock().catch(()=>{}),5000);initWorld(health.world);await scenery.ready;lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}writeText('message','');preflightReady=true;requestAnimationFrame(loop);await checkVideoBeforeJoin();}catch(e){$('join').disabled=true;writeText('message',String(e.message||e).startsWith('Building assets ')?'建筑资产加载失败：'+e.message:'加载失败，请刷新重试；如图形初始化失败，请检查浏览器硬件加速。');await setTutorialLink();showPreflightFailure();$('videoCheckRetry').disabled=false;console.error(e);}
+try{const health=await api('/api/health',undefined,false);worldRevision=health.world.revision;externalViewAllowed=health.externalViewAllowed===true;externalView=false;if(dialog.open)fillSettings();compass.setWeather(health.weather);await syncPresentation();if(document.hidden)videoPreview.suspend();setInterval(()=>syncPresentation().catch(()=>{}),5000);await syncClock();setInterval(()=>syncClock().catch(()=>{}),5000);initWorld(health.world);await scenery.ready;lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}writeText('message','');preflightReady=true;requestAnimationFrame(loop);await checkVideoBeforeJoin();}catch(e){$('join').disabled=true;writeText('message',String(e.message||e).startsWith('Building assets ')?'建筑资产加载失败：'+e.message:'加载失败，请刷新重试；如图形初始化失败，请检查浏览器硬件加速。');await setTutorialLink();showPreflightFailure();$('videoCheckRetry').disabled=false;console.error(e);}

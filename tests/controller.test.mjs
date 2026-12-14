@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs,automaticInputMode,DEFAULT_KEYS,INPUT_ACTIONS,HOLD_ACTIONS,normalizeBinding,eventBinding,actionForBinding,bindingAxis,releaseBinding,bindingLabel} from '../public/controller.mjs';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {DEFAULTS,normalizeSettings,readAxis,readButton,choosePad,mouseAxes,mixGameInputs,automaticInputMode,DEFAULT_KEYS,INPUT_ACTIONS,HOLD_ACTIONS,normalizeBinding,eventBinding,actionForBinding,permittedKeyMap,bindingAxis,releaseBinding,bindingLabel} from '../public/controller.mjs';
 const pad={id:'F310',connected:true,mapping:'standard',axes:[.6,.3,.8,-.9],buttons:Array.from({length:8},(_,i)=>({value:i===7?.7:0}))};
 test('default right stick pitch and roll, reversed left stick yaw',()=>{let s=normalizeSettings();assert.equal(s.roll.axis,2);assert.equal(s.pitch.axis,3);assert.equal(s.yaw.axis,0);assert.ok(readAxis(pad,s.roll,s.deadzone)>0);assert.ok(readAxis(pad,s.pitch,s.deadzone)>0);assert.ok(readAxis(pad,s.yaw,s.deadzone)<0);assert.equal(readButton(pad,s.throttleUp),.7);});
 test('remapping and inversion, dead zone, disabled and missing inputs',()=>{let s=normalizeSettings({roll:{axis:1,invert:true},deadzone:.1});assert.ok(readAxis(pad,s.roll,s.deadzone)<0);assert.equal(readAxis({axes:[.05]}, {axis:0,invert:false},.1),0);assert.equal(readAxis(pad,{axis:-1,invert:false},.1),0);assert.equal(readAxis(null,s.roll,.1),0);assert.equal(readButton(null,0),0);});
@@ -76,3 +76,16 @@ test('migrate old accidental Shift+R defaults without losing other custom bindin
 });
 
 test('new custom palette keys remain configurable after migration',()=>{const s=normalizeSettings({keyMaps:{keyboard:{paletteNext:'Shift+KeyR'}}});assert.equal(s.keyMaps.keyboard.paletteNext,'Shift+KeyR');assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))),s);});
+
+test('external view is opt-in for all saved input modes',()=>{
+ const prefs=normalizeSettings({keyMaps:{keyboard:{cameraToggle:'KeyV'},mouse:{cameraToggle:'Mouse3'},gamepad:{cameraToggle:'Shift+KeyV'}}});
+ for(const [mode,key] of [['keyboard','KeyV'],['mouse','Mouse3'],['gamepad','Shift+KeyV']]){
+  const map=prefs.keyMaps[mode];
+  assert.equal(actionForBinding(permittedKeyMap(map),key),null);
+  assert.equal(actionForBinding(permittedKeyMap(map,false),key),null);
+  assert.equal(actionForBinding(permittedKeyMap(map,'true'),key),null);
+  assert.equal(actionForBinding(permittedKeyMap(map,true),key),'cameraToggle');
+  assert.equal(actionForBinding(map,key),'cameraToggle');
+  assert.equal(actionForBinding(permittedKeyMap(map),'KeyT'),'thermalSwitch');
+ }
+});

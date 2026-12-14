@@ -176,7 +176,7 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
- if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather()});
+ if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather(),externalViewAllowed:visitMode});
  if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
   const b=await readBody(req),now=performance.now();
   if(typeof b?.id!=='string'||!(/^[a-f0-9]{32}$/).test(b.id)||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!contains(world,b.x,b.z))return json(res,400,{error:'Invalid visitor position'});

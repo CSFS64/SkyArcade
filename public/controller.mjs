@@ -30,6 +30,11 @@ export function eventBinding(e,mode='keyboard',mouse=false){
  const code=mouse?'Mouse'+e.button:e.code;if(!code||modifierCode.test(code))return null;
  return normalizeBinding([e.ctrlKey?'Ctrl':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',e.metaKey?'Meta':'',code].filter(Boolean).join('+'),mode)??null;
 }
+// Keep saved developer bindings intact, but exclude the external camera from normal play.
+export function permittedKeyMap(map,externalViewAllowed=false){
+ if(externalViewAllowed===true)return map;
+ const {cameraToggle,...allowed}=map;return allowed;
+}
 export function actionForBinding(map,binding){return binding?Object.keys(INPUT_ACTIONS).find(a=>map?.[a]===binding)??null:null;}
 export function bindingLabel(binding){
  const names={ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',Escape:'Esc',Space:'Space',Mouse0:'鼠标左键',Mouse1:'鼠标中键',Mouse2:'鼠标右键',Mouse3:'鼠标侧键 1',Mouse4:'鼠标侧键 2'};
