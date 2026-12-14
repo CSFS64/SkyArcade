@@ -299,6 +299,26 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   return m;
  }
  for(const k of PATCH_MATERIALS)if(k!=='pv-road')lifeMats[k]=patchMaterial(k,PATCH_TEX[k]);
+ // Gable murals (scripts/murals.py atlas): sun-faded paint over the panel joints, flaking off to the concrete
+ // (most near the bottom), dark sealant lines and grime run down from each floor joint. The vertex colour is
+ // data: [gable panel widths, floors, seed] (see village-life).
+ {const m=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.murals||null,roughness:.93,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-4});
+  if(!surfaces.murals)m.color.set(0x8a8478);
+  m.onBeforeCompile=sh=>{
+   sh.vertexShader='attribute vec3 color;\nvarying vec3 vMur;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vMur=color;');
+   sh.fragmentShader='varying vec3 vMur;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+   {vec2 mp=vec2(vMur.x*3.25,vMur.y*2.8);float s=vMur.z*91.;vec3 conc=vec3(.55,.53,.48),c=diffuseColor.rgb;
+    float l=dot(c,vec3(.3,.55,.15)),fade=.3+.3*edgeNoise(mp*.12+s)+.12*clamp(vMur.y/14.,0.,1.);
+    c=mix(c,vec3(l)*1.02+.05,fade*.55);c=mix(c,conc,fade*.2);
+    float n=edgeNoise(mp*1.1+s)*.55+edgeNoise(mp*3.7+s*2.)*.3+edgeNoise(mp*12.)*.15,amt=.3+.14*(1.-smoothstep(1.,3.2,vMur.y));
+    float peel=smoothstep(1.-amt-.015,1.-amt+.015,n),rim=smoothstep(1.-amt-.06,1.-amt-.015,n)*(1.-peel);
+    c=mix(c,c*.72,rim*.6);c=mix(c,conc*(.85+.25*edgeNoise(mp*6.)),peel);
+    float jx=abs(fract(vMur.x+.5)-.5)*3.25,jy=abs(fract(vMur.y+.5)-.5)*2.8,jd=min(jx,jy);
+    c=mix(c,vec3(.15,.14,.13),(1.-smoothstep(.012,.035,jd))*.8);
+    c*=1.-.14*(1.-smoothstep(.03,.3,jd))*edgeNoise(mp*9.);
+    float runs=smoothstep(.55,.95,edgeNoise(vec2(mp.x*4.3,mp.y*.22)+s))*(1.-smoothstep(0.,2.2,(1.-fract(vMur.y))*2.8));
+    c*=1.-.3*runs;diffuseColor.rgb=c;}`);};
+  m.customProgramCacheKey=()=>'gable-mural-v1';m.userData.thermalClass=THERMAL_CLASS.CONCRETE;lifeMats.mural=m;}
  const roadPatchMats=new Map(),roadPatch=key=>{if(!roadPatchMats.has(key)){const m=patchMaterial('pv-road',key);applySceneryCloud(m,weather);roadPatchMats.set(key,m);}return roadPatchMats.get(key);};
  // Road ribbons: the vertex alpha runs 0 at the edge to 1 inside; cut it with noise and darken a soil band, so
  // verges are ragged instead of an even fade.
@@ -648,7 +668,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   for(const [k,b] of Object.entries(life.batches)){
    if(!b.position.length)continue;
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
-   const patchy=k.startsWith('pv-'),m=new THREE.Mesh(g,k==='pv-road'?roadPatch(roadKey):lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain'&&!patchy;m.receiveShadow=true;m.matrixAutoUpdate=false;if(patchy)m.renderOrder=PATCH_ORDER[k]||3;group.add(m);
+   const patchy=k.startsWith('pv-'),m=new THREE.Mesh(g,k==='pv-road'?roadPatch(roadKey):lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain'&&k!=='mural'&&!patchy;m.receiveShadow=true;m.matrixAutoUpdate=false;if(patchy)m.renderOrder=PATCH_ORDER[k]||3;group.add(m);
   }
   // Light pools under the street lamps (a small grid that follows the ground).
   {const lamps=life.props.filter(p=>p.kind==='lamp');if(lamps.length){const pos=[],uv=[],idx=[],N=4,R=9;

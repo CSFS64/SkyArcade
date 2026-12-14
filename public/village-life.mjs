@@ -4,20 +4,20 @@ import {approach} from './street-art.mjs';
 // gates and risers to each house, wells and woodpiles, plus placements for small props.
 // Pure geometry data (no Three.js): batches of positions/normals/uvs/colours by material key.
 // Generic, fictional; follows the common post-war pattern of villages in Ukraine and its neighbours.
-import {nearGroundHeight,hash,apartmentFront} from './countryside-layout.mjs';
+import {nearGroundHeight,footingHeights,hash,apartmentFront} from './countryside-layout.mjs';
 import {isHomestead,SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
 import {BUILDING_ASSETS} from './building-assets.mjs';
 import {makeClaims,rect,circle,segment,SOLID} from './placement.mjs';
 
 const linear=hex=>[(hex>>16)&255,(hex>>8)&255,hex&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
-export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp','slab','paver','pv-paver','pv-asphalt','pv-concrete','pv-sand','pv-litter','pv-dirt','pv-road']);
+export const LIFE_MATERIALS=Object.freeze(['picket','sheet','chain','metal','concrete','wood','wire','lamp','slab','paver','pv-paver','pv-asphalt','pv-concrete','pv-sand','pv-litter','pv-dirt','pv-road','mural']);
 // Ground patches (pv-*): the vertex colour is [tint, signed distance to a soft edge packed as d/3+.5, seed].
 // pv-road takes the street surface of its tile (countryside-props), so drives and spurs continue the street.
 export const PATCH_MATERIALS=Object.freeze(['pv-paver','pv-asphalt','pv-concrete','pv-sand','pv-litter','pv-dirt','pv-road']);
 // Street furniture modelled in Blender (scripts/blender/street-props.py → village-kit/props.glb), placed as props.
 export const PROP_KINDS=Object.freeze(['bench','bench-plain','urn','bins','swing','slide','carousel','climber','sandbox','bars','garage-a','garage-b','garage-c','busstop','memorial','well','lamp-arm','lamppost','branch-a','branch-b','stump','mailbox-a','mailbox-b','mailbox-c','kiosk','goal','hoop','domino']);
 // Texture tile sizes in metres (u along, v up) used by the materials' maps.
-export const LIFE_TILES=Object.freeze({'pv-dirt':[2.5,2.5],'pv-road':[3,3],'pv-paver':[3,3],'pv-asphalt':[4,4],'pv-concrete':[2,2],'pv-sand':[2.5,2.5],'pv-litter':[3,3],slab:[2.2,2.2],paver:[3,3],picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
+export const LIFE_TILES=Object.freeze({mural:[1,1],'pv-dirt':[2.5,2.5],'pv-road':[3,3],'pv-paver':[3,3],'pv-asphalt':[4,4],'pv-concrete':[2,2],'pv-sand':[2.5,2.5],'pv-litter':[3,3],slab:[2.2,2.2],paver:[3,3],picket:[1,1.5],sheet:[1.15,2],chain:[.5,.5],wood:[2,1.5],concrete:[2,2],metal:[1,1],wire:[1,1]});
 const PICKET_PAINT=[0x4f7a45,0x3f6a96,0x8a5a36,0xb9b3a4,0x9a4535,0xe0dccd,0x5c8f8a,0xc2b07a];
 const SHEET_PAINT=[0x6e4330,0x35603f,0x35577f,0x7c3128,0xa3a8a6,0x5b5d5f];
 const GAS=0xd8b21e;
@@ -31,18 +31,18 @@ export function makeKit(world,areas=null){
  // Growable typed arrays per material (plain array pushes were the main cost).
  const batch=k=>B[k]??={n:0,cap:0,position:null,normal:null,uv:null,color:null};
  function reserve(t,add){if(t.n+add<=t.cap)return;const cap=Math.max(1024,(t.n+add)*2),grow=(a,w)=>{const b=new Float32Array(cap*w);if(a)b.set(a.subarray(0,t.n*w));return b;};t.position=grow(t.position,3);t.normal=grow(t.normal,3);t.uv=grow(t.uv,2);t.color=grow(t.color,3);t.cap=cap;}
- function tri(k,a,b,c,n,ua,ub,uc,col){
+ function tri(k,a,b,c,n,ua,ub,uc,col,cols=null){
   // On opposite sides of a street the winding of a ribbon reverses. Match the declared normal (single-sided
   // materials show only front faces).
   {
    const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2];
    if((y*w-z*v)*n[0]+(z*u-x*w)*n[1]+(x*v-y*u)*n[2]<0){
-    [b,c]=[c,b];[ub,uc]=[uc,ub];
+    [b,c]=[c,b];[ub,uc]=[uc,ub];if(cols)cols=[cols[0],cols[2],cols[1]];
    }
   }
   const t=batch(k);reserve(t,3);const i=t.n,P=t.position,N=t.normal,U=t.uv,C=t.color;t.n+=3;
   let o=i*3;P[o]=a[0];P[o+1]=a[1];P[o+2]=a[2];P[o+3]=b[0];P[o+4]=b[1];P[o+5]=b[2];P[o+6]=c[0];P[o+7]=c[1];P[o+8]=c[2];
-  for(let j=0;j<9;j+=3){N[o+j]=n[0];N[o+j+1]=n[1];N[o+j+2]=n[2];C[o+j]=col[0];C[o+j+1]=col[1];C[o+j+2]=col[2];}
+  for(let j=0;j<9;j+=3){const q=cols?cols[j/3]:col;N[o+j]=n[0];N[o+j+1]=n[1];N[o+j+2]=n[2];C[o+j]=q[0];C[o+j+1]=q[1];C[o+j+2]=q[2];}
   o=i*2;U[o]=ua[0];U[o+1]=ua[1];U[o+2]=ub[0];U[o+3]=ub[1];U[o+4]=uc[0];U[o+5]=uc[1];
  }
  function quad(k,a,b,c,d,n,ua,ub,uc,ud,col){tri(k,a,b,c,n,ua,ub,uc,col);tri(k,a,c,d,n,ua,uc,ud,col);}
@@ -507,6 +507,74 @@ export function villageLife(world,v,opts={}){
  const apron=(h,wide)=>{const r=(h.rects||[])[0];if(!r)return;const [cx,cz,w,d]=r,f=frame(h),q=f.P(cx,cz);
   patch('pv-concrete',q.x,q.z,w+2*wide,d+2*wide,f.yaw,{ring:{w,d,wide},margin:.5,lift:.035,tint:.97,seed:H(h.x,cx,140)});};
  if(opts.walk)for(const h of v.homes){if(h.kind==='outbuilding')continue;apron(h,h.kind==='apartment'||h.kind==='public'||h.kind==='church'?.85:.55);}
+ // Gables of the panel blocks: a painted mural on one end wall (folk designs, public/assets/surfaces/murals.jpg
+ // from scripts/murals.py) and steelwork on the other: a fire ladder to the roof (caged on the tall blocks), or on
+ // the tallest an open switchback escape stair with a steel door at every floor.
+ const GABLE_FLOORS={'sa-panel5':5,'sa-panel5s':5,'sa-panel9':9,'sa-panel12':12,'sa-tower16':16};
+ for(const h of v.homes){
+  const nf=GABLE_FLOORS[h.assetId],spec=nf&&catalog(h.assetId);if(!spec)continue;
+  const [rx,rz,W,D]=(h.rects||[[0,0,spec.width,spec.depth]])[0],f=frame(h),tall=nf>=9;
+  const base=footingHeights(world,h.x,h.z,Math.max(spec.width,spec.depth),Math.min(spec.width,spec.depth),h.angle,0).high-.07,y0=base+.7,fh=2.8,top=y0+nf*fh;
+  const ms=H(h.x,h.z,160)<.5?1:-1,mural=H(h.x,h.z,161)<(tall?.7:.35);
+  // Gable-local point: a metres out from the gable on side sx, b along it (+ toward the back), y absolute.
+  const G=(sx,a,b,y)=>{const q=f.P(rx+sx*(W/2+a),rz+b);return [q.x,y,q.z];};
+  if(mural){
+   const design=Math.floor(H(h.x,h.z,162)*4),m=.75,bot=y0+fh,tp=top-.25,w=D-2*m,hh=tp-bot,frac=Math.min(1,hh/w/4);
+   const pick=[H(h.x,h.z,163),.95,H(h.x,h.z,163),.85][design],c0=(1-frac)*pick,inset=.004,u0=design/4+inset,u1=(design+1)/4-inset;
+   const vAt=t=>1-c0-frac*(1-t),nrm=[ms*f.c,0,-ms*f.s],seed=H(h.x,h.z,164),out=.045;
+   // Image left edge: seen from outside, the back corner (+D/2) is on the left of the +x gable, the front on -x.
+   const bA=ms>0?D/2-m:-D/2+m,bB=-bA;
+   // colour: [position in gable panel widths (joints at whole numbers), in floors (joints at whole numbers), seed].
+   const cq=(b,y)=>[(b+D/2)/(D/4),(y-y0)/fh,seed];
+   const pA=G(ms,out,bA,bot),pB=G(ms,out,bB,bot),pC=G(ms,out,bB,tp),pD=G(ms,out,bA,tp);
+   const qA=[u0,vAt(0)],qB=[u1,vAt(0)],qC=[u1,vAt(1)],qD=[u0,vAt(1)],cA=cq(bA,bot),cB=cq(bB,bot),cC=cq(bB,tp),cD=cq(bA,tp);
+   tri('mural',pA,pB,pC,nrm,qA,qB,qC,cA,[cA,cB,cC]);tri('mural',pA,pC,pD,nrm,qA,qC,qD,cA,[cA,cC,cD]);
+  }
+  const sx=mural?-ms:ms,steel=0x4d4f4c;
+  let built=false;
+  if(tall&&H(h.x,h.z,165)<(nf>=16?.6:nf>=12?.35:0)){
+   // Switchback: floor landings against the wall at b0-1.2..b0 (door), mid landings at b0+2..b0+3,
+   // the outer flight (a≈1.6) climbs toward the back, the inner one (a≈.6) returns.
+   const b0=Math.max(-D/2+1.6,Math.min(D/2-3.4,D/4-1.4+(H(h.x,h.z,167)-.5)*1.6)),A0=.15,A1=2.05,sw=.86,lv=k=>y0+k*fh;
+   const gAt=(a,b)=>{const p=G(sx,a,b,0);return ground(p[0],p[2]);},g0=Math.min(gAt(1.6,b0-1.2),gAt(1.6,b0+3),gAt(.6,b0+1));
+   const rise1=lv(1)-fh/2-g0,start=Math.max(-D/2-1.2,b0+2-rise1/.18*.27),bLo=Math.min(start,b0-1.2);
+   const footC=G(sx,(A0+A1)/2+.2,(bLo+b0+3)/2,0),foot=rect(footC[0],footC[2],A1-A0-.1,b0+3-bLo+.2,f.yaw);
+   if(rise1>.5&&claims.free(foot,['road','pavement','building','trunk','pole','pipe','fence','gateway','well','fixture','prop','car'],{margin:.15})){
+    built=true;claims.add('fixture',foot);walls.push(foot);
+    const rail=(p,q,r=.022)=>tube('metal',p,q,r,steel,5);
+    const flight=(a,bs,ys,be,ye)=>{const n=Math.max(2,Math.round(Math.abs(ye-ys)/.175));
+     for(const e of [-1,1]){const aa=a+e*sw/2;tube('metal',G(sx,aa,bs,ys-.14),G(sx,aa,be,ye-.14),.05,steel,4);rail(G(sx,aa,bs,ys+.9),G(sx,aa,be,ye+.9));
+      for(const t of [.33,.66]){const bb=bs+(be-bs)*t,yy=ys+(ye-ys)*t;rail(G(sx,aa,bb,yy-.1),G(sx,aa,bb,yy+.9),.018);}}
+     for(let i=1;i<n;i++){const t=i/n,p=G(sx,a,bs+(be-bs)*t,ys+(ye-ys)*t);box('metal',p[0],p[1]-.04,p[2],sw,.04,.26,f.yaw,steel);}};
+    const landing=(bA,bB,y,edge,door)=>{const c=G(sx,(A0+A1)/2,(bA+bB)/2,y);box('metal',c[0],y-.07,c[2],A1-A0,.07,bB-bA,f.yaw,steel);
+     for(const hy of [.5,1]){rail(G(sx,A1,bA,y+hy),G(sx,A1,bB,y+hy));rail(G(sx,A0,edge,y+hy),G(sx,A1,edge,y+hy));}
+     for(const b of [bA,(bA+bB)/2,bB])rail(G(sx,A1,b,y),G(sx,A1,b,y+1),.018);
+     if(door){const mb=(bA+bB)/2,d=G(sx,.025,mb,y),fr=G(sx,.008,mb,y-.02);
+      box('metal',fr[0],fr[1],fr[2],.03,2.22,1.1,f.yaw,0x3d3f3d);box('metal',d[0],y,d[2],.05,2.1,.94,f.yaw,H(h.x,y,168)<.5?0x6b4a3a:0x5f665e);
+      const hd=G(sx,.07,mb+.36,y+1.05);box('metal',hd[0],hd[1],hd[2],.04,.04,.14,f.yaw,0x2c2c2a);}};
+    for(let k=1;k<=nf;k++){
+     landing(b0-1.2,b0,lv(k),b0-1.2,k<nf);landing(b0+2,b0+3,lv(k)-fh/2,b0+3,false);
+     flight(1.6,k===1?start:b0,k===1?g0:lv(k-1),b0+2,lv(k)-fh/2);flight(.6,b0+2,lv(k)-fh/2,b0,lv(k));}
+    // Corner posts on footings, wall brackets at every landing, diagonal braces every third floor.
+    for(const [a,b] of [[A0+.06,b0-1.2],[A1,b0-1.2],[A0+.06,b0+3],[A1,b0+3]]){const p=G(sx,a,b,0),gy=ground(p[0],p[2]);
+     box('metal',p[0],gy-.1,p[2],.12,lv(nf)+1.05-gy,.12,f.yaw,steel);box('concrete',p[0],gy-.3,p[2],.42,.4,.42,f.yaw,CONC);}
+    for(let k=1;k<=nf;k++){for(const [b,y] of [[b0-1.1,lv(k)],[b0+2.9,lv(k)-fh/2]]){const p=G(sx,.06,b,y-.3);box('metal',p[0],p[1],p[2],.1,.24,.24,f.yaw,steel);}
+     if(k%3===0)for(const b of [b0-1.2,b0+3])tube('metal',G(sx,A1,b,lv(k-3)+.15),G(sx,A0+.06,b,lv(k)-.2),.03,steel,4);}
+   }
+  }
+  if(!built&&H(h.x,h.z,166)<(tall?.75:.4)){
+   // Fire ladder: rails from 2.5 m up past the parapet, bent over it onto the roof; rungs, wall brackets,
+   // and on the tall blocks a hooped cage from 3 m above the bottom.
+   const b=Math.max(-D/2+.9,Math.min(D/2-.9,D/2-1.3-H(h.x,h.z,169)*1.5)),ya=base+2.5,yb=top+1.6,a=.2,hw=.28;
+   for(const e of [-1,1]){tube('metal',G(sx,a,b+e*hw,ya),G(sx,a,b+e*hw,yb-.3),.026,steel,6);
+    sweep('metal',[G(sx,a,b+e*hw,yb-.3),G(sx,a,b+e*hw,yb),G(sx,-.55,b+e*hw,yb),G(sx,-.55,b+e*hw,top+.05)],.026,steel,6,{R:.2,seg:3});}
+   for(let y=ya+.2;y<top+.5;y+=.33)tube('metal',G(sx,a,b-hw,y),G(sx,a,b+hw,y),.015,steel,4);
+   for(let y=ya+.3;y<yb-.5;y+=2.1)for(const e of [-1,1])tube('metal',G(sx,0,b+e*hw,y),G(sx,a,b+e*hw,y),.02,steel,4);
+   if(tall){const cy=ya+3,ring=th=>[a+.72*Math.sin(th),-(hw+.06)*Math.cos(th)];
+    for(let y=cy;y<top+.4;y+=1.05){const pts=[];for(let k=0;k<=8;k++){const [aa,bb]=ring(k/8*Math.PI);pts.push(G(sx,aa,b+bb,y));}sweep('metal',pts,.017,steel,4);}
+    for(let k=1;k<=5;k++){const [aa,bb]=ring(k/6*Math.PI);tube('metal',G(sx,aa,b+bb,cy),G(sx,aa,b+bb,top+.35),.013,steel,4);}}
+  }
+ }
  // Forecourts of public buildings and the church: square paving from the road (or the pavement) right up to
  // the walls and round the front corners; a kerb where it meets the road, soil and leaves along the other edges.
  for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side;
