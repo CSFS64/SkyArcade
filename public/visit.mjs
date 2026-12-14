@@ -17,6 +17,14 @@ let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Da
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
 // Native resolution; dynamic resolution (60–100%) keeps the frame rate, TAA hides the scaling.
 let renderScale=1,frameAvg=1/60,lastScaleCheck=0;
+const detail=$('detail');
+try{const saved=localStorage.getItem('skyarcade.walkDetail');if(['auto','low','medium','high'].includes(saved))detail.value=saved;}catch{}
+function tuneDetail(){
+ const auto=renderScale<.71?.63:renderScale<.87?.82:1;
+ SCENE_PROFILE.range.value=({low:.63,medium:.82,high:1})[detail.value]??auto;
+}
+detail.onchange=()=>{tuneDetail();try{localStorage.setItem('skyarcade.walkDetail',detail.value);}catch{}};
+tuneDetail();
 let ready=false,loading=true,jump=false,yaw=0,pitch=0,last=0,lastDraw=0,lastHud=0,frames=0,frameMs=0,trafficBusy=false;
 const visitorId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
 const locked=()=>document.pointerLockElement===canvas;
@@ -76,11 +84,11 @@ function loop(now){
  const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
  if(locked()&&!loading&&!document.hidden){const f=Number(keys.has('KeyW'))-Number(keys.has('KeyS')),s=Number(keys.has('KeyD'))-Number(keys.has('KeyA'));player=stepResident(player,moveIntent(yaw,f,s,keys.has('ShiftLeft')||keys.has('ShiftRight')),dt,ground,blocked,jump);jump=false;}
  if(dt>0)frameAvg+=(dt-frameAvg)*.05;
- if(now-lastScaleCheck>2000){lastScaleCheck=now;const next=frameAvg>1/45?Math.max(.6,renderScale-.1):frameAvg<1/57?Math.min(1,renderScale+.05):renderScale;if(Math.abs(next-renderScale)>.001){renderScale=next;resize();}}
+ if(now-lastScaleCheck>2000){lastScaleCheck=now;const next=frameAvg>1/45?Math.max(.6,renderScale-.1):frameAvg<1/57?Math.min(1,renderScale+.05):renderScale;if(Math.abs(next-renderScale)>.001){renderScale=next;tuneDetail();resize();}}
  if(lastPos&&dt>0){const v=Math.hypot(player.x-lastPos.x,player.z-lastPos.z)/dt;mySpeed+=(v-mySpeed)*Math.min(1,dt*6);}lastPos={x:player.x,z:player.z};
  aircraft?.update(dt);walkers?.update(dt);
  pose(dt);if(document.hidden||now-lastDraw<1000/60)return;lastDraw=now;
- const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);output.setSun?.(lighting.shared.direction.value,lighting.shared.direct.value);updateWind(epoch/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
+ const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);output.setSun?.(lighting.shared.direction.value,lighting.shared.direct.value);updateWind(now/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
  if(now-lastHud>=1000){$('worldTime').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2';$('perf').textContent=Math.round(frames*1000/(now-lastHud))+' FPS · '+Math.round(frameMs)+' ms · '+Math.round(renderScale*100)+'% · '+(scenery.stats().pending??0)+' 场景任务';lastHud=now;frames=0;}
 }
 try{
@@ -88,7 +96,7 @@ try{
  const market=new URLSearchParams(location.search).get('visit')==='market'?marketArrival(world):null;
  site=market??chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
  await syncClock();renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
- scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize)*.55);/* walking scale: lighter aerial haze */camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.08,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
+ scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize)*.60);/* walking scale: lighter aerial haze */camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.08,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
  aircraft=remoteSet(scene,makeAircraftAvatar);walkers=remoteSet(scene,makeWalkerAvatar);
  place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;clearArrival();try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}
   try{walkGrass=makeWalkGrass(scene,world);}catch(e){console.warn('Grass field unavailable:',e.message);}lighting.register();

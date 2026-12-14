@@ -5,6 +5,7 @@ import {nearGroundHeight,footingHeights,villageMask} from './countryside-layout.
 // Ranges are measured to the fixture, not the centre of a 60 m apartment block.
 export const STREET_LIMITS = {
  market: [5, 135], school: [3, 155], council: [3, 125], club: [3, 155], clinic: [3, 135],
+ cellar:[26,49], rainpipe:[16,86], blanket:[10,69], cycle:[6,49], marigolds:[10,52], sapling:[8,36],
  vestibule: [18, 76], notices: [12, 50], condenser: [26, 87],
  geranium: [26, 47], fretwork: [36, 62], mailbox: [16, 42], flag: [4, 160]
 };
@@ -49,8 +50,22 @@ export function streetFixtures(asset, random) {
    for(let i=0;i<bays;i++){
     const x=(i+.5)*pitch-w/2;
     if(sections.some(q=>Math.abs(q.x-mid-x)<1.65))continue;
+    if(asset.id.startsWith('sa-panel')||asset.id==='sa-tower16'){
+     if(i%2===0&&random(i+110)<.76)place('cellar',x,.37);
+    }
     if(random(i)<.36)place('geranium',x,1.55);
     if(random(i+40)<.42)place('condenser',x,3.99+storey*Math.floor(random(i+60)*Math.min(floors>6?floors-1:3,floors-1)));
+   }
+   if(asset.id.startsWith('sa-panel')||asset.id==='sa-tower16'){
+    // The rear loggias in b_panel occupy every third bay starting at 1.
+    const wall=asset.baseRects[0];
+    for(const side of [-1,1])place('rainpipe',side*(w/2-.34),0,0,(.7+floors*storey)/14.7);
+    if(wall.d>0)for(let i=1;i<bays;i+=3){
+     if(random(140+i)>.28)continue;
+     const level=1+Math.floor(random(180+i)*Math.min(floors-1,4));
+     out.push({id:'blanket',x:mid+(i+.5)*pitch-w/2,y:.7+level*storey+1.025,
+      z:wall.z+wall.d/2+1.24,turn:Math.PI,scale:1});
+    }
    }
    break;
   }

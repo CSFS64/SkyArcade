@@ -44,7 +44,8 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
- function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient;hemi.color.set(0xaac6ed);hemi.groundColor.set(0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
+ function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient+(walk?.052*s.day:0);
+ hemi.color.set(walk?0xb8cfe8:0xaac6ed);hemi.groundColor.set(walk?0x8c805f:0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
  if(thermalActive){
   // LWIR: surfaces emit their temperature; the lit result is only used to find sun and shadow.
   // Fog and background become the air temperature (the fog chunk drops sun scattering itself).

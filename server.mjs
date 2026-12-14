@@ -111,6 +111,7 @@ routes['/life-textures.mjs']=['public/life-textures.mjs','text/javascript; chars
 routes['/avatars.mjs']=['public/avatars.mjs','text/javascript; charset=utf-8'];
 routes['/placement.mjs']=['public/placement.mjs','text/javascript; charset=utf-8'];
 routes['/wind.mjs']=['public/wind.mjs','text/javascript; charset=utf-8'];
+routes['/summer-surfaces.mjs']=['public/summer-surfaces.mjs','text/javascript; charset=utf-8'];
 routes['/walk-grass.mjs']=['public/walk-grass.mjs','text/javascript; charset=utf-8'];
 routes['/ground-areas.mjs']=['public/ground-areas.mjs','text/javascript; charset=utf-8'];
 routes['/kit-footprints.mjs']=['public/kit-footprints.mjs','text/javascript; charset=utf-8'];

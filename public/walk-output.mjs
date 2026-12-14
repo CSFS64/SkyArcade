@@ -83,7 +83,7 @@ void main(){
  #include <tonemapping_fragment>
  {vec3 t=clamp(gl_FragColor.rgb,0.0,1.0);vec3 s=t*t*(3.0-2.0*t);gl_FragColor.rgb=mix(t,s,grade.x); // contrast
   float l=dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));gl_FragColor.rgb=max(mix(vec3(l),gl_FragColor.rgb,grade.y),0.0);} // saturation
- vec2 xy=vUv*2.0-1.0;gl_FragColor.rgb*=1.0-.22*smoothstep(.5,1.9,dot(xy,xy));
+ vec2 xy=vUv*2.0-1.0;gl_FragColor.rgb*=1.0-.055*smoothstep(.5,1.9,dot(xy,xy));
  #include <colorspace_fragment>
 }`;
 
@@ -118,7 +118,7 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
      float dz=viewPosition(uv,d).z-S.z;
      if(dz>.015+range*.004&&dz<.65){hit=1.0;break;}
     }
-    contact=1.0-.5*hit*sunDirect*(1.0-smoothstep(50.0,80.0,range));
+    contact=1.0-.34*hit*sunDirect*(1.0-smoothstep(50.0,80.0,range));
    }
    gl_FragColor=vec4(ao,contact,ao,1.0);`);
  if(!CONTACT_AO.includes('float contact'))throw Error('AO shader changed: contact shadows not attached');
@@ -132,7 +132,7 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
  const downU={source:{value:null},texel:{value:new THREE.Vector2()}},downMat=shader(DOWN_FS,downU);
  const upU={source:{value:null},base:{value:null},texel:{value:new THREE.Vector2()}},upMat=shader(UP_FS,upU);
  const black=new THREE.DataTexture(new Uint8Array([0,0,0,255]),1,1);black.needsUpdate=true;
- const finalU={source:{value:null},bloom:{value:black},exposure:{value:expo[0].texture},texel:{value:new THREE.Vector2()},bloomStrength:{value:bloomOn?.06:0},sharpen:{value:taaOn?.22:0},grade:{value:new THREE.Vector2(opts.get('grade')==='0'?0:.18,opts.get('grade')==='0'?1:1.08)}},finalMat=shader(FINAL_FS,finalU,true);
+ const finalU={source:{value:null},bloom:{value:black},exposure:{value:expo[0].texture},texel:{value:new THREE.Vector2()},bloomStrength:{value:bloomOn?.035:0},sharpen:{value:taaOn?.14:0},grade:{value:new THREE.Vector2(opts.get('grade')==='0'?0:.075,opts.get('grade')==='0'?1:1.015)}},finalMat=shader(FINAL_FS,finalU,true);
 
  function resize(w,h){
   for(const t of [scene0,comp,...hist])t.setSize(w,h);ao.setSize(Math.max(1,w>>1),Math.max(1,h>>1));

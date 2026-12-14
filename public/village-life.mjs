@@ -23,7 +23,7 @@ const SHEET_PAINT=[0x6e4330,0x35603f,0x35577f,0x7c3128,0xa3a8a6,0x5b5d5f];
 const GAS=0xd8b21e;
 
 // Geometry kit shared by the worker (street life) and the main thread (house connections).
-// areas (optional): receives [x,z,w,d,yaw,round] of every ground patch, for the walking grass.
+// areas (optional): receives [x,z,w,d,yaw,kind] of every ground patch, for the walking grass.
 const sub3=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],add3=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],scale3=(a,s)=>[a[0]*s,a[1]*s,a[2]*s],dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm3=a=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];};
 export function makeKit(world,areas=null){
@@ -103,18 +103,30 @@ export function makeKit(world,areas=null){
  }
  // Ground patch on a ~1 m grid that follows the terrain; local -z is the front edge. soft: which edges
  // [front, +x, back, -x] break up into soil (the grid runs `margin` beyond them; the shader cuts the edge).
- function patch(k,cx,cz,w,d,yaw,{soft=[1,1,1,1],margin=.7,lift=.03,tint=1,seed=0,step=1.1,round=false,ring=null}={}){
+ function patch(k,cx,cz,w,d,yaw,{soft=[1,1,1,1],margin=.7,lift=.03,tint=1,seed=0,step=1.1,round=false,ring=null,mound=0,wear=0}={}){
   const c=Math.cos(yaw),s=Math.sin(yaw),t=batch(k),[tu,tv]=tile(k);
   const x0=-w/2-(soft[3]?margin:0),x1=w/2+(soft[1]?margin:0),z0=-d/2-(soft[0]?margin:0),z1=d/2+(soft[2]?margin:0);
   const nx=Math.max(1,Math.ceil((x1-x0)/step)),nz=Math.max(1,Math.ceil((z1-z0)/step)),cols=nx+1,V=[];
   // ring: {w,d} of an inner rectangle the patch surrounds (building aprons): the soft edge is `ring.wide` out.
   const edge=round?(lx,lz)=>Math.min(w,d)/2-Math.hypot(lx,lz):ring?(lx,lz)=>ring.wide-Math.hypot(Math.max(0,Math.abs(lx)-ring.w/2),Math.max(0,Math.abs(lz)-ring.d/2)):(lx,lz)=>Math.min(soft[0]?lz+d/2:3,soft[2]?d/2-lz:3,soft[3]?lx+w/2:3,soft[1]?w/2-lx:3);
-  if(areas)areas.push(cx,cz,w,d,yaw,round?1:0);
+  if(areas)areas.push(cx,cz,w,d,yaw,round?(k==='pv-litter'?1:2):0);
+  // A small root flare and the raised lips of worn footpaths. Displacements
+  // vanish before the footprint ends. Keep the main terrain and roads intact.
+  const relief=(x,z)=>{
+   if(mound)return mound*Math.max(0,1-(x*x+z*z)/((w*.46)**2))**3;
+   const u=Math.abs(x)*2/w,v=Math.abs(z)*2/d;
+   return wear*Math.max(0,1-((u-.75)/.51)**2)*Math.max(0,1-v**4);
+  };
   const hidden=ring?(lx,lz)=>Math.abs(lx)<ring.w/2-.6&&Math.abs(lz)<ring.d/2-.6:()=>false;
   for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++){
    const lx=x0+(x1-x0)*i/nx,lz=z0+(z1-z0)*j/nz,x=cx+c*lx+s*lz,z=cz-s*lx+c*lz,y=ground(x,z);
-   const gx=ground(x+.5,z)-ground(x-.5,z),gz=ground(x,z+.5)-ground(x,z-.5),l=Math.hypot(gx,1,gz);
-   V.push([[x,y+lift,z],[-gx/l,1/l,-gz/l],[x/tu,z/tv],[tint,Math.max(0,Math.min(1,edge(lx,lz)/3+.5)),seed]]);
+   let gx=ground(x+.5,z)-ground(x-.5,z),gz=ground(x,z+.5)-ground(x,z-.5);
+   if(mound||wear){
+    const dx=(relief(lx+.05,lz)-relief(lx-.05,lz))*10,dz=(relief(lx,lz+.05)-relief(lx,lz-.05))*10;
+    gx+=c*dx+s*dz;gz+=c*dz-s*dx;
+   }
+   const l=Math.hypot(gx,1,gz);
+   V.push([[x,y+lift+(mound||wear?relief(lx,lz):0),z],[-gx/l,1/l,-gz/l],[x/tu,z/tv],[tint,Math.max(0,Math.min(1,edge(lx,lz)/3+.5)),seed]]);
   }
   const put=v=>{reserve(t,1);const i=t.n++;t.position.set(v[0],i*3);t.normal.set(v[1],i*3);t.uv.set(v[2],i*2);t.color.set(v[3],i*3);};
   for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const lx=x0+(x1-x0)*(i+.5)/nx,lz=z0+(z1-z0)*(j+.5)/nz;if(hidden(lx,lz))continue;const a=V[j*cols+i],b=V[(j+1)*cols+i],cc=V[j*cols+i+1],dd=V[(j+1)*cols+i+1];put(a);put(b);put(cc);put(b);put(dd);put(cc);}
@@ -191,8 +203,6 @@ export function villageLife(world,v,opts={}){
  const weeds=[];const weed=(x,z,r,type,scale)=>weeds.push(x,ground(x,z)-.03,z,r*6.283,scale,type);
  const at=(row,u,d,side)=>v.point(u,v.rowAt(row,u)+side*(row.width/2+d));
  const rowYaw=(row,u)=>{const a=v.point(u-1,v.rowAt(row,u-1)),b=v.point(u+1,v.rowAt(row,u+1));return -Math.atan2(b.z-a.z,b.x-a.x);};
- const houseOf=new Map();for(const h of v.homes)if(h.kind==='house'||h.kind==='villa')houseOf.set(Math.round(h.u*10)+':'+Math.round(h.v*10),h);
- const homeFor=lot=>houseOf.get(Math.round(lot.u*10)+':'+Math.round(lot.v*10));
  const occupied=(u,vv,r)=>v.homes.some(h=>Math.abs(h.u-u)<h.w/2+r&&Math.abs(h.v-vv)<h.d/2+r);
  const gasified=hash(Math.round(v.x),Math.round(v.z),seed+701)<.82,town=v.type==='town';
  // Per-lot connection data for the main thread: {lot index, pole service point, gas main}.
@@ -301,7 +311,7 @@ export function villageLife(world,v,opts={}){
    // Back of the yard, toward the garden.
    if(H(lot.u,lot.v,22)<.7)run(left,depth,right,depth,'picket',1.1,type==='picket'?paint:0xb9b3a4);
    // Yard: well, woodpile and small props.
-   const home=homeFor(lot),yd=fd+2;
+   const yd=fd+2;
    if(H(lot.u,lot.v,23)<.18)later.push(()=>{
     const wu=lot.u+(H(lot.u,lot.v,24)-.5)*(lot.width-6),wd=lot.setback+lot.houseDepth+3+4*H(lot.u,lot.v,25),vv=v.rowAt(row,wu)+side*(row.width/2+wd);
     {const q=v.point(wu,vv),y=ground(q.x,q.z),yaw=rowYaw(row,wu),sh=rect(q.x,q.z,2.2,1.6,yaw);if(!fits(sh,.3))return;claims.add('well',sh);
@@ -319,7 +329,6 @@ export function villageLife(world,v,opts={}){
      const pu=left+1.8+(right-left-3.6)*H(lot.u,lot.v,50+i),pd=yd+1.5+(lot.setback+lot.houseDepth+4-yd)*H(lot.u,lot.v,60+i),vv=v.rowAt(row,pu)+side*(row.width/2+pd);
      const q=v.point(pu,vv),sh=circle(q.x,q.z,kind==='table'?.9:kind==='ladder'?1.0:.45);if(!fits(sh,.1))return;claims.add('prop',sh);
      props.push({kind,x:q.x,z:q.z,y:ground(q.x,q.z),angle:H(lot.u,lot.v,70+i)*Math.PI*2,r:H(lot.u,lot.v,80+i)});});}
-   lot.home=home;
   }
  }
 
@@ -687,7 +696,8 @@ export function villageLife(world,v,opts={}){
   const h=t.height??10,group=T.filter(o=>o!==t&&Math.abs(o.x-t.x)<9&&Math.abs(o.z-t.z)<9).length;
   if(!claims.free(circle(t.x,t.z,.5),['road','building','pavement']))continue;
   const R=Math.min(6.5,Math.max(1.6,h*(t.sp===2?.1:.21)*(group>=2?1.4:1)));
-  patch('pv-litter',t.x,t.z,2*R,2*R,(t.s||0)*6.283,{round:true,margin:R*.4,lift:.022,seed:t.r||0,tint:.95});
+  patch('pv-litter',t.x,t.z,2*R,2*R,(t.s||0)*6.283,{round:true,margin:R*.4,lift:.022,seed:t.r||0,tint:.95,
+   mound:claims.free(circle(t.x,t.z,R*.7),['road','drive','building','pavement'])? .056+.065*(t.s||0) : 0});
   if(group>=2&&H(t.x,t.z,170)<.4)later.push(()=>{const a=H(t.x,t.z,171)*6.283,dd=1.2+R*.7*H(t.x,t.z,172),x=t.x+Math.cos(a)*dd,z=t.z+Math.sin(a)*dd,kind=H(t.x,t.z,173)<.22?'stump':H(t.x,t.z,174)<.5?'branch-a':'branch-b',sh=circle(x,z,kind==='branch-a'?1.2:.8);
    if(!fits(sh,.1)||!claims.free(sh,['drive','corridor']))return;claims.add('prop',sh);props.push({kind,x,z,y:ground(x,z)-.03,angle:H(t.x,t.z,175)*6.283,r:0});});
  }}
@@ -742,10 +752,90 @@ export function villageLife(world,v,opts={}){
  for(const row of v.rows){if(row.role!=='street')continue;for(let u=row.start;u<row.end;u+=1.7)for(const s of [-1,1]){const r=H(u,s,52);if(r>.45)continue;const q=at(row,u+(H(u,s,53)-.5)*1.5,.6+2.6*H(u,s,54),s);weed(q.x,q.z,H(u,s,55),r<.3?2:1,.6+.6*H(u,s,56));}}
  let obstacles;
  if(opts.walk){
+  // After all ordinary claims, fill at most one narrow strip per occupied block.
+  // Reject steep ground, kerb cuts and the entire approach to every entrance.
+  for(const h of v.homes){
+   if(h.kind!=='apartment'||!h.rects?.length)continue;
+   const f=frame(h),[cx,cz,w,d]=h.rects[0],front=cz-d/2;
+   const doors=h.rects.slice(1),edge=Math.min(...h.rects.map(a=>a[1]-a[3]/2))-1;
+   for(const [kind,prob,span,depth,offset] of [['marigolds',.68,2.4,.88,edge-.5],['cycle',.39,1.86,.63,front-.36]]){
+    if(H(h.x,h.z,201+span*10)>prob)continue;
+    const side=H(h.x,h.z,212+span)<.5?1:-1;
+    for(const sign of [side,-side]){
+     const lx=cx+sign*(w/2-3.2);
+     if(doors.some(a=>Math.abs(a[0]-lx)<a[2]/2+1.65))continue;
+     const q=f.P(lx,offset),sh=rect(q.x,q.z,span,depth,f.yaw);
+     if(!free(sh,kind==='cycle'?SOLID:[...SOLID,'drive'],.02))continue;
+     const y=ground(q.x,q.z),steep=[-1,1].some(s=>{
+      const r=f.P(lx+s*span*.47,offset);
+      return Math.abs(ground(r.x,r.z)-y)>.07;
+     });
+     if(steep)continue;
+     const p=kind==='cycle'?f.P(lx,front-.08):q;
+     claims.add('prop',sh);walls.push(sh);
+     props.push({kind,x:p.x,z:p.z,y:y+(kind==='cycle'?.043:0),angle:f.yaw,r:0});
+     if(kind==='marigolds')areas.push(q.x,q.z,span,depth,f.yaw,0);
+     break;
+    }
+   }
+  }
+  // Shortcuts from the edge of a communal lawn to the nearest existing walk.
+  // Route to the actual rectangle edge, never through private fencing or a road.
+  const walks=claims.all.filter(c=>['drive','pavement'].includes(c.kind)&&c.shape.type==='rect');
+  const blocked=[...SOLID,'drive','trail'];
+  for(const p of props){
+   if(!['domino','sandbox','busstop','well'].includes(p.kind))continue;
+   const starts=p.kind==='sandbox'?3.3:p.kind==='domino'?1.8:1.2;
+   const options=[];
+   for(const {shape:r} of walks){
+    const x=p.x-r.x,z=p.z-r.z;
+    if(Math.abs(x)+Math.abs(z)>2*(r.hw+r.hd+22))continue;
+    const a=Math.max(-r.hw,Math.min(r.hw,x*r.c-z*r.s)),b=Math.max(-r.hd,Math.min(r.hd,x*r.s+z*r.c));
+    const dx=r.x+a*r.c+b*r.s-p.x,dz=r.z-a*r.s+b*r.c-p.z,len=Math.hypot(dx,dz);
+    if(len>starts+2&&len<22)options.push({dx,dz,len,r});
+   }
+   options.sort((a,b)=>a.len-b.len);
+   for(const {dx,dz,len,r} of options.slice(0,5)){
+    const point=t=>({x:p.x+dx*t/len,z:p.z+dz*t/len});
+    const a=point(starts),b=point(len+.18),m=point((starts+len)/2);
+    const sh=segment(a.x,a.z,b.x,b.z,1.02);
+    if(!claims.free(sh,blocked,{margin:.1,except:c=>c.shape===r||
+       (c.kind==='fixture'&&Math.hypot(c.shape.x-p.x,c.shape.z-p.z)<.5)}))continue;
+    if(Math.abs(ground(a.x,a.z)-ground(b.x,b.z))>.15*len)continue;
+    claims.add('trail',sh);
+    patch('pv-dirt',m.x,m.z,.9+.33*H(p.x,p.z,221),len-starts+.6,Math.atan2(dx,dz),
+     {margin:.45,lift:.026,step:.29,wear:.029,tint:1.08,seed:H(p.x,p.z,222)});
+    break;
+   }
+  }
+  // Pockets of shade against the ends of blocks. Avoid openings and the
+  // cultivated street fronts, keep the middle of each lawn open.
+  for(const h of v.homes){
+   if(!h.rects?.length||!['public','apartment','house'].includes(h.kind))continue;
+   const f=frame(h),[cx,cz,w,d]=h.rects[0];
+   for(const side of [-1,1]){
+    if(H(h.x+side,h.z,228)>.57)continue;
+    for(let i=0;i<4;i++){
+     const r=H(h.x+i,h.z+side,229),type=i===0&&r<.42?3:r<.63?1:2;
+     const q=f.P(cx+side*(w/2+1.18+.68*r),cz+d/2-.66*i);
+     if(claims.free(circle(q.x,q.z,type===3?.53:.22),[...SOLID,'drive','trail']))
+      weed(q.x,q.z,H(q.x,q.z,230),type,.61+.48*r);
+    }
+   }
+  }
+  // Isolated young shoots near established trees. They remain understorey,
+  // with no new canopy or trunk in the shared world data.
+  for(const t of v.gardenTrees||[]){
+   if(t.height<8||t.r>.12)continue;
+   const a=t.s*6.283,dist=2.3+t.r*7,x=t.x+Math.cos(a)*dist,z=t.z+Math.sin(a)*dist;
+   if(!claims.free(circle(x,z,.75),[...SOLID,'drive','trail','corridor']))continue;
+   props.push({kind:'sapling',x,z,y:ground(x,z),angle:a,scale:.62+.44*H(x,z,231),r:0});
+  }
+  for(const p of props)if(p.kind==='car')areas.push(p.x,p.z,1.87,4.15,p.angle,0);
   // Transfer the same ground shapes that were used to build the visible tile.
   // Don't transfer the lot and model references from the placement audit.
   obstacles=claims.all.filter(c=>['fence','well','pole','pipe'].includes(c.kind)).map(c=>c.shape).concat(walls);
-  const clear=['road','pavement','building','gateway','fixture'];
+  const clear=['road','pavement','building','gateway','fixture','prop','drive','trail','car'];
   let n=0;
   for(let i=0;i<weeds.length;i+=6){
    if(!claims.free(circle(weeds[i],weeds[i+2],.22),clear))continue;

@@ -8,6 +8,7 @@ tree_small_02 leaf photograph (same cards as orchard.glb; the game tints them pe
 """
 import math
 import random
+import sys
 from pathlib import Path
 
 import bpy
@@ -242,6 +243,42 @@ def birch():
     T.emit('birch', (bark, twig, leaves), OUT / 'birch.glb')
 
 
+def willow():
+    """Forked trunk, arched scaffold branches and hanging sprays of silver willow.
+    The walking renderer borrows the poplar's bark and cut leaf textures."""
+    t = Tree(149)
+    up = Vector((0, 0, 1))
+    fork = up * 3.7
+    t.limb(t.wood, up * 0, fork, .32, .23, 10)
+    for i in range(7):
+        a = i * 2.399
+        axis = Vector((math.cos(a), math.sin(a), 0))
+        tip = fork + up * t.rng.uniform(4.7, 6.4) + axis * t.rng.uniform(.8, 1.7)
+        t.limb(t.wood, fork, tip, .112, .027, 7)
+        for k in range(5):
+            b = a + t.rng.uniform(-.86, .86)
+            out = Vector((math.cos(b), math.sin(b), 0))
+            start = fork.lerp(tip, .32 + k * .16)
+            bend = start + out * (1.9 - .23*k) + up * 1.5
+            end = bend + out * .82 - up * .52
+            t.limb(t.twig, start, bend, .054, .019, 5)
+            t.limb(t.twig, bend, end, .019, .007, 4)
+            for j in range(10):
+                q = bend.lerp(end, t.rng.uniform(-.55, 1.))
+                q += Vector((t.rng.uniform(-.48,.48), t.rng.uniform(-.48,.48), .24))
+                fall = q - up * t.rng.uniform(1.6, 3.6) + out * .23
+                t.limb(t.twig, q, fall, .008, .002, 3)
+                for l in range(7):
+                    t.sprig(q.lerp(fall, l/6), -up, t.rng.uniform(.78, 1.17))
+            for j in range(12):
+                t.sprig(bend + Vector([t.rng.uniform(-.77,.77) for _ in range(3)]), up, 1.2)
+    mats = [bpy.data.materials.new(k) for k in ('wood','twigs','leaves')]
+    t.emit('willow', mats, OUT / 'willow.glb')
+
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
-poplar()
-birch()
+if '--willow' in sys.argv:
+    willow()
+else:
+    poplar()
+    birch()

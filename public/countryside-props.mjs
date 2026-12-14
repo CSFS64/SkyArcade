@@ -1,3 +1,4 @@
+import {streetFinish} from './summer-surfaces.mjs';
 import {makeClaims,circle} from './placement.mjs';
 import {STREET_LIMITS,streetFixtures} from './street-art.mjs';
 import {windMaterial,WIND} from './wind.mjs';
@@ -8,7 +9,7 @@ import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
-import {visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,INTERIOR_NIGHT,mapReference,KIT_UV_SPAN} from './village-visual.mjs';
+import {parkedFinish,visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,INTERIOR_NIGHT,mapReference,KIT_UV_SPAN} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
@@ -120,6 +121,10 @@ export async function loadYardArt(){
    if(id==='flag')continue; // cloth, from props.glb
    const part=scene.getObjectByName(id);
    if(!part?.isMesh)throw Error('Missing street mesh '+id);
+   if(id==='sapling'){
+    part.material=part.material.clone();
+    windMaterial(part.material,{amp:.09,height:2.1});
+   }
    part.material.map.anisotropy=8;
    out.push({id,kind:'street',scale:1,parts:[{geometry:part.geometry,material:part.material,matrix:part.matrixWorld.clone()}]});
   }
@@ -252,7 +257,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   if(!tex)m.color.set(k==='pv-asphalt'||k==='pv-road'?0x4a4a48:k==='pv-sand'?0xb8a27c:k==='pv-litter'?0x5a4a32:k==='pv-dirt'?0x6b5a44:0x9c988e);
   m.onBeforeCompile=sh=>{
    sh.vertexShader='attribute vec3 color;\nvarying vec3 vPatch;varying vec3 vPatchW;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vPatch=color;vPatchW=(modelMatrix*vec4(transformed,1.)).xyz;');
-   sh.fragmentShader='varying vec3 vPatch;varying vec3 vPatchW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+   sh.uniforms.summerRange=SCENE_PROFILE.range;
+   sh.fragmentShader='uniform float summerRange;varying vec3 vPatch;varying vec3 vPatchW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
    {vec2 w=vPatchW.xz;float e=(vPatch.y-.5)*3.;
     float n=edgeNoise(w*.85+vPatch.z*37.)*.6+edgeNoise(w*2.6)*.28+edgeNoise(w*7.3)*.12;
     float thr=(n-.5)+.08,cov=smoothstep(thr-.07,thr+.07,e);
@@ -264,6 +270,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     diffuseColor.rgb*=vPatch.x*(.86+.24*edgeNoise(w*.31+vPatch.z*9.));
     diffuseColor.rgb=mix(diffuseColor.rgb,soil,max(band*.7,outside));
     diffuseColor.rgb=mix(diffuseColor.rgb,leafc,leaf*.75);
+    ${SCENE_PROFILE.walk?streetFinish(key):''}
     float holes=smoothstep(${holes.toFixed(2)},${(holes+.06).toFixed(2)},edgeNoise(w*5.7+11.))*(1.-smoothstep(thr+.2,thr+.8,e));
     diffuseColor.a*=max(cov*(1.-holes),outside*.8);}`);
   };
@@ -278,14 +285,17 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  for(const [k,m] of Object.entries(roadMats)){if(k==='roadDamage')continue;const soil=k==='gravel'||k==='dirt'?'.25':'.55',prev=m.onBeforeCompile,key=m.customProgramCacheKey();
   m.onBeforeCompile=function(sh,r){prev.call(this,sh,r);
    sh.vertexShader='varying vec3 vRoadW;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vRoadW=(modelMatrix*vec4(transformed,1.)).xyz;');
-   sh.fragmentShader='varying vec3 vRoadW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+   sh.uniforms.summerRange=SCENE_PROFILE.range;
+   sh.fragmentShader='uniform float summerRange;varying vec3 vRoadW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
    #ifdef USE_COLOR_ALPHA
    {float a0=vColor.a;vec2 w=vRoadW.xz;float n=edgeNoise(w*.7)*.55+edgeNoise(w*2.3)*.3+edgeNoise(w*6.1)*.15;
     float thr=.08+.62*n,cov=smoothstep(thr-.05,thr+.05,a0),band=1.-smoothstep(thr,thr+.3,a0);
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.13,.09)*(.75+.5*edgeNoise(w*4.7)),band*${soil});
+    ${SCENE_PROFILE.walk?streetFinish(k):''}
     diffuseColor.a=min(1.,diffuseColor.a/max(a0,.004))*cov;}
    #endif`);};
-  m.customProgramCacheKey=()=>key+'|road-edge-v1';m.needsUpdate=true;}
+  const finish=SCENE_PROFILE.walk?k:soil;
+  m.customProgramCacheKey=()=>key+'|road-edge-v2-'+finish;m.needsUpdate=true;}
  // ---- Blender street furniture: one material per surface role; UVs unpacked from metres to texture repeats.
  const PROP_TEX={concrete:['concrete',[2,2]],stone:['concrete',[1.4,1.4]],granite:['concrete',[1,1]],brick:['brick',[2,2]],wood:['wood',[1.2,1.2]],bark:['wood',[.7,.7]],felt:['asphalt',[1.5,1.5]],sand:['dirt',[1.5,1.5]]};
  const propMats=new Map();
@@ -407,6 +417,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
  const tiltF=new THREE.Vector3(),tiltR=new THREE.Vector3(),tiltU=new THREE.Vector3(),tiltM=new THREE.Matrix4(),tiltQ=new THREE.Quaternion();
  let parkedArt=[];
  function makeNearSets(){nearSets=NEAR.map(cfg=>cfg.ids.map((id,i)=>{const asset=yardArt.find(a=>a.id===id)||parkedArt.find(a=>a.id===id);if(!asset)return null;
+  if(cfg===NEAR[1]&&SCENE_PROFILE.walk)for(const p of asset.parts){parkedFinish(p.material);applySceneryCloud(p.material,weather);}
   if(cfg===NEAR[0]&&SCENE_PROFILE.walk)for(const p of asset.parts)windMaterial(p.material,{amp:.16,height:1}); // weeds sway
   const meshes=asset.parts.map(p=>{const m=new THREE.InstancedMesh(p.geometry,p.material,cfg.caps[i]);m.count=0;m.frustumCulled=false;m.castShadow=cfg.shadow;m.receiveShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return m;});
   return {asset,meshes};}));}
@@ -452,8 +463,9 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   const high=p.y-nearGroundHeight(world,p.x,p.z)>60;
   for(const updates of buildingLODs.values())for(const update of updates)update(p);
   updateGardens(p,high);
-  for(let n=0;n<NEAR.length;n++){const cfg=NEAR[n],sets=nearSets[n],picks=cfg.ids.map(()=>[]),r2=cfg.range*cfg.range;
-   if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2&&(!cfg.ranges||d<cfg.ranges[arr[i+5]]**2))picks[arr[i+5]]?.push(d,i,arr);}
+  for(let n=0;n<NEAR.length;n++){const cfg=NEAR[n],sets=nearSets[n],picks=cfg.ids.map(()=>[]);
+   const quality=n===1||n===PROPS?1:SCENE_PROFILE.range.value,r2=(cfg.range*quality)**2;
+   if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2&&(!cfg.ranges||d<(cfg.ranges[arr[i+5]]*quality)**2))picks[arr[i+5]]?.push(d,i,arr);}
    for(let t=0;t<cfg.ids.length;t++){const set=sets[t];if(!set)continue;const list=picks[t],count=Math.min(list.length/3,cfg.caps[t]),order=Array.from({length:list.length/3},(_,k)=>k);
     if(order.length>count)order.sort((a,b)=>list[a*3]-list[b*3]);
     for(let k=0;k<count;k++){const j=order[k]*3,arr=list[j+2],i=list[j+1];nearPos.set(arr[i],arr[i+1],arr[i+2]);nearQuat.setFromAxisAngle(nearUp,arr[i+3]+(set.asset.yaw||0));
@@ -461,10 +473,10 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
       const yaw=arr[i+3],fx=Math.sin(yaw),fz=Math.cos(yaw),rx=fz,rz=-fx,hl=1.3,hw=.75,x=arr[i],z=arr[i+2],g=(a,b)=>nearGroundHeight(world,a,b);
       const fl=g(x+fx*hl-rx*hw,z+fz*hl-rz*hw),fr=g(x+fx*hl+rx*hw,z+fz*hl+rz*hw),bl=g(x-fx*hl-rx*hw,z-fz*hl-rz*hw),br=g(x-fx*hl+rx*hw,z-fz*hl+rz*hw);
       tiltF.set(fx*2*hl,(fl+fr-bl-br)/2,fz*2*hl).normalize();tiltR.set(rx*2*hw,(fr+br-fl-bl)/2,rz*2*hw).normalize();tiltU.crossVectors(tiltF,tiltR).normalize();tiltR.crossVectors(tiltU,tiltF).normalize();
-      nearQuat.setFromRotationMatrix(tiltM.makeBasis(tiltR,tiltU,tiltF)).multiply(tiltQ.setFromAxisAngle(nearUp,set.asset.yaw||0));nearPos.y=(fl+fr+bl+br)/4+.02;}nearScale.setScalar(set.asset.scale*arr[i+4]);nearMatrix.compose(nearPos,nearQuat,nearScale);
+      nearQuat.setFromRotationMatrix(tiltM.makeBasis(tiltR,tiltU,tiltF)).multiply(tiltQ.setFromAxisAngle(nearUp,set.asset.yaw||0));nearPos.y=(fl+fr+bl+br)/4+.02;}nearScale.setScalar(set.asset.scale*arr[i+4]);if(set.asset.id==='rainpipe')nearScale.set(1,arr[i+4],1);nearMatrix.compose(nearPos,nearQuat,nearScale);
      for(let m=0;m<set.meshes.length;m++)set.meshes[m].setMatrixAt(k,dummy.matrix.multiplyMatrices(nearMatrix,set.asset.parts[m].matrix));}
     for(const m of set.meshes){m.count=count;m.visible=count>0;m.instanceMatrix.needsUpdate=true;
-     if(count&&n>=YARDS){m.frustumCulled=true;m.computeBoundingSphere();}}
+     if(count&&(n>=YARDS||SCENE_PROFILE.walk)){m.frustumCulled=true;m.computeBoundingSphere();if(n===0)m.boundingSphere.radius+=.4;}}
    }
   }
  }
@@ -518,7 +530,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
     const c=Math.cos(home.angle),s=Math.sin(home.angle);
     const random=i=>hash(Math.round(home.x),Math.round(home.z),world.seed+730+i);
     for(const f of streetFixtures(asset,random)){
-     fixtures.push(home.x+c*f.x+s*f.z,y+f.y,home.z-s*f.x+c*f.z,home.angle,f.scale,streetIds.indexOf(f.id));
+     fixtures.push(home.x+c*f.x+s*f.z,y+f.y,home.z-s*f.x+c*f.z,home.angle+(f.turn||0),f.scale,streetIds.indexOf(f.id));
     }
    }
    if(fixtures.length){tileNear[STREET].set(key,new Float32Array(fixtures));nearDirty=true;}
@@ -530,7 +542,8 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    const authored=asset.id.startsWith('original-'),transforms=homes.map(a=>{
     dummy.position.set(a.x,a.groundY,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
     // Owners paint plastered walls and metal roofs: per-house colour multipliers (instance colours).
-    const wall=a.kind==='house'?WALL_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+611)*WALL_PAINT.length)]:null;
+    const panel=SCENE_PROFILE.walk&&a.kind==='apartment'?[[1,.982,.937],[.93,.962,.981],[.98,.948,.907],[.962,.979,.942]][Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+610)*4)]:null;
+    const wall=a.kind==='house'?WALL_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+611)*WALL_PAINT.length)]:panel;
     const roof=a.kind==='house'||a.kind==='outbuilding'?ROOF_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+612)*ROOF_PAINT.length)]:null;
     const plank=wall&&hash(Math.round(a.x),Math.round(a.z),world.seed+613)<.75?wall.map(c=>c*2.3):null;
     return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint,wall,roof,plank};
@@ -571,7 +584,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    buildingLODs.get(key).push(p=>{
     let changed=false;
     for(let i=0;i<homes.length;i++){
-     const h=homes[i],a=transforms[i],limit=range+(a.near?12:0);
+     const h=homes[i],a=transforms[i],limit=range*SCENE_PROFILE.range.value+(a.near?12:0);
      const close=(p.x-h.x)**2+(p.z-h.z)**2<limit*limit;
      if(a.near!==close){a.near=close;changed=true;}
     }
@@ -598,6 +611,14 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    const solid=makeClaims(5);
    for(const shape of life.obstacles)solid.add('solid',shape);
    walkTiles.set(key,solid);
+  }
+  if(streetIds.length){
+   const extras=life.props.filter(p=>streetIds.includes(p.kind));
+   if(extras.length){
+    const arr=Array.from(tileNear[STREET].get(key)||[]);
+    for(const p of extras)arr.push(p.x,p.y,p.z,p.angle,p.scale??1,streetIds.indexOf(p.kind));
+    tileNear[STREET].set(key,new Float32Array(arr));nearDirty=true;
+   }
   }
   if(life.weeds?.length){tileNear[0].set(key,life.weeds);nearDirty=true;}
   if(life.areas?.length)setGroundAreas(key,life.areas);

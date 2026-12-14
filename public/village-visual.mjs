@@ -118,6 +118,10 @@ export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
     const a=(src.color?1-(r.ao??1)*(1-src.color.getX(i)):1)*t;/* r.ao: share of the baked occlusion kept */c[i*3]=a*rgb[0];c[i*3+1]=a*rgb[1];c[i*3+2]=a*rgb[2];
    }
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('normal',new THREE.BufferAttribute(nn,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(c,3));
+   if(SCENE_PROFILE.walk&&r.color){
+    paintedFrames(m);
+    g.setAttribute('frameMask',new THREE.BufferAttribute(new Uint8Array(n).fill(role==='frame'?1:0),1));
+   }
    const index=o.geometry.index?Uint32Array.from(o.geometry.index.array):Uint32Array.from({length:n},(_,i)=>i);g.setIndex(new THREE.BufferAttribute(index,1));
    (out.get(m)||out.set(m,[]).get(m)).push(g);
   });
@@ -143,7 +147,50 @@ export function kitColor(hex){return [(hex>>16)&255,(hex>>8)&255,hex&255].map(v=
 
 // ---- First-person building shading (walk profile only; the flight view keeps its look) ----
 // SCENE_PROFILE.walk is set by the first-person page before the scenery is built.
-export const SCENE_PROFILE={walk:false};
+export const SCENE_PROFILE={walk:false,range:{value:1}};
+// Keep the trim batch intact. One scalar identifies frames within it.
+function paintedFrames(m){
+ if(m.userData.paintedFrames)return;
+ m.userData.paintedFrames=true;
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ m.onBeforeCompile=function(shader,r){
+  previous.call(this,shader,r);
+  shader.vertexShader='attribute float frameMask;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
+   #if defined(USE_INSTANCING) && defined(USE_COLOR)
+    float owner=fract(dot(instanceMatrix[3].xz,vec2(.371,.219)));
+    float floorId=floor((position.y-.7)/2.8);
+    float paint=fract(owner+.381*floorId);
+    vec3 enamel=paint<.17?vec3(.51,.67,.68):paint<.34?vec3(.78,.69,.54):vec3(1.,.994,.966);
+    vColor.rgb*=mix(vec3(1.),enamel,frameMask);
+   #endif`);
+ };
+ m.customProgramCacheKey=()=>key+'|painted-frames';
+}
+
+// Material clones belonging to stationary cars only. Their geometry is already
+// centred on the axles in XZ and has y=0 at the bottom of the tyres.
+export function parkedFinish(m){
+ if(!SCENE_PROFILE.walk||!m.isMeshStandardMaterial||m.transparent||m.userData.parkedFinish)return;
+ m.userData.parkedFinish=true;
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ m.onBeforeCompile=function(shader,r){
+  previous.call(this,shader,r);
+  shader.vertexShader='varying vec3 vParked; varying float vOwner;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   vParked=position;vOwner=.5;
+   #ifdef USE_INSTANCING
+    vParked*=length(instanceMatrix[1].xyz);
+    vOwner=fract(dot(instanceMatrix[3].xz,vec2(.3763,.1717)));
+   #endif`);
+  shader.fragmentShader='varying vec3 vParked; varying float vOwner;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+   float dust=(1.-smoothstep(.13,.74,vParked.y))*(.045+.15*vOwner);
+   dust*=.86+.14*sin(dot(vParked,vec3(13.,8.,17.))+vOwner);
+   vec3 paint=vOwner<.3?vec3(.71,.84,.94):vOwner<.6?vec3(.94,.80,.69):vec3(.91,.95,.86);
+   diffuseColor.rgb=mix(diffuseColor.rgb*paint,vec3(.19,.157,.116),dust);
+   roughnessFactor=mix(roughnessFactor,.86,dust*1.7);`);
+ };
+ m.customProgramCacheKey=()=>key+'|parked-summer';
+}
+
 // Shared with countryside-props setNight: 0 by day, 1 at night (rooms light up).
 export const INTERIOR_NIGHT={value:0};
 const WEATHER_VS_PARS='varying vec3 vWeatherPos;varying float vWeatherY;varying float vWeatherSeed;\n';
@@ -162,7 +209,7 @@ float wHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float wNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(wHash(i),wHash(i+vec2(1,0)),f.x),mix(wHash(i+vec2(0,1)),wHash(i+vec2(1,1)),f.x),f.y);}
 `;
 const WEATHER_FS=`
- {vec3 p=vWeatherPos;float h=p.x+p.z,luma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+ {vec3 p=vWeatherPos;float h=dot(p.xz,vec2(.85,.53)),luma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
   float blotch=wNoise(p.xz*.09+p.y*.05)*.6+wNoise(vec2(h*.37,p.y*.29))*.4;
   float amount;vec3 dirt;
   if(weatherKind<.5){ // walls: rain streaks, splash zone, stains; paint a little faded
@@ -171,7 +218,12 @@ const WEATHER_FS=`
    float streak=wNoise(vec2(h*2.3+warp+sd,p.y*.16+sd*.3))*wNoise(vec2(h*.71+4.1+sd*.7,p.y*.055));
    streak=smoothstep(.24,.66,streak)*(.55+.45*wNoise(vec2(h*.13+sd,3.7)));
    float splash=1.0-smoothstep(.05,1.25,vWeatherY);
-   amount=streak*.30+splash*.40+(blotch-.5)*.34;
+   amount=streak*.23+splash*.32+(blotch-.5)*.25;
+   // Small areas of newer mineral render, most often near the plinth.
+   vec2 renderUV=vec2(h*.54+sd,vWeatherY*1.46);
+   float coat=smoothstep(.82,.91,wHash(floor(renderUV)))*(1.-smoothstep(.4,2.4,vWeatherY));
+   coat*=1.-smoothstep(.40,.49,max(abs(fract(renderUV.x)-.5),abs(fract(renderUV.y)-.5))+.035*warp);
+   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(luma*1.18,luma*1.15,luma*1.08),coat*.45);
    dirt=vec3(.46,.42,.35)*luma*1.05;
    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(luma),.16);
   }else{ // roofs and concrete: moss, rust or soot patches
@@ -269,7 +321,7 @@ vec3 roomColor(vec3 pos,vec3 n){
  else c=d.y>0.?vec3(.75,.71,.65):vec3(.19,.124,.073);
  c*=mix(.9,.44,hit/depth);
  float lit=(shop?1.:step(id,.4))*interiorNight;
- vec3 light=vec3(.135)*(1.-interiorNight)+vec3(1.,.68,.38)*lit+vec3(.009);
+ vec3 light=vec3(shop?.135:mix(.074,.16,fract(id*13.1)))*(1.-interiorNight)+vec3(1.,.68,.38)*lit+vec3(.009);
  if(shop){
   // A row of stocked shelves set behind the display window.
   vec2 s=p+d.xy*(1.12/d.z);
@@ -286,7 +338,9 @@ vec3 roomColor(vec3 pos,vec3 n){
   float u=cloth.x/paneSize.x+.5;
   float fold=cos(cloth.x*48.+.35*sin(cloth.y*3.));
   float coverage=.12+.29*fract(id*11.7)+.008*fold;
-  if(u<coverage||u>1.-coverage*.72){
+  if(fract(id*3.95)<.19&&cloth.y>paneSize.y*(.09+.30*fract(id*39.))){
+   c=vec3(.51,.48,.39)*(.89+.07*cos(cloth.y*93.));
+  }else if(u<coverage||u>1.-coverage*.72){
    vec3 linen=mix(vec3(.76,.68,.57),vec3(.34,.46,.5),fract(id*5.9));
    c=linen*(.78+.21*fold)*mix(1.,.55,lit);
   }
@@ -295,7 +349,7 @@ vec3 roomColor(vec3 pos,vec3 n){
 }
 `;
 export function interiorGlass(m){
- if(!SCENE_PROFILE.walk||m.userData.interior)return m;m.userData.interior=true;
+ if(!SCENE_PROFILE.walk||m.userData.interior)return m;m.userData.interior=true;m.envMapIntensity*=1.13;
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);
   shader.uniforms.interiorNight=INTERIOR_NIGHT;

@@ -250,12 +250,109 @@ def cottage():
     emit('fretwork')
 
 
+
+def summer():
+    # Vented cellar lights set in a low concrete surround on the plinth.
+    box('a19c8e', 0,0,.046, 1.02,.43,.132)
+    box('38454a', 0,0,.12, .92,.33,.028)
+    box('253333', 0,.032,.14, .84,.225,.022)
+    for i in range(-3,4):
+        box('647574', i*.11,0,.168,.014,.33,.022)
+    box('c4bca5',0,-.208,.135,1.045,.05,.25)
+    emit('cellar')
+
+    # A galvanized downpipe. The player scales its straight run to the eaves.
+    pipe('8b918a',(0,.32,.13),(0,14.47,.13),.077,10)
+    pipe('8b918a',(0,.32,.13),(0,.17,.36),.078,10)
+    pipe('8b918a',(0,14.43,.13),(0,14.7,.32),.079,10)
+    for i in range(6):
+        y=.58+i*2.68
+        box(iron,0,y,.055,.20,.042,.11)
+        pipe('636b69',(0,y-.034,.13),(0,y+.034,.13),.087,10)
+    emit('rainpipe')
+
+    # Sun-dried striped blanket folded over the rear parapet.
+    for i in range(12):
+        x=(i-5.5)*.092
+        depth=.067+.012*math.sin(i*1.54)
+        length=.72+.024*math.cos(i*.51)
+        box('a95f51',x,-length*.5,depth,.093,length,.028)
+        box('ae6857',x,.005,-.016,.093,.032,.20)
+        for y in (-.105,-.15,-.59):
+            box('e7d5b1',x,y,depth+.015,.093,.027,.005)
+    emit('blanket')
+
+    # A step-through bicycle parked parallel to a wall.
+    rubber, alloy, paint='343432','bcb9ac','457883'
+    def rod(a,b,r=.017,k=paint):
+        pipe(k,(*a,.286),(*b,.286),r,6)
+    for x in (-.53,.53):
+        def rim(j):
+            a=math.pi*j/10
+            return x+.33*math.cos(a),.355+.33*math.sin(a)
+        for i in range(20):
+            rod(rim(i),rim(i+1),.025,rubber)
+            if i%2==0: rod((x,.355),rim(i),.004,alloy)
+    hub=(-.10,.30)
+    for a,b in [((-.53,.355),hub),((-.53,.355),(-.22,.78)),((-.25,.92),hub),
+                (hub,(.374,.708)),((-.19,.57),(.374,.78)),((.53,.355),(.33,.99))]:
+        rod(a,b)
+    box('594336',-.25,.93,.286,.235,.066,.153)
+    pipe(iron,(-.10,.30,.245),(-.10,.30,.327),.099,12)
+    rod((-.53,.38),(-.10,.38),.025,'71817b')
+    rod((.33,.99),(.28,1.054),.018,alloy)
+    pipe(alloy,(.28,1.054,.029),(.28,1.054,.543),.014)
+    for d in (.029,.543):
+        pipe(rubber,(.28,1.054,d),(.175,1.06,d),.023)
+    emit('cycle')
+
+    # Window-box scale beds for the narrow patches beside apartment paths.
+    box('654d36',0,.095,0,2.24,.18,.73)
+    for s in (-1,1):
+        box('bab19e',0,.07,s*.375,2.32,.275,.06)
+        box('b2ab99',s*1.13,.07,0,.06,.275,.7)
+    for j in range(21):
+        x=rng.uniform(-1.02,1.02)
+        d=rng.uniform(-.27,.27)
+        h=rng.uniform(.32,.61)
+        pipe('567038',(x,.16,d),(x,h,d),.012,4)
+        for s in (-1,1):
+            pipe('70843b',(x,.24,d),(x+s*.1,.34,d+.04),.037,4)
+        fruit(x,h,d,.068,rng.choice(['c45d49','d99c3d','e1be72','ab4949']))
+    emit('marigolds')
+    # Volunteer sapling with a bent leader and leaf pairs on alternate twigs.
+    pipe('635646',(0,-.07,0),(.043,.86,-.04),.024,6)
+    pipe('80694e',(.043,.86,-.04),(-.08,1.86,0),.015,5)
+    for i in range(14):
+        a=i*2.399
+        u,v=math.cos(a),math.sin(a)
+        y=.51+i*.093
+        x=.043-.123*max(0,y-.86)
+        length=.18+.33*math.sin((i+2)*math.pi/16)
+        pipe('79654c',(x,y,-.03),(x+u*length,y+.32,v*length),.007,4)
+        for j in range(6):
+            t=.25+.15*j
+            for s in (-1,1):
+                p=x+u*length*t
+                q=v*length*t-.03*(1-t)
+                h=y+.32*t
+                dx,dz=.048*u-.086*v*s,.048*v+.086*u*s
+                tone=rng.choice(['657039','728443','869054','788441'])
+                pts=[(p,h,-q),(p+dx*.5+dz*.32,h+.035,-q-dz*.5+dx*.32),
+                     (p+dx,h+.023,-q-dz),(p+dx*.5-dz*.32,h+.035,-q-dz*.5-dx*.32)]
+                M.face(tone,pts,[(0,0)]*4)
+                M.face(tone,pts[::-1],[(0,0)]*4)
+    emit('sapling')
+
+
+
 market()
 entrance()
 condenser()
 notices()
 cottage()
 planter()
+summer()
 for k,w,h in [('school',6,.74),('clinic',5.4,.64),('council',4.1,.51),('club',12.6,.78)]:
     plaque(k,0,0,0,w,h)
     emit(k)
