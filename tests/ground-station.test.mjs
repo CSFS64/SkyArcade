@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {groundGrants} from '../ground-station.mjs';
+import {groundGrants,makeGroundStation} from '../ground-station.mjs';
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
 import {mapBounds,mapWorld,mapTile,mapColor,validDraft,routeLength,detailResolution,budgetedResolution,makeAerialTile,OVERVIEW_SIZE} from '../public/ground-map.mjs';
 const world=JSON.parse(readFileSync(new URL('../worlds/temperate-plains/manifest.json',import.meta.url)));
 test('one-time pairing and separate expiring read-only grants',()=>{
@@ -25,4 +27,28 @@ test('aerial imagery uses multiple resolutions rather than magnifying the overvi
 test('compact companion has no sidebar or telemetry panels',()=>{
  const html=readFileSync(new URL('../public/ground-station.html',import.meta.url),'utf8');
  assert.doesNotMatch(html,/<aside|<header|id="speed"|id="points"/);assert.match(html,/<canvas id="map"/);
+});
+
+// Check actual HTTP routes and recursively follow the map's module graph. This catches
+// new shared scenery imports even when the main flight port already serves them.
+test('ground station serves every transitive map and worker module',async()=>{
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const ground=makeGroundStation({root,world,port:0,host:'127.0.0.1',readFlight:()=>({})});
+ try{
+  ground.server.listen(0,'127.0.0.1');await once(ground.server,'listening');
+  const origin='http://127.0.0.1:'+ground.server.address().port;
+  const pending=['/ground-station-client.mjs','/ground-map-worker.mjs'],seen=new Set();
+  while(pending.length){
+   const path=pending.pop();if(seen.has(path))continue;seen.add(path);
+   const r=await fetch(origin+path);assert.equal(r.status,200,path);assert.match(r.headers.get('content-type'),/javascript/);
+   const code=await r.text();
+   for(const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|new Worker\(\s*)['"]([^'"]+)['"]/g)){
+    if(m[1].startsWith('.')||m[1].startsWith('/'))pending.push(new URL(m[1],origin+path).pathname);
+   }
+  }
+  for(const path of ['/kit-footprints.mjs','/village-visual.mjs','/street-art.mjs','/placement.mjs'])assert.ok(seen.has(path),path);
+  assert.equal((await fetch(origin+'/favicon.ico')).status,204);
+  assert.equal((await fetch(origin+'/server.mjs')).status,404);
+  assert.equal((await fetch(origin+'/api/civilian/step')).status,404);
+ }finally{await new Promise(resolve=>ground.server.close(resolve));}
 });
