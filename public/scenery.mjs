@@ -1,6 +1,6 @@
 import {WIND,WIND_GLSL,windMaterial} from './wind.mjs';
 import {ROAD_FILES} from './road-art.mjs';
-import {FACADE_TEXTURES,SCENE_PROFILE} from './village-visual.mjs';
+import {FACADE_TEXTURES,SCENE_PROFILE,WALK_LOD,walkDetailDistance,walkTreeCap} from './village-visual.mjs';
 import {loadBuildingArt,loadYardArt} from './countryside-props.mjs';
 import * as THREE from '/vendor/three.module.js';
 import { Sky } from '/vendor/Sky.js';
@@ -269,6 +269,12 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
    const [detail,landNormal]=await Promise.all(['/assets/ground-diff.jpg','/assets/ground-normal.jpg'].map(p=>loader.loadAsync(p)));detail.colorSpace=THREE.SRGBColorSpace;for(const t of [detail,landNormal]){t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());}
    const surfaces={};await Promise.all(['asphalt','concrete','gravel','dirt','forest','rock','lawn','mud','earth'].map(async key=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+'.jpg');t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());surfaces[key]=t;}catch{console.warn('Optional grounded texture missing:',key);}}));
    await Promise.all(['asphalt','concrete','gravel','dirt','wood','foundation','slab','paver','panel','patchAsphalt','litter',...Object.keys(FACADE_TEXTURES)].flatMap(key=>(['wood','foundation','slab','paver','panel','patchAsphalt','litter',...Object.keys(FACADE_TEXTURES)].includes(key)?['','Normal','Rough']:['Normal','Rough']).map(async suffix=>{try{const t=await loader.loadAsync('/assets/surfaces/'+key+(suffix?'-'+suffix.toLowerCase():'')+'.jpg');t.colorSpace=suffix?THREE.NoColorSpace:THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());surfaces[key+suffix]=t;}catch{console.warn('Optional PBR texture missing:',key+suffix);}})));
+   if(SCENE_PROFILE.walk){
+    const anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());
+    for(const key of ['wood','foundation','slab','panel',...Object.keys(FACADE_TEXTURES)])for(const suffix of ['','Normal','Rough']){
+     const tex=surfaces[key+suffix];if(tex){tex.anisotropy=anisotropy;tex.needsUpdate=true;}
+    }
+   }
    let grass=null;try{const {scene:model}=await new GLTFLoader().loadAsync('/assets/models/grass_medium_01/tree.gltf');
     // The source lays 17 tufts out in a 5 m row; baked as is, each tuft became a speck. Gather the leafy ones into
     // one clump (the tall stems have dark seed heads that alone survive alpha mips at a distance).
@@ -330,7 +336,7 @@ export async function makeStreamForest(world,scene,renderer,weather){
   const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);if(compact)g.translate(0,-bounds.min.y,0);
    else g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);
    g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m){m.userData.thermalClass=treeThermalClass(m.name);setThermalFrame(m,{profile:THERMAL_PROFILE.TREE,min:[-size.x/size.y/2,0,-size.z/size.y/2],max:[size.x/size.y/2,1,size.z/size.y/2]});}pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
-  if(!pieces.length)throw Error('No tree meshes '+id);const atlas=bakeTree(renderer,model,bounds,true),bill=new THREE.PlaneGeometry(atlas.span,atlas.span);bill.translate(0,.5,0);const mat=treeImpostor(atlas,weather),cap=Math.min(48,Math.floor(260000/Math.max(1,tris)));
+  if(!pieces.length)throw Error('No tree meshes '+id);const atlas=bakeTree(renderer,model,bounds,true),bill=new THREE.PlaneGeometry(atlas.span,atlas.span);bill.translate(0,.5,0);const mat=treeImpostor(atlas,weather),cap=SCENE_PROFILE.walk?walkTreeCap(tris):Math.min(48,Math.floor(260000/Math.max(1,tris)));
   if(SCENE_PROFILE.walk)for(const p of pieces){
    if(p.material.name.startsWith('Orchard leaves'))windMaterial(p.material,{amp:.13,height:1});
   }
@@ -373,8 +379,27 @@ export async function makeStreamForest(world,scene,renderer,weather){
  function drop(key){const entries=chunks.get(key);if(!entries)return;for(const e of entries){if(e.mesh){scene.remove(e.mesh);e.mesh.dispose();}if(e.shadow){scene.remove(e.shadow);e.shadow.dispose();}total-=e.list.length;}chunks.delete(key);last=-Infinity;}
  return {get total(){return total;},get nearby(){return nearby;},drop,add(key,t,data){drop(key);const entries=data.map(({list,matrices,shadows},k)=>{if(!list.length)return {list,mesh:null};const a=sets[k],mesh=new THREE.InstancedMesh(a.bill,a.mat,list.length);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.instanceMatrix.array.set(matrices);mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);total+=list.length;let shadow=null;if(shadows.length){shadow=new THREE.InstancedMesh(canopyShadowGeometry,canopyShadowMaterial,shadows.length/16);shadow.instanceMatrix.array.set(shadows);shadow.instanceMatrix.needsUpdate=true;shadow.computeBoundingSphere();shadow.castShadow=true;scene.add(shadow);}return {list,mesh,shadow};});chunks.set(key,entries);last=-Infinity;
  },update(camera,seconds){if(seconds-last<.45||(lastQuality===SCENE_PROFILE.range.value&&last!==-Infinity&&camera.position.distanceTo(at)<(SCENE_PROFILE.walk?2:12)))return;lastQuality=SCENE_PROFILE.range.value;last=seconds;at.copy(camera.position);nearby=0;
-  for(let k=0;k<sets.length;k++){const a=sets[k];for(const e of a.selected)show(e,true);a.selected=[];if(!a.cap)continue;for(const [key,entries] of chunks){const entry=entries[k];if(!entry.mesh)continue;const sphere=entry.mesh.boundingSphere;if(sphere&&Math.hypot(sphere.center.x-at.x,sphere.center.z-at.z)>sphere.radius+300)continue;for(let i=0;i<entry.list.length;i++){const p=entry.list[i],d=(p.x-at.x)**2+(p.y-at.y)**2+(p.z-at.z)**2;if(d<(SCENE_PROFILE.walk?53*SCENE_PROFILE.range.value:260)**2)a.selected.push({key,entry,species:k,i,p,d});}}
-   a.selected.sort((a,b)=>a.d-b.d);
+  for(let k=0;k<sets.length;k++){
+    const a=sets[k],retained=new Map();
+    for(const e of a.selected){
+     show(e,true);
+     if(SCENE_PROFILE.walk&&chunks.get(e.key)?.[k]===e.entry){
+      let indices=retained.get(e.entry);if(!indices){indices=new Set();retained.set(e.entry,indices);}indices.add(e.i);
+     }
+    }
+    a.selected=[];if(!a.cap)continue;
+    for(const [key,entries] of chunks){
+     const entry=entries[k];if(!entry.mesh)continue;
+     const sphere=entry.mesh.boundingSphere;if(sphere&&Math.hypot(sphere.center.x-at.x,sphere.center.z-at.z)>sphere.radius+300)continue;
+     const prior=retained.get(entry);
+     for(let i=0;i<entry.list.length;i++){
+      const p=entry.list[i],d=(p.x-at.x)**2+(p.y-at.y)**2+(p.z-at.z)**2;
+      const keep=!!prior?.has(i);
+      const range=SCENE_PROFILE.walk?walkDetailDistance(WALK_LOD.tree,SCENE_PROFILE.range.value,keep,WALK_LOD.treeHysteresis):260;
+      if(d<range*range)a.selected.push({key,entry,species:k,i,p,d,rank:SCENE_PROFILE.walk&&keep?Math.max(0,Math.sqrt(d)-5)**2:d});
+     }
+    }
+    a.selected.sort((a,b)=>a.rank-b.rank);
    a.selected.length=Math.min(Math.max(1,Math.round(a.cap*SCENE_PROFILE.range.value)),a.selected.length);
    let normal=0,pendulous=0;
    for(const e of a.selected){

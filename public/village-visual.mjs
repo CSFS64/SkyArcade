@@ -148,6 +148,14 @@ export function kitColor(hex){return [(hex>>16)&255,(hex>>8)&255,hex&255].map(v=
 // ---- First-person building shading (walk profile only; the flight view keeps its look) ----
 // SCENE_PROFILE.walk is set by the first-person page before the scenery is built.
 export const SCENE_PROFILE={walk:false,range:{value:1}};
+// Walking detail distances (metres). Other detail systems and flight LODs are unchanged.
+export const WALK_LOD=Object.freeze({tree:95,treeHysteresis:12,treeCap:72,treeTriangles:400000,apartment:260,house:175,buildingHysteresis:20});
+export function walkDetailDistance(base,quality,retained=false,hysteresis=0){
+ return base*quality+(retained?hysteresis:0);
+}
+export function walkTreeCap(tris){
+ return Math.min(WALK_LOD.treeCap,Math.floor(WALK_LOD.treeTriangles/Math.max(1,tris)));
+}
 // Keep the trim batch intact. One scalar identifies frames within it.
 function paintedFrames(m){
  if(m.userData.paintedFrames)return;

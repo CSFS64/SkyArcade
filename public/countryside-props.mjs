@@ -9,7 +9,7 @@ import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
-import {parkedFinish,visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,INTERIOR_NIGHT,mapReference,KIT_UV_SPAN} from './village-visual.mjs';
+import {parkedFinish,visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,WALK_LOD,walkDetailDistance,INTERIOR_NIGHT,mapReference,KIT_UV_SPAN} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
@@ -579,12 +579,12 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
     continue;
    }
    const near=batchParts(asset.parts),far=batchParts(asset.lodParts);
-   const range=asset.id.startsWith('sa-')?185:120;
+   const range=asset.id.startsWith('sa-')?WALK_LOD.apartment:WALK_LOD.house;
    if(!buildingLODs.has(key))buildingLODs.set(key,[]);
    buildingLODs.get(key).push(p=>{
     let changed=false;
     for(let i=0;i<homes.length;i++){
-     const h=homes[i],a=transforms[i],limit=range*SCENE_PROFILE.range.value+(a.near?12:0);
+     const h=homes[i],a=transforms[i],limit=walkDetailDistance(range,SCENE_PROFILE.range.value,a.near,WALK_LOD.buildingHysteresis);
      const close=(p.x-h.x)**2+(p.z-h.z)**2<limit*limit;
      if(a.near!==close){a.near=close;changed=true;}
     }
