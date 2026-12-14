@@ -28,7 +28,7 @@ void main(){
 // (YCoCg), weight by luminance to keep highlights stable.
 const TAA_FS=`
 uniform sampler2D current;uniform sampler2D history;uniform sampler2D depth;
-uniform mat4 inverseProjection;uniform mat4 stableProjection;uniform mat4 previousFromView;uniform vec2 texel;uniform float historyValid;
+uniform mat4 inverseProjection;uniform mat4 stableProjection;uniform mat4 previousFromView;uniform vec2 texel;uniform float historyValid;uniform float cameraStill;
 varying vec2 vUv;
 vec3 toYCoCg(vec3 c){return vec3(dot(c,vec3(.25,.5,.25)),dot(c,vec3(.5,0.,-.5)),dot(c,vec3(-.25,.5,-.25)));}
 vec3 fromYCoCg(vec3 c){return vec3(c.x+c.y-c.z,c.x+c.z,c.x-c.y-c.z);}
@@ -53,8 +53,11 @@ void main(){
  // History alpha is linear eye depth, zero for sky; sample without depth interpolation.
  vec2 historyPixel=(floor(puv/texel)+.5)*texel;
  float previousDepth=texture2D(history,historyPixel).a;
- if((sky&&previousDepth>0.0)||(!sky&&(previousDepth<=0.0||
-    abs(previousDepth-prev.w)>max(.075,prev.w*.018)))){gl_FragColor=fresh;return;}
+ bool depthMismatch=(sky&&previousDepth>0.0)||(!sky&&(previousDepth<=0.0||
+    abs(previousDepth-prev.w)>max(.075,prev.w*.018)));
+ // A moving camera must never reuse a newly exposed surface. A stationary
+ // camera, however, may sample either side of a subpixel edge as jitter changes.
+ if(depthMismatch&&cameraStill<.5){gl_FragColor=fresh;return;}
  vec3 m1=vec3(0.),m2=vec3(0.),lo=vec3(1e5),hi=vec3(-1e5);
  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
   vec2 o=vec2(float(x),float(y))*texel;
@@ -64,12 +67,28 @@ void main(){
  vec3 mean=m1/9.0,sigma=sqrt(max(m2/9.0-mean*mean,0.0));
  vec3 h=toYCoCg(tonemap(texture2D(history,puv).rgb));
  vec3 cc=toYCoCg(c);
- float change=length((h-cc)*vec3(1.0,.7,.7));
- // Reject stale history from animated vegetation and newly streamed geometry.
- h=clamp(h,max(lo,mean-1.25*sigma),min(hi,mean+1.25*sigma));
  float motion=length((vUv-puv)/texel);
- float reactive=smoothstep(.025,.16,change);
- float a=mix(.88,.24,smoothstep(.25,12.0,motion))*(1.0-.9*reactive);
+ float contrast=length((hi-lo)*vec3(1.0,.7,.7));
+ float edge=smoothstep(.025,.13,contrast);
+ // Preserve accumulated coverage at stationary silhouettes instead of treating
+ // every alternating wire/sky sample as motion. Reject colours outside the
+ // current neighbourhood, even while stationary.
+ vec3 bounded=clamp(h,lo,hi);
+ float outside=length((h-bounded)*vec3(1.0,.7,.7));
+ float change=length((h-cc)*vec3(1.0,.7,.7));
+ float stableEdge=cameraStill*edge*(1.0-smoothstep(.08,.6,motion));
+ float reactive=smoothstep(.025,.16,mix(change,outside,stableEdge));
+ vec3 lower=mix(max(lo,mean-1.25*sigma),lo,stableEdge);
+ vec3 upper=mix(min(hi,mean+1.25*sigma),hi,stableEdge);
+ h=clamp(h,lower,upper);
+ float a=mix(.88,.24,smoothstep(.25,12.0,motion));
+ a=mix(a,.94,stableEdge)*(1.0-.9*reactive);
+ if(depthMismatch){
+  // Coverage changes only qualify when local colours still support the history.
+  // Limit history on depth changes so moving objects cannot leave long trails.
+  if(stableEdge<.1||outside>.04){gl_FragColor=fresh;return;}
+  a=min(a,.80*stableEdge);
+ }
  gl_FragColor=vec4(untonemap(mix(c,max(fromYCoCg(h),vec3(0.)),a)),viewDepth);
 }`;
 
@@ -92,8 +111,13 @@ const FINAL_FS=`uniform sampler2D source;uniform sampler2D bloom;uniform sampler
 varying vec2 vUv;
 void main(){
  vec3 c=texture2D(source,vUv).rgb;
- vec3 n=texture2D(source,vUv+vec2(texel.x,0)).rgb+texture2D(source,vUv-vec2(texel.x,0)).rgb+texture2D(source,vUv+vec2(0,texel.y)).rgb+texture2D(source,vUv-vec2(0,texel.y)).rgb;
- c=max(c+(c-n*.25)*sharpen,vec3(0.0));
+ vec3 e=texture2D(source,vUv+vec2(texel.x,0)).rgb,w=texture2D(source,vUv-vec2(texel.x,0)).rgb;
+ vec3 n=texture2D(source,vUv+vec2(0,texel.y)).rgb,s=texture2D(source,vUv-vec2(0,texel.y)).rgb;
+ vec3 lo=min(c,min(min(e,w),min(n,s))),hi=max(c,max(max(e,w),max(n,s)));
+ // Sharpen low-contrast surface detail, not high-contrast subpixel silhouettes.
+ float contrast=length(hi-lo)/max(.15,length(hi));
+ float detail=1.0-smoothstep(.12,.55,contrast);
+ c=clamp(c+(c-(e+w+n+s)*.25)*sharpen*detail,lo,hi);
  float ex=texture2D(exposure,vec2(.5)).r;
  c=c*ex+texture2D(bloom,vUv).rgb*bloomStrength;
  gl_FragColor=vec4(c,1.0);
@@ -108,7 +132,13 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
  const opts=new URLSearchParams(location.search),size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
  if(!renderer.extensions.has('EXT_color_buffer_float'))throw Error('Float render targets unavailable');
  const hdr=(w,h,extra={})=>{const t=new THREE.WebGLRenderTarget(Math.max(1,w),Math.max(1,h),{type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false,...extra});t.texture.colorSpace=THREE.LinearSRGBColorSpace;return t;};
- const scene0=hdr(size.x,size.y,{depthBuffer:true});scene0.depthTexture=new THREE.DepthTexture(size.x,size.y,THREE.UnsignedIntType);scene0.depthTexture.minFilter=scene0.depthTexture.magFilter=THREE.NearestFilter;
+ // HDR colour and resolved depth must support the same sample count. Query
+ // the actual formats instead of assuming MAX_SAMPLES applies to half floats.
+ const gl=renderer.getContext();
+ const supportedSamples=format=>Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES)||[]);
+ const colourSamples=supportedSamples(gl.RGBA16F),depthSamples=supportedSamples(gl.DEPTH_COMPONENT24);
+ const samples=[4,2].find(n=>colourSamples.includes(n)&&depthSamples.includes(n)&&n<=renderer.capabilities.maxSamples)||0;
+ const scene0=hdr(size.x,size.y,{depthBuffer:true,samples,resolveDepthBuffer:true});scene0.depthTexture=new THREE.DepthTexture(size.x,size.y,THREE.UnsignedIntType);scene0.depthTexture.minFilter=scene0.depthTexture.magFilter=THREE.NearestFilter;
  const comp=hdr(size.x,size.y),hist=[hdr(size.x,size.y),hdr(size.x,size.y)];
  const ao=new THREE.WebGLRenderTarget(Math.max(1,size.x>>1),Math.max(1,size.y>>1),{type:THREE.UnsignedByteType,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false});
  const expo=[0,1].map(()=>new THREE.WebGLRenderTarget(1,1,{type:THREE.FloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:false}));
@@ -146,7 +176,7 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
   gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0}};
  const compMat=new THREE.ShaderMaterial({defines:{WALK_DEPTH_PIXELS:1},uniforms:compU,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
  const expoU={source:{value:comp.texture},previous:{value:expo[1].texture},blend:{value:.05},key:{value:.25},range:{value:new THREE.Vector2(.75,1.7)}},expoMat=shader(EXPOSURE_FS,expoU);
- const taaU={current:{value:comp.texture},history:{value:hist[1].texture},depth:{value:scene0.depthTexture},inverseProjection:{value:new THREE.Matrix4()},stableProjection:{value:new THREE.Matrix4()},previousFromView:{value:new THREE.Matrix4()},texel:{value:new THREE.Vector2()},historyValid:{value:0}},taaMat=shader(TAA_FS,taaU);
+ const taaU={current:{value:comp.texture},history:{value:hist[1].texture},depth:{value:scene0.depthTexture},inverseProjection:{value:new THREE.Matrix4()},stableProjection:{value:new THREE.Matrix4()},previousFromView:{value:new THREE.Matrix4()},texel:{value:new THREE.Vector2()},historyValid:{value:0},cameraStill:{value:0}},taaMat=shader(TAA_FS,taaU);
  const brightU={source:{value:null},exposure:{value:expo[0].texture},threshold:{value:1.1}},brightMat=shader(BRIGHT_FS,brightU);
  const downU={source:{value:null},texel:{value:new THREE.Vector2()}},downMat=shader(DOWN_FS,downU);
  const upU={source:{value:null},base:{value:null},texel:{value:new THREE.Vector2()}},upMat=shader(UP_FS,upU);
@@ -160,12 +190,14 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
   taaU.historyValid.value=0;
  }
  resize(size.x,size.y);
- // Halton(2,3) sub-pixel jitter, 8 phases.
+ // Halton(2,3) sub-pixel jitter, 16 phases; hardware MSAA also covers each jittered sample.
  const halton=(i,b)=>{let f=1,r=0;while(i>0){f/=b;r+=f*(i%b);i=Math.floor(i/b);}return r;};
- const jitter=Array.from({length:8},(_,i)=>[halton(i+1,2)-.5,halton(i+1,3)-.5]);
+ const jitter=Array.from({length:16},(_,i)=>[halton(i+1,2)-.5,halton(i+1,3)-.5]);
  const viewProj=new THREE.Matrix4(),prevViewProj=new THREE.Matrix4(),stableProjection=new THREE.Matrix4(),jitteredInverse=new THREE.Matrix4();
  let frame=0,flip=0,lastNow=0;const sunWorld=new THREE.Vector3(0,1,0);
+ const priorPosition=new THREE.Vector3(),priorRotation=new THREE.Quaternion();
  return {
+  get samples(){return samples;},
   get occlusion(){return !!compU.occlusionEnabled.value;},
   setOcclusion(on){compU.occlusionEnabled.value=on?1:0;taaU.historyValid.value=0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},
   resetHistory(){taaU.historyValid.value=0;frame=0;lastNow=0;},
@@ -178,7 +210,8 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
    camera.updateMatrixWorld();
    stableProjection.copy(camera.projectionMatrix);
    viewProj.multiplyMatrices(stableProjection,camera.matrixWorldInverse);
-   const j=jitter[frame%8],pm=camera.projectionMatrix;
+   taaU.cameraStill.value=taaU.historyValid.value&&priorPosition.distanceToSquared(camera.position)<1e-6&&Math.abs(priorRotation.dot(camera.quaternion))>1-1e-8?1:0;
+   const j=jitter[frame%jitter.length],pm=camera.projectionMatrix;
    if(taaOn){pm.elements[8]+=j[0]*2/w;pm.elements[9]+=j[1]*2/h;camera.projectionMatrixInverse.copy(pm).invert();}
    try{
     renderer.setRenderTarget(scene0);timed('scenePass',()=>renderer.render(scene,camera));
@@ -196,7 +229,7 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
     taaU.history.value=prev.texture;taaU.inverseProjection.value.copy(jitteredInverse);taaU.stableProjection.value.copy(stableProjection);taaU.previousFromView.value.multiplyMatrices(prevViewProj,camera.matrixWorld);taaU.texel.value.set(1/w,1/h);
     pass(taaMat,out,'taa');taaU.historyValid.value=1;resolved=out;flip=1-flip;
    }
-   prevViewProj.copy(viewProj);
+   prevViewProj.copy(viewProj);priorPosition.copy(camera.position);priorRotation.copy(camera.quaternion);
    if(bloomOn){
     brightU.source.value=resolved.texture;pass(brightMat,mips[0],'bloomBright');
     for(let i=1;i<LEVELS;i++){downU.source.value=mips[i-1].texture;downU.texel.value.set(1/mips[i-1].width,1/mips[i-1].height);pass(downMat,mips[i],'bloomDown');}

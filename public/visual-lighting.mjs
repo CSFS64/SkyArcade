@@ -38,7 +38,7 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
  const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalNight:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalInterior:{value:THERMAL_INTERIOR_C/100},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
  const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze},...thermal};
- let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null;
+ let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null,coverageSamples=0;
  // Materials may tag themselves with userData.thermalClass (see THERMAL_CLASS); untagged ones are classified by colour.
  function thermalPatch(shader,m){
   if(!shader.fragmentShader.includes('#include <opaque_fragment>'))return;
@@ -51,7 +51,10 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
   if(framed)shader.vertexShader=THERMAL_VERTEX_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+THERMAL_VERTEX_MAIN);
   shader.fragmentShader=THERMAL_PARS_CLASSES+THERMAL_PARS_SKY+thermalMaterialPars(framed)+shader.fragmentShader.replace('#include <opaque_fragment>','#include <opaque_fragment>\n'+thermalSurfaceGLSL(terrain));
  }
- function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);
+ // Fractional coverage for thin cutout foliage and fences in the multisampled walk target.
+ if(walk&&coverageSamples>0&&m.alphaTest>0&&!m.transparent)m.alphaToCoverage=true;
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
  const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
  if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
@@ -76,7 +79,7 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
  function setThermal(on){if(on===thermalActive)return;thermalActive=on;thermal.thermalOn.value=on?1:0;climate=null;if(!on)lastShadow=-Infinity;}
- return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},invalidateShadows:()=>{lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
+ return {shared,update,register,setThermal,setCoverageSamples(n){coverageSamples=walk?n:0;},get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},invalidateShadows:()=>{lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
 }
 
 // Linear HDR scene output, with contact occlusion from the actual scene depth.

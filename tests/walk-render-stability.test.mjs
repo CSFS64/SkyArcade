@@ -29,3 +29,10 @@ test('walk pipeline retains effects and rejects invalid history',()=>{
  assert.ok(l.includes('textureSize(sceneDepth,0)'));assert.ok(l.includes('c.far=csm.lightMargin'));
  assert.ok(v.includes('fullscreenchange'));assert.ok(v.includes('now-lastDraw'));assert.ok(v.includes('Math.max(.6,renderScale-.1)'));
 });
+
+test('thin geometry is multisampled before temporal resolve, with valid depth resolve',()=>{
+ const w=read('walk-output.mjs'),l=read('visual-lighting.mjs'),v=read('visit.mjs');
+ for(const s of ['gl.RGBA16F','gl.DEPTH_COMPONENT24','colourSamples.includes(n)&&depthSamples.includes(n)','depthBuffer:true,samples,resolveDepthBuffer:true','frame%jitter.length','cameraStill','depthMismatch&&cameraStill<.5','outside>.04','stableEdge','sharpen*detail'])assert.ok(w.includes(s),s);
+ assert.ok(l.includes('walk&&coverageSamples>0&&m.alphaTest>0&&!m.transparent'));
+ assert.ok(v.includes('lighting.setCoverageSamples(output.samples??0)'));
+});
