@@ -26,18 +26,18 @@ export function makeOriginalVillageArt(surfaces,kit=null){
  let logs=null;
  function logMat(){
   if(logs)return logs;
-  logs=new THREE.MeshStandardMaterial({color:new THREE.Color().setRGB(...(surfaces.wood?[1.85,1.55,1.22]:[.42,.33,.24])),map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.9,vertexColors:true,normalScale:new THREE.Vector2(.6,.6),envMapIntensity:.6});
+  logs=new THREE.MeshStandardMaterial({color:new THREE.Color().setRGB(...(surfaces.wood?[2.25,1.86,1.42]:[.48,.38,.27])),map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.9,vertexColors:true,normalScale:new THREE.Vector2(.6,.6),envMapIntensity:.6});
   logs.userData.repeat=materialRepeat('wood');logs.userData.thermalRole='wood';logs.userData.noPaint=true;return logs;
  }
  function kitAsset(spec){
   const name='kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound),f=FAMILIES[spec.family];
-  const roofMat=mat(f.roof,f.roofColor),eave=mat('wood',0x8a7b6c),tex={wall:mat(f.wall,f.color),log:logMat(),roof:roofMat,ridge:roofMat,base:mat('foundation',0xa9a398),fascia:eave,soffit:eave,boards:eave,chimney:mat('brick',0xaaa096),roofsheet:mat('metalRoof',0xaaa9a2),glass};
+  const roofMat=mat(f.roof,f.roofColor),eave=mat('wood',0x8a7b6c),tex={wall:mat(f.wall,f.color),log:logMat(),roof:roofMat,ridge:roofMat,base:mat('foundation',0xa9a398),fascia:eave,soffit:eave,boards:eave,chimney:mat('brick',0xaaa096),roofsheet:mat('metalRoof',0xaaa9a2),concrete:mat('panel',0xd2cdc2),glass};
   // First-person: weathered facades and roofs, rooms behind the windows (no-ops in the flight view).
   for(const [r,o] of [['wall',{}],['log',{strength:.6}],['base',{kind:2,strength:.7}],['roof',{kind:1,strength:.8}],['chimney',{kind:2,strength:.8}],['boards',{strength:.7}]])weatherMaterial(tex[r],o);
   interiorGlass(glass);
   const plain={trim:f.trim,frame:0xe2e0d8,sill:0x9aa0a2,metal:0x8d9295,shutter:0x5f7f96,logend:0xc4ab88,door:0x665c4e,dark:0x514b43};
   const tone={wall:spec.facadeTone,log:spec.facadeTone,roof:spec.roofTone,ridge:spec.roofTone};
-  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:tex[role]}:plain[role]!==undefined?{material:detail,color:kitColor(plain[role])}:null,role=>tone[role]??1);
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:tex[role],ao:role==='wall'?.7:1}:plain[role]!==undefined?{material:detail,color:kitColor(plain[role])}:null,role=>tone[role]??1);
   if(!k)return null;
   return {id:keyFor(spec.family,spec.index,spec.compound),kit:true,houseSpec:spec,scale:1,yaw:0,...k};
  }

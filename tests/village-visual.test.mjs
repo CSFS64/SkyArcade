@@ -77,7 +77,7 @@ test('Blender village kit: every variant loads from the glb with real geometry, 
  for(const a of library.assets.values()){
   assert.equal(a.kit,true,a.id+' from the kit');
   assert.ok(a.size.x>8&&a.size.x<27&&a.size.z>6&&a.size.z<22&&a.size.y>3&&a.size.y<11,a.id+' size '+a.size.toArray());
-  assert.ok(tris(a.parts)>2500&&tris(a.parts)<26000,a.id+' near budget');assert.ok(tris(a.lodParts)<400,a.id+' far budget');
+  assert.ok(tris(a.parts)>2500&&tris(a.parts)<32000,a.id+' near budget (bevelled edges)');assert.ok(tris(a.lodParts)<400,a.id+' far budget');
   assert.ok(a.baseRects.length>=1&&a.baseRects.length<=6);assert.ok(a.parts.length<=9,a.id+' draw calls '+a.parts.length);
   for(const r of a.baseRects)assert.ok([r.x,r.z,r.w,r.d].every(Number.isFinite)&&r.w>0&&r.d>0&&Math.abs(r.x)<a.size.x/2+.5&&Math.abs(r.z)<a.size.z/2+.5);
   const f=a.anchors.front;assert.ok(f.x1>f.x0&&f.eave>2&&f.eave<a.size.y&&f.z<0,a.id+' front anchor');

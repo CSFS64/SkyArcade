@@ -93,7 +93,7 @@ export function mapReference(key){
 // Geometry is dequantised to float and merged per material; UVs are unpacked from [0,1] to metres / repeat;
 // the baked AO in the vertex colour is multiplied by toneFor(role) and, for untextured detail roles, by the
 // role's linear colour (so many small parts share one vertex-coloured material).
-// roleFor(role) → {material, color:[r,g,b]|null}. THREE and mergeGeometries are passed in (pure module).
+// roleFor(role) → {material, color:[r,g,b]|null, ao: share of the baked occlusion kept (default 1)}. THREE and mergeGeometries are passed in (pure module).
 export const KIT_UV_SPAN=64;
 export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
  const node=root?.getObjectByName(name),near=node?.getObjectByName(name+'-near'),far=node?.getObjectByName(name+'-far');
@@ -112,7 +112,7 @@ export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
     v.fromBufferAttribute(src.position,i).applyMatrix4(o.matrixWorld);p[i*3]=v.x;p[i*3+1]=v.y;p[i*3+2]=v.z;
     v.fromBufferAttribute(src.normal,i).applyMatrix3(nm).normalize();nn[i*3]=v.x;nn[i*3+1]=v.y;nn[i*3+2]=v.z;
     uv[i*2]=(src.uv.getX(i)-.5)*KIT_UV_SPAN/rep[0];uv[i*2+1]=(src.uv.getY(i)-.5)*KIT_UV_SPAN/rep[1];
-    const a=(src.color?src.color.getX(i):1)*t;c[i*3]=a*rgb[0];c[i*3+1]=a*rgb[1];c[i*3+2]=a*rgb[2];
+    const a=(src.color?1-(r.ao??1)*(1-src.color.getX(i)):1)*t;/* r.ao: share of the baked occlusion kept */c[i*3]=a*rgb[0];c[i*3+1]=a*rgb[1];c[i*3+2]=a*rgb[2];
    }
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p,3));g.setAttribute('normal',new THREE.BufferAttribute(nn,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(c,3));
    const index=o.geometry.index?Uint32Array.from(o.geometry.index.array):Uint32Array.from({length:n},(_,i)=>i);g.setIndex(new THREE.BufferAttribute(index,1));
@@ -143,14 +143,18 @@ export function kitColor(hex){return [(hex>>16)&255,(hex>>8)&255,hex&255].map(v=
 export const SCENE_PROFILE={walk:false};
 // Shared with countryside-props setNight: 0 by day, 1 at night (rooms light up).
 export const INTERIOR_NIGHT={value:0};
-const WEATHER_VS_PARS='varying vec3 vWeatherPos;varying float vWeatherY;\n';
+const WEATHER_VS_PARS='varying vec3 vWeatherPos;varying float vWeatherY;varying float vWeatherSeed;\n';
 const WEATHER_VS=`
  {vec4 wp=vec4(transformed,1.0);
  #ifdef USE_INSTANCING
   wp=instanceMatrix*wp;
  #endif
-  vWeatherPos=(modelMatrix*wp).xyz;vWeatherY=transformed.y;}`;
-const WEATHER_FS_PARS=`varying vec3 vWeatherPos;varying float vWeatherY;uniform float weatherStrength;uniform float weatherKind;
+  vWeatherPos=(modelMatrix*wp).xyz;vWeatherY=transformed.y;vWeatherSeed=0.0;
+ #ifdef USE_INSTANCING
+  vWeatherSeed=fract(dot(instanceMatrix[3].xz,vec2(.0731,.1173)));
+ #endif
+ }`;
+const WEATHER_FS_PARS=`varying vec3 vWeatherPos;varying float vWeatherY;varying float vWeatherSeed;uniform float weatherStrength;uniform float weatherKind;
 float wHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float wNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(wHash(i),wHash(i+vec2(1,0)),f.x),mix(wHash(i+vec2(0,1)),wHash(i+vec2(1,1)),f.x),f.y);}
 `;
@@ -159,8 +163,10 @@ const WEATHER_FS=`
   float blotch=wNoise(p.xz*.09+p.y*.05)*.6+wNoise(vec2(h*.37,p.y*.29))*.4;
   float amount;vec3 dirt;
   if(weatherKind<.5){ // walls: rain streaks, splash zone, stains; paint a little faded
-   float streak=wNoise(vec2(h*2.6,p.y*.16))*wNoise(vec2(h*.83+4.1,p.y*.055));
-   streak=smoothstep(.18,.62,streak);
+   // Streaks differ per building and are not evenly spaced (two incommensurate scales, warped).
+   float sd=vWeatherSeed*97.0,warp=wNoise(vec2(h*.31+sd,p.y*.07))*1.7;
+   float streak=wNoise(vec2(h*2.3+warp+sd,p.y*.16+sd*.3))*wNoise(vec2(h*.71+4.1+sd*.7,p.y*.055));
+   streak=smoothstep(.24,.66,streak)*(.55+.45*wNoise(vec2(h*.13+sd,3.7)));
    float splash=1.0-smoothstep(.05,1.25,vWeatherY);
    amount=streak*.30+splash*.40+(blotch-.5)*.34;
    dirt=vec3(.46,.42,.35)*luma*1.05;
@@ -181,7 +187,7 @@ export function weatherMaterial(m,{strength=1,kind=0}={}){
   shader.uniforms.weatherStrength={value:strength};shader.uniforms.weatherKind={value:kind};
   shader.vertexShader=WEATHER_VS_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>'+WEATHER_VS);
   shader.fragmentShader=WEATHER_FS_PARS+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>'+WEATHER_FS);};
- m.customProgramCacheKey=()=>key+'|weather-v1-'+kind+'-'+strength;
+ m.customProgramCacheKey=()=>key+'|weather-v2-'+kind+'-'+strength;
  return m;
 }
 // The Blender mesh has a separate connected surface for each opening. Bake

@@ -326,9 +326,9 @@ class House:
         if veranda: return
         # Concrete porch: landing at floor level, steps down to the ground, a pipe railing, a canopy.
         steps = max(1, round(y0 / .17)); rise = y0 / (steps + 0)
-        M.box('base', P(cu, -y0 / 2, .55), (1.7, y0, 1.1), yaw, skip=('-y',))
+        M.box('concrete', P(cu, -y0 / 2, .55), (1.7, y0, 1.1), yaw, skip=('-y',))
         for i in range(1, steps):
-            M.box('base', add(P(cu, -y0 + rise * (steps - i) / 2, 1.1 + .3 * i - .15), (0, 0, 0)), (1.3, rise * (steps - i), .3), yaw, skip=('-y',))
+            M.box('concrete', add(P(cu, -y0 + rise * (steps - i) / 2, 1.1 + .3 * i - .15), (0, 0, 0)), (1.3, rise * (steps - i), .3), yaw, skip=('-y',))
         d1 = 1.1 + .3 * (steps - 1)
         s.baseRects.append({'kind': 'porch', 'o': o, 'U': U, 'N': N, 'u': cu, 'd': d1 / 2, 'w': 1.7, 'dd': d1})
         rx = u1 + .25
@@ -439,7 +439,7 @@ class House:
         M.box('frame', (dx, y0 + 1.95, vz + vd / 2 + .02), (.98, .06, .09))
         steps = max(1, round(y0 / .17)); rise = y0 / steps
         for i in range(steps):
-            M.box('base', (dx, (y0 - rise * i) / 2, vz + vd / 2 + .2 + .3 * i), (1.2, y0 - rise * i, .4 + .0), skip=('-y',))
+            M.box('concrete', (dx, (y0 - rise * i) / 2, vz + vd / 2 + .2 + .3 * i), (1.2, y0 - rise * i, .4 + .0), skip=('-y',))
         s.baseRects.append({'x': dx, 'z': vz + vd / 2 + .2 + .15 * steps, 'w': 1.2, 'd': .3 * steps + .4})
         rt = min(top - .1, y0 + vh + .7)
         p0, p1 = (vx - vw / 2 - .25, y0 + vh + .02, vz + vd / 2 + .35), (vx + vw / 2 + .25, y0 + vh + .02, vz + vd / 2 + .35)
@@ -533,10 +533,25 @@ def weather(ob, spec):
         ca.data[i].color = (c, c, c, 1)
 
 
+def bevel_edges(ob, width=.015, min_len=.35, min_angle=60.):
+    """Weld the generated surfaces and put a small flat chamfer on real corners (wall corners, plinths,
+    reveals, steps, roof edges), so edges catch the light. Curved surfaces (log and pipe segments, domes)
+    and tiny parts (frame bars) are left alone."""
+    import bmesh
+    me = ob.data
+    bm = bmesh.new(); bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-4)
+    edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_length() > min_len and math.degrees(e.calc_face_angle(0)) > min_angle]
+    if edges:
+        bmesh.ops.bevel(bm, geom=edges, offset=width, offset_type='OFFSET', segments=1, profile=.5, affect='EDGES', clamp_overlap=True)
+    bm.to_mesh(me); bm.free(); me.update()
+
+
 def emit(name, M, F, rects, front, spec, ground):
     """Blender objects for one asset: bake, weather, centre on its bounds, record footprints and anchors."""
     import mathutils
     near, far = to_blender(M, name + '-near'), to_blender(F, name + '-far')
+    bevel_edges(near)
     for ob in (near, far):
         bake(ob, ground)
         weather(ob, spec)

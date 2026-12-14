@@ -111,7 +111,7 @@ export const AO_FRAGMENT = `
 export const CONTACT_FRAGMENT = `
  uniform sampler2D sceneColor;
  uniform sampler2D sceneDepth;
- uniform sampler2D aoTexture;
+ uniform sampler2D aoTexture;uniform float contactEnabled;
  uniform vec2 resolution;
  uniform mat4 inverseProjection;
  uniform float occlusionEnabled;
@@ -174,10 +174,12 @@ export const CONTACT_FRAGMENT = `
    }
    if(occlusionEnabled>.5&&depth<.999999){
      // Edge-aware 3x3 blur of the half-resolution AO (weights fall off with view-depth difference).
-     vec2 st=2.0/resolution;float zc=length(P),sum=0.0,wsum=0.0;
+     vec2 st=2.0/resolution;float zc=length(P),sum=0.0,sumC=0.0,wsum=0.0;
      for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j))*st;float dz=abs(length(viewPosition(screenUV+o,texture2D(sceneDepth,screenUV+o).r))-zc);
-       float w=exp(-dz*dz/(.0016*zc*zc+.01))*(i==0&&j==0?2.0:1.0);sum+=texture2D(aoTexture,screenUV+o).r*w;wsum+=w;}
+       float w=exp(-dz*dz/(.0016*zc*zc+.01))*(i==0&&j==0?2.0:1.0);vec4 a=texture2D(aoTexture,screenUV+o);sum+=a.r*w;sumC+=a.g*w;wsum+=w;}
      color*=sum/max(wsum,1e-4);
+     // First person: contact shadows toward the sun (green channel), on top of the occlusion.
+     if(contactEnabled>.5)color*=sumC/max(wsum,1e-4);
    }
    if(gradeEnabled>.5){
      if(gradeSharpness>0.001 || gradeSoftness>0.001){
@@ -232,7 +234,7 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
  const aoTarget=new THREE.WebGLRenderTarget(Math.max(1,size.x>>1),Math.max(1,size.y>>1),{type:THREE.UnsignedByteType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false});
  const aoUniforms={sceneDepth:{value:target.depthTexture},resolution:{value:new THREE.Vector2(Math.max(1,size.x>>1),Math.max(1,size.y>>1))},inverseProjection:{value:new THREE.Matrix4()},projection:{value:new THREE.Matrix4()}};
  const aoScene=new THREE.Scene(),aoQuad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:aoUniforms,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:AO_FRAGMENT}));aoQuad.frustumCulled=false;aoScene.add(aoQuad);
- const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},aoTexture:{value:aoTarget.texture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
+ const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},aoTexture:{value:aoTarget.texture},contactEnabled:{value:0},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
  Object.assign(uniforms,{gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0}});
  const material=new THREE.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,toneMapped:true,
   vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});

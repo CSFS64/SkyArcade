@@ -347,11 +347,11 @@ export function makeSettlementArt(surfaces={},kit=null){
   // Per-asset material instances, as for the procedural assets (thermal building frames are per material).
   const own=new Map(),local=m=>{if(!own.has(m)){const c=m.clone();c.userData={...m.userData};own.set(m,c);}return own.get(m);};
   const [wk,wc]=KIT_WALL[asset.id]||['plaster',0xd8d4c8],wall=mat(wk,wc,wk==='panel'?'plaster':wk),roof=mat('metalRoof',KIT_ROOF[asset.id]??0xa3a59e,'metalRoof'),eave=mat('wood',0x8a7b6c,'wood');
-  const tex={wall,roof,ridge:roof,base:plinth,concrete,bitumen,boards:wk==='wood'?wall:eave,fascia:eave,soffit:eave,chimney:mat('brick',0xb07a66,'brick'),glass,gold,steel};
+  const tex={wall,roof,ridge:roof,base:plinth,concrete:mat('panel',0xd6d1c6,'concrete'),bitumen,boards:wk==='wood'?wall:eave,fascia:eave,soffit:eave,chimney:mat('brick',0xb07a66,'brick'),glass,gold,steel};
   // First-person shading on the per-asset clones (no-ops in the flight view).
   const shade={wall:m=>weatherMaterial(m),roof:m=>weatherMaterial(m,{kind:1,strength:.8}),ridge:m=>weatherMaterial(m,{kind:1,strength:.8}),base:m=>weatherMaterial(m,{kind:2,strength:.7}),
    concrete:m=>weatherMaterial(m,{kind:2,strength:.7}),boards:m=>weatherMaterial(m,{strength:.7}),chimney:m=>weatherMaterial(m,{kind:2,strength:.8}),glass:m=>interiorGlass(m)};
-  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:(shade[role]||(m=>m))(local(tex[role]))}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:(shade[role]||(m=>m))(local(tex[role])),ao:role==='wall'?.35:role==='concrete'?.6:1}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
   if(!k)return null;
   return {id:asset.id,kit:true,scale:1,yaw:0,footprint:{x:asset.width,z:asset.depth},...k,anchors:k.anchors||ANCHORS[asset.id]};
  }

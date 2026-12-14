@@ -71,7 +71,7 @@ void main(){vec2 t=texel;vec3 s=texture2D(source,vUv).rgb*4.0+(texture2D(source,
  gl_FragColor=vec4(texture2D(base,vUv).rgb+s/16.0,1.0);}`;
 
 // Exposure, bloom, light sharpening, filmic tone mapping (renderer.toneMapping), vignette, output colour space.
-const FINAL_FS=`uniform sampler2D source;uniform sampler2D bloom;uniform sampler2D exposure;uniform vec2 texel;uniform float bloomStrength;uniform float sharpen;
+const FINAL_FS=`uniform sampler2D source;uniform sampler2D bloom;uniform sampler2D exposure;uniform vec2 texel;uniform float bloomStrength;uniform float sharpen;uniform vec2 grade;
 varying vec2 vUv;
 void main(){
  vec3 c=texture2D(source,vUv).rgb;
@@ -81,6 +81,8 @@ void main(){
  c=c*ex+texture2D(bloom,vUv).rgb*bloomStrength;
  gl_FragColor=vec4(c,1.0);
  #include <tonemapping_fragment>
+ {vec3 t=clamp(gl_FragColor.rgb,0.0,1.0);vec3 s=t*t*(3.0-2.0*t);gl_FragColor.rgb=mix(t,s,grade.x); // contrast
+  float l=dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));gl_FragColor.rgb=max(mix(vec3(l),gl_FragColor.rgb,grade.y),0.0);} // saturation
  vec2 xy=vUv*2.0-1.0;gl_FragColor.rgb*=1.0-.22*smoothstep(.5,1.9,dot(xy,xy));
  #include <colorspace_fragment>
 }`;
@@ -101,8 +103,27 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
  let aoPref=null;try{aoPref=localStorage.getItem('skyarcade.ao');}catch{}
  const aoOn=opts.get('ao')==='0'?0:opts.get('ao')==='1'?1:aoPref==='0'?0:1,taaOn=opts.get('taa')!=='0',bloomOn=opts.get('bloom')!=='0';
  const aoU={sceneDepth:{value:scene0.depthTexture},resolution:{value:new THREE.Vector2()},inverseProjection:{value:new THREE.Matrix4()},projection:{value:new THREE.Matrix4()}};
- const aoMat=new THREE.ShaderMaterial({uniforms:aoU,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:AO_FRAGMENT});
- const compU={sceneColor:{value:scene0.texture},sceneDepth:{value:scene0.depthTexture},aoTexture:{value:ao.texture},resolution:{value:new THREE.Vector2()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},bounceEnabled:{value:opts.get('gi')==='0'?0:1},
+ // Contact shadows: from each pixel a short ray toward the sun through the depth buffer (10 steps, 0.25–1.4 m);
+ // a hit darkens the sunlit result a little. Written to the AO target's green channel.
+ Object.assign(aoU,{sunView:{value:new THREE.Vector3(0,1,0)},sunDirect:{value:0}});
+ const CONTACT_AO=('uniform vec3 sunView;uniform float sunDirect;\n'+AO_FRAGMENT).replace('gl_FragColor=vec4(ao,ao,ao,1.0);',`
+   float contact=1.0;
+   if(sunDirect>.01&&range<80.0&&dot(N,sunView)>-.05){
+    float len=clamp(.035*range,.25,1.4),hit=0.0;
+    for(int i=1;i<=10;i++){
+     float t=(float(i)-noise)/10.0*len;vec3 S=P+sunView*t+N*(.01+range*.0012);
+     vec4 c=projection*vec4(S,1.0);vec2 uv=c.xy/c.w*.5+.5;
+     if(uv.x<=0.0||uv.y<=0.0||uv.x>=1.0||uv.y>=1.0)break;
+     float d=texture2D(sceneDepth,uv).r;if(d>=.999999)continue;
+     float dz=viewPosition(uv,d).z-S.z;
+     if(dz>.015+range*.004&&dz<.65){hit=1.0;break;}
+    }
+    contact=1.0-.5*hit*sunDirect*(1.0-smoothstep(50.0,80.0,range));
+   }
+   gl_FragColor=vec4(ao,contact,ao,1.0);`);
+ if(!CONTACT_AO.includes('float contact'))throw Error('AO shader changed: contact shadows not attached');
+ const aoMat=new THREE.ShaderMaterial({uniforms:aoU,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_AO});
+ const compU={sceneColor:{value:scene0.texture},sceneDepth:{value:scene0.depthTexture},aoTexture:{value:ao.texture},resolution:{value:new THREE.Vector2()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},contactEnabled:{value:opts.get('contact')==='0'?0:1},bounceEnabled:{value:opts.get('gi')==='0'?0:1},
   gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0}};
  const compMat=new THREE.ShaderMaterial({uniforms:compU,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
  const expoU={source:{value:comp.texture},previous:{value:expo[1].texture},blend:{value:.05},key:{value:.25},range:{value:new THREE.Vector2(.75,1.7)}},expoMat=shader(EXPOSURE_FS,expoU);
@@ -111,7 +132,7 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
  const downU={source:{value:null},texel:{value:new THREE.Vector2()}},downMat=shader(DOWN_FS,downU);
  const upU={source:{value:null},base:{value:null},texel:{value:new THREE.Vector2()}},upMat=shader(UP_FS,upU);
  const black=new THREE.DataTexture(new Uint8Array([0,0,0,255]),1,1);black.needsUpdate=true;
- const finalU={source:{value:null},bloom:{value:black},exposure:{value:expo[0].texture},texel:{value:new THREE.Vector2()},bloomStrength:{value:bloomOn?.06:0},sharpen:{value:taaOn?.22:0}},finalMat=shader(FINAL_FS,finalU,true);
+ const finalU={source:{value:null},bloom:{value:black},exposure:{value:expo[0].texture},texel:{value:new THREE.Vector2()},bloomStrength:{value:bloomOn?.06:0},sharpen:{value:taaOn?.22:0},grade:{value:new THREE.Vector2(opts.get('grade')==='0'?0:.18,opts.get('grade')==='0'?1:1.08)}},finalMat=shader(FINAL_FS,finalU,true);
 
  function resize(w,h){
   for(const t of [scene0,comp,...hist])t.setSize(w,h);ao.setSize(Math.max(1,w>>1),Math.max(1,h>>1));
@@ -124,11 +145,12 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
  const halton=(i,b)=>{let f=1,r=0;while(i>0){f/=b;r+=f*(i%b);i=Math.floor(i/b);}return r;};
  const jitter=Array.from({length:8},(_,i)=>[halton(i+1,2)-.5,halton(i+1,3)-.5]);
  const viewProj=new THREE.Matrix4(),prevViewProj=new THREE.Matrix4(),invViewProj=new THREE.Matrix4();
- let frame=0,flip=0,lastNow=0;
+ let frame=0,flip=0,lastNow=0;const sunWorld=new THREE.Vector3(0,1,0);
  return {
   get occlusion(){return !!compU.occlusionEnabled.value;},
   setOcclusion(on){compU.occlusionEnabled.value=on?1:0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},
   resetHistory(){taaU.historyValid.value=0;},
+  setSun(dirWorld,direct){aoU.sunDirect.value=direct;sunWorld.copy(dirWorld);},
   render(scene,camera,now=performance.now()){
    renderer.getDrawingBufferSize(size);const w=size.x,h=size.y;
    if(scene0.width!==w||scene0.height!==h)resize(w,h);
@@ -140,6 +162,7 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
    if(taaOn){pm.elements[8]+=j[0]*2/w;pm.elements[9]+=j[1]*2/h;camera.projectionMatrixInverse.copy(pm).invert();}
    try{
     renderer.setRenderTarget(scene0);timed('scenePass',()=>renderer.render(scene,camera));
+    aoU.sunView.value.copy(sunWorld).transformDirection(camera.matrixWorldInverse);
     if(compU.occlusionEnabled.value){aoU.resolution.value.set(ao.width,ao.height);aoU.inverseProjection.value.copy(camera.projectionMatrixInverse);aoU.projection.value.copy(camera.projectionMatrix);pass(aoMat,ao,'aoPass');}
     compU.resolution.value.set(w,h);compU.inverseProjection.value.copy(camera.projectionMatrixInverse);pass(compMat,comp,'compositePass');
     invViewProj.multiplyMatrices(pm,camera.matrixWorldInverse).invert();
