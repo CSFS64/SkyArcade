@@ -32,7 +32,22 @@ test('walk pipeline retains effects and rejects invalid history',()=>{
 
 test('thin geometry is multisampled before temporal resolve, with valid depth resolve',()=>{
  const w=read('walk-output.mjs'),l=read('visual-lighting.mjs'),v=read('visit.mjs');
- for(const s of ['gl.RGBA16F','gl.DEPTH_COMPONENT24','colourSamples.includes(n)&&depthSamples.includes(n)','depthBuffer:true,samples,resolveDepthBuffer:true','frame%jitter.length','cameraStill','depthMismatch&&cameraStill<.5','outside>.04','stableEdge','sharpen*detail'])assert.ok(w.includes(s),s);
+ for(const s of ['gl.RGBA16F','gl.DEPTH_COMPONENT24','colourSamples.includes(n)&&depthSamples.includes(n)','depthBuffer:true,samples,resolveDepthBuffer:true','frame%jitter.length','cameraStill','if(cameraStill<.5)','outside>.04','stableEdge','sharpen*detail'])assert.ok(w.includes(s),s);
  assert.ok(l.includes('walk&&coverageSamples>0&&m.alphaTest>0&&!m.transparent'));
  assert.ok(v.includes('lighting.setCoverageSamples(output.samples??0)'));
+});
+
+test('walking sky has no world-space radius and joins periodic texture seams',()=>{
+ const s=read('walk-sky.mjs');
+ assert.ok(s.includes('gl_Position=vec4(position.xy,1.0,1.0)'));
+ assert.ok(s.includes('transpose(mat3(viewMatrix))'));
+ assert.ok(s.includes('skyInverseProjection.value.copy(camera.projectionMatrixInverse)'));
+ assert.ok(s.includes('textureGrad'));assert.ok(s.includes('dx.x-=floor(dx.x+.5)'));
+ assert.ok(s.includes('scene.background.copy(scene.fog.color)'));
+ assert.ok(!s.includes('SphereGeometry'));
+});
+test('moving edges use depth-tested bilinear support and bounded spatial fallback',()=>{
+ const w=read('walk-output.mjs');
+ for(const s of ['matched/support','abs(tap.a-prev.w)','smoothstep(.06,.5,support)','movingEdge','targetJitter','jitterScale','pm.elements[8]-=jx'])assert.ok(w.includes(s),s);
+ assert.ok(!w.includes('if(depthMismatch&&cameraStill<.5){gl_FragColor=fresh;return;}'));
 });

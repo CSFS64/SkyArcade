@@ -55,9 +55,8 @@ void main(){
  float previousDepth=texture2D(history,historyPixel).a;
  bool depthMismatch=(sky&&previousDepth>0.0)||(!sky&&(previousDepth<=0.0||
     abs(previousDepth-prev.w)>max(.075,prev.w*.018)));
- // A moving camera must never reuse a newly exposed surface. A stationary
- // camera, however, may sample either side of a subpixel edge as jitter changes.
- if(depthMismatch&&cameraStill<.5){gl_FragColor=fresh;return;}
+ // A nearest depth mismatch can be a coverage change at a fine moving edge.
+ // Validate the four actual bilinear history taps before accepting any history.
  vec3 m1=vec3(0.),m2=vec3(0.),lo=vec3(1e5),hi=vec3(-1e5);
  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
   vec2 o=vec2(float(x),float(y))*texel;
@@ -68,6 +67,23 @@ void main(){
  vec3 h=toYCoCg(tonemap(texture2D(history,puv).rgb));
  vec3 cc=toYCoCg(c);
  float motion=length((vUv-puv)/texel);
+ // Depth-aware bilinear history reconstruction for camera motion. Each tap
+ // uses its own depth; mixed foreground/background taps cannot drag a trail.
+ vec2 hp=puv/texel-.5,base=floor(hp),f=fract(hp);
+ vec3 matched=vec3(0.);float support=0.0;
+ if(cameraStill<.5){
+  for(int y=0;y<=1;y++)for(int x=0;x<=1;x++){
+   vec2 ij=vec2(float(x),float(y));
+   vec2 uv=(base+ij+.5)*texel;
+   vec2 weight=mix(1.0-f,f,ij);
+   float bw=weight.x*weight.y;
+   if(any(lessThan(uv,texel*.5))||any(greaterThan(uv,1.0-texel*.5)))continue;
+   vec4 tap=texture2D(history,uv);
+   bool valid=sky?tap.a<=0.0:(tap.a>0.0&&abs(tap.a-prev.w)<=max(.075,prev.w*.018));
+   if(valid){matched+=toYCoCg(tonemap(tap.rgb))*bw;support+=bw;}
+  }
+  if(support>.001)h=matched/support;
+ }
  float contrast=length((hi-lo)*vec3(1.0,.7,.7));
  float edge=smoothstep(.025,.13,contrast);
  // Preserve accumulated coverage at stationary silhouettes instead of treating
@@ -76,16 +92,30 @@ void main(){
  vec3 bounded=clamp(h,lo,hi);
  float outside=length((h-bounded)*vec3(1.0,.7,.7));
  float change=length((h-cc)*vec3(1.0,.7,.7));
- float stableEdge=cameraStill*edge*(1.0-smoothstep(.08,.6,motion));
+ // With validated taps, keep moving edge coverage without trusting stale
+ // disocclusions. Fade confidence for large screen-space motion.
+ float movingEdge=(1.0-cameraStill)*edge*smoothstep(.12,.70,support)*(1.0-smoothstep(2.0,16.0,motion));
+ float stableEdge=max(cameraStill*edge*(1.0-smoothstep(.08,.6,motion)),movingEdge*.85);
  float reactive=smoothstep(.025,.16,mix(change,outside,stableEdge));
  vec3 lower=mix(max(lo,mean-1.25*sigma),lo,stableEdge);
  vec3 upper=mix(min(hi,mean+1.25*sigma),hi,stableEdge);
  h=clamp(h,lower,upper);
  float a=mix(.88,.24,smoothstep(.25,12.0,motion));
  a=mix(a,.94,stableEdge)*(1.0-.9*reactive);
- if(depthMismatch){
-  // Coverage changes only qualify when local colours still support the history.
-  // Limit history on depth changes so moving objects cannot leave long trails.
+ if(cameraStill<.5){
+  a*=smoothstep(.06,.5,support);
+  // When history is unavailable, apply a bounded spatial coverage filter
+  // only to high-contrast moving edges, never blur the whole scene.
+  if(support<.5){
+   vec3 e=tonemap(texture2D(current,vUv+vec2(texel.x,0.)).rgb);
+   vec3 west=tonemap(texture2D(current,vUv-vec2(texel.x,0.)).rgb);
+   vec3 n=tonemap(texture2D(current,vUv+vec2(0.,texel.y)).rgb);
+   vec3 south=tonemap(texture2D(current,vUv-vec2(0.,texel.y)).rgb);
+   float gx=length(e-west),gy=length(n-south);
+   vec3 across=gx>gy?(e+west)*.5:(n+south)*.5;
+   c=mix(c,across,.22*edge*(1.0-smoothstep(.05,.5,support)));
+  }
+ }else if(depthMismatch){
   if(stableEdge<.1||outside>.04){gl_FragColor=fresh;return;}
   a=min(a,.80*stableEdge);
  }
@@ -194,13 +224,13 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
  const halton=(i,b)=>{let f=1,r=0;while(i>0){f/=b;r+=f*(i%b);i=Math.floor(i/b);}return r;};
  const jitter=Array.from({length:16},(_,i)=>[halton(i+1,2)-.5,halton(i+1,3)-.5]);
  const viewProj=new THREE.Matrix4(),prevViewProj=new THREE.Matrix4(),stableProjection=new THREE.Matrix4(),jitteredInverse=new THREE.Matrix4();
- let frame=0,flip=0,lastNow=0;const sunWorld=new THREE.Vector3(0,1,0);
+ let frame=0,flip=0,lastNow=0,jitterScale=1;const sunWorld=new THREE.Vector3(0,1,0);
  const priorPosition=new THREE.Vector3(),priorRotation=new THREE.Quaternion();
  return {
   get samples(){return samples;},
   get occlusion(){return !!compU.occlusionEnabled.value;},
   setOcclusion(on){compU.occlusionEnabled.value=on?1:0;taaU.historyValid.value=0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},
-  resetHistory(){taaU.historyValid.value=0;frame=0;lastNow=0;},
+  resetHistory(){taaU.historyValid.value=0;frame=0;lastNow=0;jitterScale=1;},
   setSun(dirWorld,direct){aoU.sunDirect.value=direct;sunWorld.copy(dirWorld);},
   render(scene,camera,now=performance.now()){
    renderer.getDrawingBufferSize(size);const w=size.x,h=size.y;
@@ -211,15 +241,19 @@ export function makeWalkOutput(renderer,timed=(name,fn)=>fn()){
    stableProjection.copy(camera.projectionMatrix);
    viewProj.multiplyMatrices(stableProjection,camera.matrixWorldInverse);
    taaU.cameraStill.value=taaU.historyValid.value&&priorPosition.distanceToSquared(camera.position)<1e-6&&Math.abs(priorRotation.dot(camera.quaternion))>1-1e-8?1:0;
-   const j=jitter[frame%jitter.length],pm=camera.projectionMatrix;
-   if(taaOn){pm.elements[8]+=j[0]*2/w;pm.elements[9]+=j[1]*2/h;camera.projectionMatrixInverse.copy(pm).invert();}
+   // Hardware multisampling already provides spatial coverage. Reduce the
+   // projection jitter smoothly during motion to avoid crawling thin edges.
+   const targetJitter=taaU.cameraStill.value||samples===0?1:.35;
+   jitterScale+= (targetJitter-jitterScale)*Math.min(1,dt*18);
+   const j=jitter[frame%jitter.length],jx=j[0]*jitterScale*2/w,jy=j[1]*jitterScale*2/h,pm=camera.projectionMatrix;
+   if(taaOn){pm.elements[8]+=jx;pm.elements[9]+=jy;camera.projectionMatrixInverse.copy(pm).invert();}
    try{
     renderer.setRenderTarget(scene0);timed('scenePass',()=>renderer.render(scene,camera));
     aoU.sunView.value.copy(sunWorld).transformDirection(camera.matrixWorldInverse);
     if(compU.occlusionEnabled.value){aoU.resolution.value.set(ao.width,ao.height);aoU.inverseProjection.value.copy(camera.projectionMatrixInverse);aoU.projection.value.copy(camera.projectionMatrix);pass(aoMat,ao,'aoPass');}
     compU.resolution.value.set(w,h);compU.inverseProjection.value.copy(camera.projectionMatrixInverse);pass(compMat,comp,'compositePass');
     jitteredInverse.copy(camera.projectionMatrixInverse);
-   }finally{if(taaOn){pm.elements[8]-=j[0]*2/w;pm.elements[9]-=j[1]*2/h;camera.projectionMatrixInverse.copy(pm).invert();}}
+   }finally{if(taaOn){pm.elements[8]-=jx;pm.elements[9]-=jy;camera.projectionMatrixInverse.copy(pm).invert();}}
    // Eye adaptation (a few seconds to adjust, faster when it gets brighter).
    expoU.previous.value=expo[1].texture;expoU.blend.value=1-Math.exp(-dt*1.2);pass(expoMat,expo[0],'exposure');
    brightU.exposure.value=finalU.exposure.value=expo[0].texture;
