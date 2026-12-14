@@ -10,7 +10,14 @@ function std(color,thermal,extra={}){const m=new THREE.MeshStandardMaterial({col
 let prototype;
 export function loadAircraft(){
  return prototype??=new GLTFLoader().loadAsync('/assets/models/aircraft/aircraft.glb').then(({scene})=>{
-  if(!scene.getObjectByName('Rotor'))throw Error('Aircraft has no rotor');
+  const rotor=scene.getObjectByName('Rotor');
+  if(!rotor)throw Error('Aircraft has no rotor');
+  // Derive the optical mount from the unposed visual asset once. Three.js forward is -Z.
+  // Use the propeller shaft's centre and a point 2 cm ahead of the foremost surface.
+  scene.updateMatrixWorld(true);
+  const bounds=new THREE.Box3().setFromObject(scene,true),shaft=rotor.getWorldPosition(new THREE.Vector3());
+  if(bounds.isEmpty()||![shaft.x,shaft.y,bounds.min.z].every(Number.isFinite))throw Error('Invalid aircraft camera mount');
+  scene.userData.fpvMount=[shaft.x,shaft.y,bounds.min.z-.02];
   scene.traverse(o=>{
    if(!o.isMesh)return;
    o.castShadow=o.receiveShadow=true;
@@ -22,15 +29,16 @@ export function loadAircraft(){
 
 export function makeAircraftAvatar(){
  const object=new THREE.Group();
- let rotor,rate=0,disposed=false;
+ let rotor,rate=0,disposed=false,fpvMount=null;
  const ready=loadAircraft().then(source=>{
   if(disposed)return;
+  fpvMount=Object.freeze([...source.userData.fpvMount]);
   const model=source.clone();
   rotor=model.getObjectByName('Rotor');
   object.add(model);
  });
  ready.catch(e=>console.error('Aircraft asset:',e));
- return {object,ready,dispose(){disposed=true;object.clear();},
+ return {object,ready,get fpvMount(){return fpvMount;},dispose(){disposed=true;object.clear();},
   update(dt,speed,power=0){
    // Visual throttle response only. Smooth changes and coast down when power is cut.
    const target=32*Math.sqrt(THREE.MathUtils.clamp(power,0,1));
