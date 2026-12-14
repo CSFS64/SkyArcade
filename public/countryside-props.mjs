@@ -1,3 +1,5 @@
+import {makeClaims,circle} from './placement.mjs';
+import {STREET_LIMITS,streetFixtures} from './street-art.mjs';
 import {windMaterial} from './wind.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
@@ -10,7 +12,7 @@ import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
 import {makeProxyBuffers,appendProxy,boundsProxy} from './building-proxy.mjs';
-import {villageLife,houseLinks,LIFE_TILES} from './village-life.mjs';
+import {villageLife,houseLinks,LIFE_TILES,populateYard} from './village-life.mjs';
 import {picketPixels,chainPixels,leafyPixels,cornPixels,slabPixels,paverPixels} from './life-textures.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
@@ -79,7 +81,8 @@ export async function loadBuildingArt(renderer){
 }
 // Optional licensed props never replace required building meshes.
 // Parked cars reuse the civilian vehicle models already loaded by the traffic (see setParkedArt).
-export const PARKED_CARS=Object.freeze(['lada-2107','lada-2107','trinity-03','gray-station-wagon','realistic-modern-car','compact-cargo-van']);
+import {PARKED_CARS} from './vehicle-art.mjs';
+export {PARKED_CARS};
 export async function loadYardArt(){
  const loader=new GLTFLoader(),out=[];let shrubFallback=null;
  for(const a of YARD_ART){
@@ -108,6 +111,16 @@ export async function loadYardArt(){
   const low=out.find(a=>a.id==='shrub_02');
   if(low){out.unshift({...shrubFallback,parts:low.parts,scale:low.scale*shrubFallback.height/low.height});console.info('Yard art fallback: shrub_01 uses shrub_02 geometry at its own height');}
   else console.warn('Optional yard art: shrub_01 over budget and shrub_02 unavailable');
+ }
+ if(SCENE_PROFILE.walk){
+  const {scene}=await loader.loadAsync('/assets/models/village-kit/street.glb');
+  scene.updateMatrixWorld(true);
+  for(const id of Object.keys(STREET_LIMITS)){
+   const part=scene.getObjectByName(id);
+   if(!part?.isMesh)throw Error('Missing street mesh '+id);
+   part.material.map.anisotropy=8;
+   out.push({id,kind:'street',scale:1,parts:[{geometry:part.geometry,material:part.material,matrix:part.matrixWorld.clone()}]});
+  }
  }
  return out;
 }
@@ -234,11 +247,21 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   for(let i=0;i<items.length;i++){const a=items[i];dummy.position.set(a.x,a.y,a.z);dummy.rotation.set(0,a.angle,0);dummy.scale.set(a.w,a.h,a.d);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);mesh.setColorAt(i,trimColor(a.color));}
   mesh.computeBoundingSphere();mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
  }
- const decorations=new Map();
- // Near-camera detail from per-tile points [x,y,z,rotation,scale,type]: weeds within ~40 m and parked
+ const decorations=new Map(),buildingLODs=new Map(),walkTiles=new Map();
+ function blocksWalk(x,z,r){
+  const k=Math.floor(x/world.tileSize)+','+Math.floor(z/world.tileSize);
+  return !!walkTiles.get(k)?.hit(circle(x,z,r),['solid']);
+ }
+ // Near-camera detail from per-tile points [x,y,z,rotation,scale,type]: weeds within 28 m and parked
  // cars within ~170 m (both far too many triangles to place on every near tile).
- const NEAR=[{ids:['nettle_plant','weed_plant_02','dandelion_01','shrub_04'],caps:[160,320,320,40],range:42,shadow:false},
+ const NEAR=[{ids:['nettle_plant','weed_plant_02','dandelion_01','shrub_04'],caps:[32,48,48,6],range:28,shadow:false},
   {ids:PARKED_CARS.map(id=>'parked-'+id),caps:PARKED_CARS.map(()=>10),range:170,shadow:true}];
+ // The detailed yard models travel with the camera. Never draw them on every distant lot.
+ const yardIds=yardArt.filter(a=>!['street','weed'].includes(a.kind)).map(a=>a.id);
+ const streetIds=SCENE_PROFILE.walk?Object.keys(STREET_LIMITS):[];
+ const YARDS=NEAR.push({ids:yardIds,caps:yardIds.map(()=>12),range:62,shadow:true})-1;
+ const STREET=NEAR.push({ids:streetIds,caps:streetIds.map(id=>STREET_LIMITS[id][0]),
+  ranges:streetIds.map(id=>STREET_LIMITS[id][1]),range:155,shadow:true})-1;
  const tileNear=NEAR.map(()=>new Map()),nearMatrix=new THREE.Matrix4(),nearPos=new THREE.Vector3(),nearQuat=new THREE.Quaternion(),nearScale=new THREE.Vector3(),nearUp=new THREE.Vector3(0,1,0);
  let nearSets=null,nearAt=null,nearTime=-Infinity,nearDirty=false;
  const tiltF=new THREE.Vector3(),tiltR=new THREE.Vector3(),tiltU=new THREE.Vector3(),tiltM=new THREE.Matrix4(),tiltQ=new THREE.Quaternion();
@@ -287,9 +310,10 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   const p=camera.position;if(!nearDirty&&nearAt&&seconds-nearTime<.4&&Math.hypot(p.x-nearAt.x,p.z-nearAt.z)<3)return;
   if(!nearSets)makeNearSets();nearAt={x:p.x,z:p.z};nearTime=seconds;nearDirty=false;
   const high=p.y-nearGroundHeight(world,p.x,p.z)>60;
+  for(const updates of buildingLODs.values())for(const update of updates)update(p);
   updateGardens(p,high);
   for(let n=0;n<NEAR.length;n++){const cfg=NEAR[n],sets=nearSets[n],picks=cfg.ids.map(()=>[]),r2=cfg.range*cfg.range;
-   if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2)picks[arr[i+5]]?.push(d,i,arr);}
+   if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2&&(!cfg.ranges||d<cfg.ranges[arr[i+5]]**2))picks[arr[i+5]]?.push(d,i,arr);}
    for(let t=0;t<cfg.ids.length;t++){const set=sets[t];if(!set)continue;const list=picks[t],count=Math.min(list.length/3,cfg.caps[t]),order=Array.from({length:list.length/3},(_,k)=>k);
     if(order.length>count)order.sort((a,b)=>list[a*3]-list[b*3]);
     for(let k=0;k<count;k++){const j=order[k]*3,arr=list[j+2],i=list[j+1];nearPos.set(arr[i],arr[i+1],arr[i+2]);nearQuat.setFromAxisAngle(nearUp,arr[i+3]+(set.asset.yaw||0));
@@ -299,12 +323,13 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
       tiltF.set(fx*2*hl,(fl+fr-bl-br)/2,fz*2*hl).normalize();tiltR.set(rx*2*hw,(fr+br-fl-bl)/2,rz*2*hw).normalize();tiltU.crossVectors(tiltF,tiltR).normalize();tiltR.crossVectors(tiltU,tiltF).normalize();
       nearQuat.setFromRotationMatrix(tiltM.makeBasis(tiltR,tiltU,tiltF)).multiply(tiltQ.setFromAxisAngle(nearUp,set.asset.yaw||0));nearPos.y=(fl+fr+bl+br)/4+.02;}nearScale.setScalar(set.asset.scale*arr[i+4]);nearMatrix.compose(nearPos,nearQuat,nearScale);
      for(let m=0;m<set.meshes.length;m++)set.meshes[m].setMatrixAt(k,dummy.matrix.multiplyMatrices(nearMatrix,set.asset.parts[m].matrix));}
-    for(const m of set.meshes){m.count=count;m.instanceMatrix.needsUpdate=true;}
+    for(const m of set.meshes){m.count=count;m.visible=count>0;m.instanceMatrix.needsUpdate=true;
+     if(count&&n>=YARDS){m.frustumCulled=true;m.computeBoundingSphere();}}
    }
   }
  }
- function drop(key){decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {drop,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ function drop(key){walkTiles.delete(key);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ return {drop,blocksWalk,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
@@ -346,6 +371,17 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
      for(const x of mesh.vertices)skirts.vertices.push(x);for(const x of mesh.uv)skirts.uv.push(x);for(const i of mesh.indices)skirts.indices.push(i+offset);}
    }else if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});
   }
+  if(t.lod===0&&streetIds.length){
+   const fixtures=[];
+   for(const [home,{asset,y}] of placed){
+    const c=Math.cos(home.angle),s=Math.sin(home.angle);
+    const random=i=>hash(Math.round(home.x),Math.round(home.z),world.seed+730+i);
+    for(const f of streetFixtures(asset,random)){
+     fixtures.push(home.x+c*f.x+s*f.z,y+f.y,home.z-s*f.x+c*f.z,home.angle,f.scale,streetIds.indexOf(f.id));
+    }
+   }
+   if(fixtures.length){tileNear[STREET].set(key,new Float32Array(fixtures));nearDirty=true;}
+  }
   if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
   const combined=new THREE.Matrix4(),tint=new THREE.Color();
   for(const [asset,homes] of models){
@@ -358,16 +394,49 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     const plank=wall&&hash(Math.round(a.x),Math.round(a.z),world.seed+613)<.75?wall.map(c=>c*2.3):null;
     return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint,wall,roof,plank};
    });
-   for(const part of t.lod===0?asset.parts:asset.lodParts){
-    const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length),role=String(part.material.userData.thermalRole||'');
-    // Plank walls are usually painted too: the dark wood texture needs a stronger multiplier.
-    const paintKey=part.material.userData.noPaint?null:role==='plaster'?'wall':role==='wood'&&asset.id.startsWith('original-')&&part.material.map?'plank':/metalRoof/.test(role)&&!/dome|steel/.test(role)?'roof':null;
-    for(let i=0;i<transforms.length;i++){
-     const a=transforms[i],paint=paintKey&&a[paintKey];mesh.setMatrixAt(i,combined.multiplyMatrices(a.matrix,part.matrix));
-     if(paint)tint.setRGB(paint[0]*a.tint,paint[1]*a.tint,paint[2]*a.tint);else tint.setScalar(a.tint);mesh.setColorAt(i,tint);
-    }
-    mesh.computeBoundingSphere();mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;group.add(mesh);
+   // Split the existing instance batch by walking distance. Refill only
+   // when a building crosses a boundary, keeping each house in exactly one LOD.
+   function batchParts(parts){
+    const batches=parts.map(part=>{
+     const mesh=new THREE.InstancedMesh(part.geometry,part.material,homes.length);
+     const role=String(part.material.userData.thermalRole||'');
+     const paintKey=part.material.userData.noPaint?null:role==='plaster'?'wall':
+      role==='wood'&&authored&&part.material.map?'plank':/metalRoof/.test(role)&&!/dome|steel/.test(role)?'roof':null;
+     mesh.castShadow=t.lod<=1;mesh.receiveShadow=true;mesh.visible=false;group.add(mesh);
+     return {mesh,part,paintKey};
+    });
+    return list=>{
+     for(const {mesh,part,paintKey} of batches){
+      mesh.visible=list.length>0;mesh.count=list.length;
+      if(!mesh.visible)continue;
+      for(let i=0;i<list.length;i++){
+       const a=list[i],paint=paintKey&&a[paintKey];
+       mesh.setMatrixAt(i,combined.multiplyMatrices(a.matrix,part.matrix));
+       if(paint)tint.setRGB(paint[0]*a.tint,paint[1]*a.tint,paint[2]*a.tint);
+       else tint.setScalar(a.tint);
+       mesh.setColorAt(i,tint);
+      }
+      mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;mesh.computeBoundingSphere();
+     }
+    };
    }
+   if(!SCENE_PROFILE.walk||t.lod!==0||!asset.kit){
+    batchParts(t.lod===0?asset.parts:asset.lodParts)(transforms);
+    continue;
+   }
+   const near=batchParts(asset.parts),far=batchParts(asset.lodParts);
+   const range=asset.id.startsWith('sa-')?185:120;
+   if(!buildingLODs.has(key))buildingLODs.set(key,[]);
+   buildingLODs.get(key).push(p=>{
+    let changed=false;
+    for(let i=0;i<homes.length;i++){
+     const h=homes[i],a=transforms[i],limit=range+(a.near?12:0);
+     const close=(p.x-h.x)**2+(p.z-h.z)**2<limit*limit;
+     if(a.near!==close){a.near=close;changed=true;}
+    }
+    if(changed){near(transforms.filter(a=>a.near));far(transforms.filter(a=>!a.near));}
+   });
+   nearDirty=true;
   }
   // Small details (driveways, fences, yard props) are built on a later frame: decorate(key).
   const decorate=(prepared=null)=>{
@@ -381,7 +450,12 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    }
   flushRibbons(group,drive);
   // Fences, gates, poles, wires, gas pipes, wells, woodpiles (village-life.mjs), merged per material.
-  const life=prepared||villageLife(world,v);
+  const life=prepared||villageLife(world,v,{walk:SCENE_PROFILE.walk});
+  if(life.obstacles?.length){
+   const solid=makeClaims(5);
+   for(const shape of life.obstacles)solid.add('solid',shape);
+   walkTiles.set(key,solid);
+  }
   if(life.weeds?.length){tileNear[0].set(key,life.weeds);nearDirty=true;}
   {const cars=life.props.filter(p=>p.kind==='car');if(cars.length){const arr=new Float32Array(cars.length*6);cars.forEach((c,i)=>arr.set([c.x,c.y,c.z,c.angle,1,Math.min(PARKED_CARS.length-1,Math.floor(c.r*PARKED_CARS.length))],i*6));tileNear[1].set(key,arr);nearDirty=true;}}
   for(const [k,b] of Object.entries(life.batches)){
@@ -412,33 +486,14 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   // Decorative front-garden plants, seating, containers and planters. 
   // Keep these small details near the camera; no additional gameplay data.
   if(yardArt.length){
-   const addProp=(kind,u,w,seed)=>{
-    const pool=yardArt.filter(a=>a.kind===kind);if(!pool.length)return;
-    const a=pool[Math.min(pool.length-1,Math.floor(seed*pool.length))],q=v.point(u,w);
-    const list=yard.get(a)||[];list.push({...q,y:nearGroundHeight(world,q.x,q.z)-.035,angle:-v.angle+seed*Math.PI*2,scale:a.scale*(.85+.22*seed)});yard.set(a,list);
-   };
-   for(const lot of v.lots){
-    if(!isHomestead(lot.kind))continue;
-    const r=lot.style,side=lot.side,off=lot.width*.34,front=lot.front+side*((lot.fence??0)+Math.max(.8,(lot.setback-(lot.fence??0))*.45));
-    if(r>.16)addProp('plant',lot.u-off,front,r);
-    if(r>.60)addProp('plant',lot.u+off,front,1-r);
-    if(r>.35&&r<.8)addProp('planter',lot.u+off,front,r);
-    if(r>.83)addProp('seat',lot.u+off,front,r);
-    if(r<.25)addProp('container',lot.u-off,lot.v+side*lot.depth*.26,r);
-   }
-   // Yard life placed by village-life: benches at the gates, barrels, gas cylinders, chairs, tables, bins, ladders.
-   for(const p of life.props){
-    if(p.kind==='car')continue;
-    const pool=yardArt.filter(a=>a.kind===p.kind);if(!pool.length)continue;
-    const a=pool[Math.min(pool.length-1,Math.floor(p.r*pool.length))],list=yard.get(a)||[];
-    list.push({x:p.x,y:p.y-.02,z:p.z,angle:p.angle,scale:a.scale*(.94+.12*p.r)});yard.set(a,list);
-   }
-   for(const [asset,items] of yard)for(const part of asset.parts){
-    const mesh=new THREE.InstancedMesh(part.geometry,part.material,items.length);
-    for(let i=0;i<items.length;i++){const p=items[i];dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.angle,0);dummy.scale.setScalar(p.scale);dummy.updateMatrix();mesh.setMatrixAt(i,new THREE.Matrix4().multiplyMatrices(dummy.matrix,part.matrix));}
-    mesh.computeBoundingSphere();mesh.receiveShadow=true;mesh.castShadow=false;group.add(mesh);
-   }
+   populateYard(world,v,life,yardArt,yard);
   }
+  const furnishings=[];
+  for(const [asset,items] of yard){
+   const id=yardIds.indexOf(asset.id);
+   for(const p of items)furnishings.push(p.x,p.y,p.z,p.angle,p.scale/asset.scale,id);
+  }
+  if(furnishings.length){tileNear[YARDS].set(key,new Float32Array(furnishings));nearDirty=true;}
   batch(group,trim);
   };
   batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);if(t.lod===0)decorations.set(key,{group,run:decorate}); // fences and yard life only on the nearest tiles

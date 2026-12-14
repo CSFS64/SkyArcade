@@ -151,7 +151,7 @@ test('takeoff media route and cinematic gate preserve resume and first-frame req
  assert.match(server,/public\/assets\/menu\/Takeoff\.mp4/);
  assert.match(main,/const wantsFilm=!joined\|\|needsRestart/);
  assert.match(main,/takeoffMedia\.waitUntil\(TAKEOFF_MIN_SECONDS\)/);
- assert.match(main,/if\(!frameReady\)throw/);
+ assert.match(main,/if\(!frameReady\)\{const failure=videoPreview\.signalStatus\(\)\.lastFailure;throw Error\(/);
  assert.match(main,/takeoffMedia\.fadeTail\(\)/);
  assert.match(css,/#takeoffTransition\{position:absolute/);
  assert.match(main,/takeoffTransition\.play\(\)/);

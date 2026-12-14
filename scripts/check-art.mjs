@@ -51,12 +51,25 @@ export function inspectVehicleUV(g){
  for(const [i,m] of (g.materials||[]).entries())scan(m,'material '+(m.name||i));
  return warnings;
 }
-export async function auditAssets(root){
+// Walking uses the compact embedded trees and does not need flight's external pine buffer.
+export const visitFiles=[
+ ...requiredFiles.filter(a=>!/^models\/(pine_tree_01|tree_small_02)\//.test(a.path)),
+ ...['pine','orchard','street'].map(id=>({path:'models/village-kit/'+id+'.glb',kind:'glb'})),
+ ...['ground-diff','ground-normal','waternormals','surfaces/sky-day','surfaces/sky-golden'].map(id=>({path:id+'.jpg',kind:'jpg'})),
+ {path:'models/village-kit/village-kit.glb',kind:'kit'}
+];
+export async function auditAssets(root,{visit=false}={}){
  const entries=[];
- for(const item of [...requiredFiles,...YARD_ART.map(a=>({path:'models/'+a.id+'/tree.gltf',kind:'gltf',optional:true})),...VEHICLE_ART.map(a=>({path:'models/vehicles/'+a.id+'.glb',kind:'glb',optional:true,vehicle:true}))]){
+ for(const item of [...(visit?visitFiles:requiredFiles),...YARD_ART.map(a=>({path:'models/'+a.id+'/tree.gltf',kind:'gltf',optional:true})),...VEHICLE_ART.map(a=>({path:'models/vehicles/'+a.id+'.glb',kind:'glb',optional:true,vehicle:true}))]){
   try{
    const path=join(root,item.path),bytes=await readFile(path);let metadata={};
-   if(item.kind==='glb'){
+   if(item.kind==='kit'){
+    if(bytes.readUInt32LE(0)!==0x46546c67||bytes.readUInt32LE(4)!==2||bytes.readUInt32LE(8)!==bytes.length)throw Error('Invalid village kit');
+    const g=JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12)));
+    metadata=inspectMeshMetadata(g);
+    if(g.nodes.filter(n=>n.extras?.kit).length!==65)throw Error('Missing kit variants');
+   }
+   else if(item.kind==='glb'){
     const g=validateBuildingGLB(bytes);metadata=inspectMeshMetadata(g);
     if(item.vehicle){
      metadata.warnings.push(...inspectVehicleUV(g));
@@ -83,11 +96,11 @@ export async function auditAssets(root){
  return {pass:entries.every(e=>e.optional||e.ok),entries};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const arg=process.argv.slice(2);const rootArg=arg.find(a=>!a.startsWith('--'));const report=await auditAssets(rootArg?resolve(rootArg):fileURLToPath(new URL('../public/assets/',import.meta.url)));
+ const arg=process.argv.slice(2);const rootArg=arg.find(a=>!a.startsWith('--'));const report=await auditAssets(rootArg?resolve(rootArg):fileURLToPath(new URL('../public/assets/',import.meta.url)),{visit:arg.includes('--visit')});
  if(arg.includes('--json'))console.log(JSON.stringify(report,null,2));
  else{
  for(const e of report.entries)console.log((e.ok?'OK':e.optional?'OPTIONAL MISSING':'FAIL')+' '+e.path+(e.error?' — '+e.error:'')+(e.triangles===undefined?'':' — '+e.triangles+' triangles / '+e.primitives+' primitives')+(e.warnings?.length?' — WARNING: '+e.warnings.join('; '):''));
- console.log('Required assets: '+report.entries.filter(e=>!e.optional&&e.ok).length+'/'+requiredFiles.length);
+ console.log('Required assets: '+report.entries.filter(e=>!e.optional&&e.ok).length+'/'+report.entries.filter(e=>!e.optional).length);
  console.log('Optional assets: '+report.entries.filter(e=>e.optional&&e.ok).length+'/'+(YARD_ART.length+VEHICLE_ART.length));
  console.log(report.pass?'ASSET CHECK PASSED (visual inspection still required)':'ASSET CHECK FAILED');
  }

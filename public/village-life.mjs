@@ -1,3 +1,4 @@
+import {approach} from './street-art.mjs';
 // Street-level detail of a settlement for near tiles: fences and gates, concrete utility poles with
 // sagging wires and service drops, street lamps, yellow above-ground gas pipes with arches over the
 // gates and risers to each house, wells and woodpiles, plus placements for small props.
@@ -23,6 +24,14 @@ export function makeKit(world){
  const batch=k=>B[k]??={n:0,cap:0,position:null,normal:null,uv:null,color:null};
  function reserve(t,add){if(t.n+add<=t.cap)return;const cap=Math.max(1024,(t.n+add)*2),grow=(a,w)=>{const b=new Float32Array(cap*w);if(a)b.set(a.subarray(0,t.n*w));return b;};t.position=grow(t.position,3);t.normal=grow(t.normal,3);t.uv=grow(t.uv,2);t.color=grow(t.color,3);t.cap=cap;}
  function tri(k,a,b,c,n,ua,ub,uc,col){
+  // On opposite sides of a street the winding of a ribbon reverses.
+  // Match its declared normal, including the vertical faces of kerbs.
+  if(k==='slab'||k==='paver'||k==='concrete'){
+   const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2];
+   if((y*w-z*v)*n[0]+(z*u-x*w)*n[1]+(x*v-y*u)*n[2]<0){
+    [b,c]=[c,b];[ub,uc]=[uc,ub];
+   }
+  }
   const t=batch(k);reserve(t,3);const i=t.n,P=t.position,N=t.normal,U=t.uv,C=t.color;t.n+=3;
   let o=i*3;P[o]=a[0];P[o+1]=a[1];P[o+2]=a[2];P[o+3]=b[0];P[o+4]=b[1];P[o+5]=b[2];P[o+6]=c[0];P[o+7]=c[1];P[o+8]=c[2];
   for(let j=0;j<9;j+=3){N[o+j]=n[0];N[o+j+1]=n[1];N[o+j+2]=n[2];C[o+j]=col[0];C[o+j+1]=col[1];C[o+j+2]=col[2];}
@@ -91,6 +100,22 @@ export function villageLife(world,v,opts={}){
  const homeRects=h=>(h.rects||[[0,0,h.w,h.d]]).map(([x,z,w,d])=>{const c=Math.cos(h.angle),sn=Math.sin(h.angle);return rect(h.x+c*x+sn*z,h.z-sn*x+c*z,w,d,h.angle);});
  for(const h of v.homes)for(const sh of homeRects(h))claims.add('building',sh,h);
  for(const t of v.gardenTrees||[])claims.add('trunk',circle(t.x,t.z,.4));
+ // Continue the Blender stairs down sloping forecourts. Mark these before
+ // choosing positions for benches and cars so the route stays clear.
+ if(opts.walk)for(const h of v.homes){
+  for(let i=1;i<(h.rects?.length||0);i++){
+   const f=approach(world,v,h,i);if(!f)continue;
+   const {point,run,count,width,rise,top}=f;
+   const mid=point(run*count/2);
+   claims.add('fixture',rect(mid.x,mid.z,width,run*count,h.angle));
+   for(let k=0;k<count;k++){
+    const q=point((k+.5)*run),y=top-rise*k;
+    const bottom=Math.min(y-.1,ground(q.x,q.z)-.46);
+    box('concrete',q.x,bottom,q.z,width,y-bottom,run+.002,h.angle,0xd5d1c6);
+    box('concrete',q.x,y-.033,q.z,width+.036,.034,run+.033,h.angle,0xf2efe6);
+   }
+  }
+ }
  // Movable things: tested against everything solid; skipped when they do not fit.
  const fits=(shape,margin=.15,except=null)=>claims.free(shape,SOLID,{margin,except});
  const carShape=(x,z,yaw)=>rect(x,z,2.05,4.6,yaw); // length along the model's z
@@ -117,7 +142,23 @@ export function villageLife(world,v,opts={}){
    // Front: fence, gate leaves (slightly taller, with a gap), wicket.
    run(left,fd,lo,fd);run(hi,fd,right,fd);posts(left,fd,lo,fd,type,height);posts(hi,fd,right,fd,type,height);
    const gh=height+(type==='picket'?.1:0);
-   run(gateA+.04,fd,lot.u-.02,fd,key,gh);run(lot.u+.02,fd,gateB-.04,fd,key,gh);run(Math.min(w0,w1)+.04,fd,Math.max(w0,w1)-.04,fd,key,gh);
+   run(gateA+.04,fd,lot.u-.02,fd,key,gh);run(lot.u+.02,fd,gateB-.04,fd,key,gh);
+   if(opts.walk){
+    // Wicket open towards the yard. Omit the leaf on a shallow frontage.
+    const hinge=at(row,w1,fd,side),end=at(row,w1+wicketSide*.12,fd+.9,side);
+    const clear=claims.free(segment(hinge.x,hinge.z,end.x,end.z,.18),['building','trunk']);
+    if(clear)run(w1,fd,w1+wicketSide*.12,fd+.9,key,gh);
+    const P=(u,y,d=fd-.04)=>{const q=at(row,u,d,side);return [q.x,ground(q.x,q.z)+y,q.z];};
+    const metal=0x414444;
+    for(const sign of [-1,1]){
+     const edge=lot.u+sign*1.54,center=lot.u+sign*.045;
+     for(const u of [edge,center])tube('metal',P(u,.075),P(u,gh+.03),.024,metal,5);
+     for(const y of [.16,gh-.08])tube('metal',P(center,y),P(edge,y),.021,metal,5);
+     if(type!=='picket')tube('metal',P(edge,.16),P(center,gh-.08),.017,metal,5);
+    }
+    const latch=P(lot.u,.94,fd-.085);
+    box('metal',latch[0],latch[1],latch[2],.36,.08,.076,rowYaw(row,lot.u),metal);
+   }else run(Math.min(w0,w1)+.04,fd,Math.max(w0,w1)-.04,fd,key,gh);
    for(const u of [gateA-.06,gateB+.06,w1+wicketSide*.06]){const q=at(row,u,fd,side);box(type==='villa'?'concrete':'metal',q.x,ground(q.x,q.z),q.z,type==='villa'?.42:.1,gh+.25,type==='villa'?.42:.1,rowYaw(row,u),type==='villa'?0x9b4f3c:0x3e3f41);}
    gates.push({row,side,u:lot.u,fd,gateA,gateB,lo,hi,lot});
    // Keep the way in clear: from the road through the gate and wicket into the driveway.
@@ -287,7 +328,7 @@ export function villageLife(world,v,opts={}){
    const ue=Math.min(u1,u+2);if(v.crossSpans.some(c=>c.u>u-4&&c.u<ue+4&&c.lo<=row.offset+1&&c.hi>=row.offset-1))continue;
    const P=(uu,d,h)=>{const q=at(row,uu,d,s);return [q.x,ground(q.x,q.z)+h,q.z];};
    const a=P(u,d0,.08),b=P(ue,d0,.08),c=P(ue,d1,.07),dd=P(u,d1,.07),col=[1,1,1],len=ue-u,wid=d1-d0;
-   quad('slab',a,b,c,dd,[0,1,0],[u,0],[u+len,0],[u+len,wid],[u,wid],col);
+   quad('slab',a,b,c,dd,[0,1,0],[u/2.2,0],[(u+len)/2.2,0],[(u+len)/2.2,wid/2.2],[u/2.2,wid/2.2],col);
    {const m=at(row,(u+ue)/2,(d0+d1)/2,s);claims.add('pavement',rect(m.x,m.z,len,d1-d0+.2,rowYaw(row,(u+ue)/2)));}
    // Kerb: top and the face toward the road, from just below the ground to 15 cm.
    const k0=P(u,d0-.16,.16),k1=P(ue,d0-.16,.16),t0=P(u,d0,.16),t1=P(ue,d0,.16),f0=P(u,d0-.16,-.06),f1=P(ue,d0-.16,-.06),kc=[.78,.76,.72];
@@ -297,9 +338,9 @@ export function villageLife(world,v,opts={}){
  }
  for(const pv of v.pavements||[])pavement(v.rows[pv.row],pv.side,pv.u0,pv.u1,pv.d0,pv.d1);
  // Forecourts of public buildings and the church: paving stones from the road to the entrance.
- for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side,w=Math.min(lot.houseWidth+4,lot.width-1),d1=Math.max(1,lot.setback-.7);
+ for(const lot of v.lots){if(lot.kind!=='public'&&lot.kind!=='church')continue;const row=v.rows[lot.rowIndex],s=lot.side,w=Math.min(lot.houseWidth+4,lot.width-1),d1=Math.max(1,lot.setback+(opts.walk?.12:-.7));
   for(let u=lot.u-w/2;u<lot.u+w/2-.01;u+=2)for(let d=0;d<d1-.01;d+=2){const ue=Math.min(lot.u+w/2,u+2),de=Math.min(d1,d+2),P=(uu,dd)=>{const q=at(row,uu,dd,s);return [q.x,ground(q.x,q.z)+.06,q.z];};
-   quad('paver',P(u,d),P(ue,d),P(ue,de),P(u,de),[0,1,0],[u,d],[ue,d],[ue,de],[u,de],[1,1,1]);
+   quad('paver',P(u,d),P(ue,d),P(ue,de),P(u,de),[0,1,0],[u/3,d/3],[ue/3,d/3],[ue/3,de/3],[u/3,de/3],[1,1,1]);
    const m=at(row,(u+ue)/2,(d+de)/2,s);claims.add('pavement',rect(m.x,m.z,ue-u,de-d,rowYaw(row,(u+ue)/2)));}}
  for(const h of v.homes){
   if(h.kind!=='apartment')continue;
@@ -366,7 +407,20 @@ export function villageLife(world,v,opts={}){
  for(const f of later)f();
  // Scattered weeds and dandelions across the verges.
  for(const row of v.rows){if(row.role!=='street')continue;for(let u=row.start;u<row.end;u+=1.7)for(const s of [-1,1]){const r=H(u,s,52);if(r>.45)continue;const q=at(row,u+(H(u,s,53)-.5)*1.5,.6+2.6*H(u,s,54),s);weed(q.x,q.z,H(u,s,55),r<.3?2:1,.6+.6*H(u,s,56));}}
- return {links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
+ let obstacles;
+ if(opts.walk){
+  // Transfer the same ground shapes that were used to build the visible tile.
+  // Don't transfer the lot and model references from the placement audit.
+  obstacles=claims.all.filter(c=>['fence','well','pole','pipe'].includes(c.kind)).map(c=>c.shape);
+  const clear=['road','pavement','building','gateway','fixture'];
+  let n=0;
+  for(let i=0;i<weeds.length;i+=6){
+   if(!claims.free(circle(weeds[i],weeds[i+2],.22),clear))continue;
+   for(let k=0;k<6;k++)weeds[n++]=weeds[i+k];
+  }
+  weeds.length=n;
+ }
+ return {obstacles,links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
 }
 
 
@@ -404,4 +458,28 @@ export function houseLinks(world,v,links,walls){
   }
  }
  return K.finish();
+}
+// Shared deterministic placement for rendering and aircraft contact.
+export function populateYard(world,v,life,yardArt,yard){
+ const addProp=(kind,u,w,seed)=>{
+  const pool=yardArt.filter(a=>a.kind===kind);if(!pool.length)return;
+  const a=pool[Math.min(pool.length-1,Math.floor(seed*pool.length))],q=v.point(u,w);
+  const list=yard.get(a)||[];list.push({...q,y:nearGroundHeight(world,q.x,q.z)-.035,angle:-v.angle+seed*Math.PI*2,scale:a.scale*(.85+.22*seed)});yard.set(a,list);
+ };
+ for(const lot of v.lots){
+  if(!isHomestead(lot.kind))continue;
+  const r=lot.style,side=lot.side,off=lot.width*.34,front=lot.front+side*((lot.fence??0)+Math.max(.8,(lot.setback-(lot.fence??0))*.45));
+  if(r>.16)addProp('plant',lot.u-off,front,r);
+  if(r>.60)addProp('plant',lot.u+off,front,1-r);
+  if(r>.35&&r<.8)addProp('planter',lot.u+off,front,r);
+  if(r>.83)addProp('seat',lot.u+off,front,r);
+  if(r<.25)addProp('container',lot.u-off,lot.v+side*lot.depth*.26,r);
+ }
+ // Yard life placed by village-life: benches at the gates, barrels, gas cylinders, chairs, tables, bins, ladders.
+ for(const p of life.props){
+  if(p.kind==='car')continue;
+  const pool=yardArt.filter(a=>a.kind===p.kind);if(!pool.length)continue;
+  const a=pool[Math.min(pool.length-1,Math.floor(p.r*pool.length))],list=yard.get(a)||[];
+  list.push({x:p.x,y:p.y-.02,z:p.z,angle:p.angle,scale:a.scale*(.94+.12*p.r)});yard.set(a,list);
+ }
 }

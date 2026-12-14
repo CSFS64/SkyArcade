@@ -1,8 +1,8 @@
 // Local controller preferences for the existing civilian flight game.
 export const DEFAULTS=Object.freeze({device:'',mode:'mouse',roll:{axis:2,invert:false,sensitivity:1},pitch:{axis:3,invert:true,sensitivity:1},yaw:{axis:0,invert:true,sensitivity:1},deadzone:.13,mouseSensitivity:1,mouseInvertPitch:false,throttleUp:7,throttleDown:6,thermalToggle:-1,thermalPalette:-1,thermalHold:false,autoMode:true});
 // Configurable browser-game input actions; use physical key codes.
-export const INPUT_ACTIONS=Object.freeze({rollLeft:'横滚向左',rollRight:'横滚向右',pitchUp:'抬头',pitchDown:'低头',yawLeft:'左偏航',yawRight:'右偏航',throttleIncrease:'增加油门',throttleDecrease:'减少油门',thermalSwitch:'可见光 / LWIR',paletteNext:'LWIR 调色板',restart:'重飞',pause:'暂停 / 继续'});
-export const DEFAULT_KEYS=Object.freeze({rollLeft:'KeyA',rollRight:'KeyD',pitchUp:'KeyW',pitchDown:'KeyS',yawLeft:'KeyQ',yawRight:'KeyE',throttleIncrease:'ArrowUp',throttleDecrease:'ArrowDown',thermalSwitch:'KeyT',paletteNext:'Shift+KeyT',restart:'KeyR',pause:'Escape'});
+export const INPUT_ACTIONS=Object.freeze({rollLeft:'横滚向左',rollRight:'横滚向右',pitchUp:'抬头',pitchDown:'低头',yawLeft:'左偏航',yawRight:'右偏航',throttleIncrease:'增加油门',throttleDecrease:'减少油门',thermalSwitch:'可见光 / LWIR',paletteNext:'LWIR 调色板',restart:'重飞',pause:'暂停 / 继续',cameraToggle:'机载 / 外部视角'});
+export const DEFAULT_KEYS=Object.freeze({rollLeft:'KeyA',rollRight:'KeyD',pitchUp:'KeyW',pitchDown:'KeyS',yawLeft:'KeyQ',yawRight:'KeyE',throttleIncrease:'ArrowUp',throttleDecrease:'ArrowDown',thermalSwitch:'KeyT',paletteNext:'Shift+KeyT',restart:'KeyR',pause:'Escape',cameraToggle:'KeyV'});
 export const HOLD_ACTIONS=Object.freeze(Object.keys(INPUT_ACTIONS).slice(0,8));
 const modifierCode=/^(?:Control|Alt|Shift|Meta)(?:Left|Right)$/;
 const modifiers=['Ctrl','Alt','Shift','Meta'];
@@ -29,6 +29,11 @@ export function normalizeKeyMaps(input){
 export function eventBinding(e,mode='keyboard',mouse=false){
  const code=mouse?'Mouse'+e.button:e.code;if(!code||modifierCode.test(code))return null;
  return normalizeBinding([e.ctrlKey?'Ctrl':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',e.metaKey?'Meta':'',code].filter(Boolean).join('+'),mode)??null;
+}
+// Keep saved developer bindings intact, but exclude the external camera from normal play.
+export function permittedKeyMap(map,externalViewAllowed=false){
+ if(externalViewAllowed===true)return map;
+ const {cameraToggle,...allowed}=map;return allowed;
 }
 export function actionForBinding(map,binding){return binding?Object.keys(INPUT_ACTIONS).find(a=>map?.[a]===binding)??null:null;}
 export function bindingLabel(binding){

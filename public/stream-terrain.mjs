@@ -153,7 +153,7 @@ float normalRoad=texture2D(surfaceMask,surfaceUV).g;
  function build(t,data){const g=new THREE.BufferGeometry();for(const [name,values,size] of [['position',data.positions,3],['normal',data.normals,3],['color',data.colors,3],['uv',data.uv,2]])g.setAttribute(name,new THREE.BufferAttribute(values,size));g.setIndex(new THREE.BufferAttribute(data.indices,1));g.computeBoundingSphere();const m=material(),mesh=new THREE.Mesh(g,m);mesh.receiveShadow=true;mesh.castShadow=t.lod<=1;mesh.position.set(t.x*world.tileSize,0,t.z*world.tileSize);return {mesh,t};}
  async function add(t){const k=key(t),data=await buildData('terrain',t);if(disposed||!data)return;let e;await commit(()=>{if(disposed||wanted.get(k)?.lod!==t.lod)return;const old=loaded.get(k);e=timed('terrainCommit',()=>build(t,data));if(old){if(old.tex){const held=old.tex;old.tex=null;applyArt(e,held);e.custom=old.custom;if(old.maskTex){const heldMask=old.maskTex;old.maskTex=null;applyMask(e,heldMask);}}drop(k);}scene.add(e.mesh);loaded.set(k,e);timed('countryside',()=>countryside.add(k,t));});if(!e)return;
   // Driveways, fences and yard props of near tiles on a following frame; street detail is built in the worker.
-  const life=t.lod===0&&countryside.wantsLife(k)?await buildData('life',t):null;
+  const life=t.lod===0&&countryside.wantsLife(k)?await buildData('life',{...t,walk:SCENE_PROFILE.walk}):null;
   await commit(()=>{if(loaded.get(k)===e)timed('countrysideDetail',()=>countryside.decorate(k,life));});
   const url=tileURL(world,t.x,t.z,'albedo');
   if(url&&!e.custom){try{const tex=await loader.loadAsync(url);await waitCommit();if(disposed||loaded.get(k)!==e){tex.dispose();return;}await commit(()=>{if(loaded.get(k)!==e){tex.dispose();return;}applyArt(e,tex);applyMask(e,null);e.custom=true;});}catch(err){failures++;console.warn('Tile albedo unavailable',k,err);}}
@@ -166,7 +166,7 @@ float normalRoad=texture2D(surfaceMask,surfaceUV).g;
  // At most one new tile every PUMP_MS, so geometry, props and forest work is spread over frames.
  let lastPump=-Infinity;const PUMP_MS=110;
  function pump(limit=1){const t0=performance.now();if(commitsPaused||t0-lastPump<PUMP_MS)return;for(let i=0;i<limit&&pending.size<2&&queue.length;i++){lastPump=t0;const t=queue.shift(),k=key(t);if(wanted.get(k)?.lod!==t.lod||pending.has(k)||loaded.get(k)?.t.lod===t.lod)continue;const job=add(t).catch(err=>{failures++;console.error('Tile failed',k,err);}).finally(()=>{pending.delete(k);const next=wanted.get(k);if(next&&next.lod!==t.lod&&loaded.get(k)?.t.lod!==next.lod)queue.push(next);});pending.set(k,job);}}
- return {async initialize(x,z){reconcile(x,z); // Load spawn's 3x3 neighborhood before enabling controls.
+ return {blocksWalk:countryside.blocksWalk,async initialize(x,z){reconcile(x,z); // Load spawn's 3x3 neighborhood before enabling controls.
   const near=queue.filter(t=>t.lod===0);queue=queue.filter(t=>t.lod!==0);for(const t of near)await add(t);void traffic.start().finally(()=>{trafficReady=true;countryside.setParkedArt(traffic.parkedArt?.()||[]);});},
   isTileReady(x,z){const k=key({x:Math.floor(x/world.tileSize),z:Math.floor(z/world.tileSize)});return loaded.get(k)?.t.lod===0&&!pending.has(k);},
   setLoadingPaused:pauseCommits,setFrameCost(ms){frameCost=ms;},acceptAmbient(snapshot){traffic.accept(snapshot);},get ambientSeq(){return traffic.sequence;},

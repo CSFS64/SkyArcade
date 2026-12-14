@@ -596,4 +596,5 @@ def main():
                               export_normals=True, export_texcoords=True, export_cameras=False, export_lights=False)
 
 
-main()
+if __name__ == "__main__":
+    main()

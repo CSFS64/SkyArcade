@@ -23,11 +23,13 @@ test('scenery test is opt-in and replaces the root only with --visit',async()=>{
  const post=(base,path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  try{
   let base=await start(false);
+  assert.equal((await(await fetch(base+'/api/health')).json()).externalViewAllowed,false);
   assert.match(await(await fetch(base+'/')).text(),/id="join"/);
   for(const path of ['/visit','/visit.html','/visit.mjs','/visit-motion.mjs','/visit.css'])assert.equal((await fetch(base+path)).status,404,path);
   assert.equal((await post(base,'/api/visit/ambient',{})).status,404);
   await stop();
   base=await start(true);
+  assert.equal((await(await fetch(base+'/api/health')).json()).externalViewAllowed,true);
   assert.match(await(await fetch(base+'/')).text(),/id="visitView"/);
   assert.equal((await fetch(base+'/visit.mjs')).status,200);
   assert.equal((await post(base,'/api/visit/ambient',{})).status,400);

@@ -1,6 +1,6 @@
-import {WIND,WIND_GLSL} from './wind.mjs';
+import {WIND,WIND_GLSL,windMaterial} from './wind.mjs';
 import {ROAD_FILES} from './road-art.mjs';
-import {FACADE_TEXTURES} from './village-visual.mjs';
+import {FACADE_TEXTURES,SCENE_PROFILE} from './village-visual.mjs';
 import {loadBuildingArt,loadYardArt} from './countryside-props.mjs';
 import * as THREE from '/vendor/three.module.js';
 import { Sky } from '/vendor/Sky.js';
@@ -95,7 +95,7 @@ function bakeTree(renderer,model,bounds,withNormals=false){
  const normalized=new THREE.Group();normalized.add(group);normalized.scale.setScalar(1/size.y);
  const scene=new THREE.Scene();scene.add(normalized,new THREE.AmbientLight(0xffffff,Math.PI));
  const span=Math.max(1.25,Math.hypot(1,size.x/size.y,size.z/size.y))*1.12;
- const N=256,target=new THREE.WebGLRenderTarget(N,N,{depthBuffer:true});target.texture.colorSpace=THREE.SRGBColorSpace;
+ const N=SCENE_PROFILE.walk?768:256,target=new THREE.WebGLRenderTarget(N,N,{depthBuffer:true});target.texture.colorSpace=THREE.SRGBColorSpace;
  const normalTarget=withNormals?new THREE.WebGLRenderTarget(N,N,{depthBuffer:true}):null;
  if(normalTarget)normalTarget.texture.colorSpace=THREE.LinearSRGBColorSpace;
  const prior=renderer.getRenderTarget(),clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha(),auto=renderer.autoClear;
@@ -293,7 +293,7 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
  probeTime=seconds;envSky.material.uniforms.sunPosition.value.copy(dir).multiplyScalar(450000);
  const pendingShadow=renderer.shadowMap.needsUpdate,shadowEnabled=renderer.shadowMap.enabled;
  try{renderer.shadowMap.enabled=false;const next=timed('skyProbe',()=>pmrem.fromScene(envScene,.02,.1,200));scene.environment=next.texture;probe?.dispose();probe=next;probeDirection.copy(dir);probeDay=day;landMaterial.envMapIntensity=.20;}catch(e){console.warn('Dynamic sky probe unavailable:',e);}finally{renderer.shadowMap.enabled=shadowEnabled;renderer.shadowMap.needsUpdate=pendingShadow;}}
- return {ready,isTileReady(x,z){return stream?.isTileReady(x,z)??false;},setLoadingPaused(on){stream?.setLoadingPaused(on);},setFrameCost(ms){stream?.setFrameCost(ms);},acceptAmbient(snapshot){stream?.acceptAmbient(snapshot);},get ambientSeq(){return stream?.ambientSeq??-1;},stats:()=>stream?stream.stats():({trees:forest?.total||0,near:forest?.nearby||0}),update(camera,seconds,epoch=Date.now()){sky.position.copy(camera.position);sky.material.uniforms.sunPosition.value.copy(light.direction.value).multiplyScalar(450000);cloudTime.value=((epoch%604800000)+604800000)%604800000/1000;refreshProbe(seconds);if(water){const u=water.material.uniforms;u.time.value=seconds*.32;u.sunDirection.value.copy(light.direction.value);u.sunColor.value.copy(light.sunColor.value).multiplyScalar(light.direct.value);u.waterColor.value.set(0x34443b).multiplyScalar(.08+.92*light.day.value);}if(streaming){if(water){water.position.x=Math.floor(camera.position.x/2000)*2000;water.position.z=Math.floor(camera.position.z/2000)*2000;}stream?.update(camera,seconds);}else forest?.update(camera,seconds);}};
+ return {ready,blocksWalk:(x,z,r)=>stream?.blocksWalk(x,z,r)??false,isTileReady(x,z){return stream?.isTileReady(x,z)??false;},setLoadingPaused(on){stream?.setLoadingPaused(on);},setFrameCost(ms){stream?.setFrameCost(ms);},acceptAmbient(snapshot){stream?.acceptAmbient(snapshot);},get ambientSeq(){return stream?.ambientSeq??-1;},stats:()=>stream?stream.stats():({trees:forest?.total||0,near:forest?.nearby||0}),update(camera,seconds,epoch=Date.now()){sky.position.copy(camera.position);sky.material.uniforms.sunPosition.value.copy(light.direction.value).multiplyScalar(450000);cloudTime.value=((epoch%604800000)+604800000)%604800000/1000;refreshProbe(seconds);if(water){const u=water.material.uniforms;u.time.value=seconds*.32;u.sunDirection.value.copy(light.direction.value);u.sunColor.value.copy(light.sunColor.value).multiplyScalar(light.direct.value);u.waterColor.value.set(0x34443b).multiplyScalar(.08+.92*light.day.value);}if(streaming){if(water){water.position.x=Math.floor(camera.position.x/2000)*2000;water.position.z=Math.floor(camera.position.z/2000)*2000;}stream?.update(camera,seconds);}else forest?.update(camera,seconds);}};
 }
 
 // A separate pack-driven forest; only tiles in the terrain streaming window
@@ -302,9 +302,30 @@ export async function makeStreamForest(world,scene,renderer,weather){
  const loader=new GLTFLoader(),sets=[],chunks=new Map(),dummy=new THREE.Object3D(),hidden=new THREE.Matrix4().makeScale(0,0,0);
  let nearby=0,total=0,last=-Infinity,at=new THREE.Vector3(Infinity,Infinity,Infinity);
  for(const id of ['tree_small_02','pine_tree_01']){
-  const {scene:model}=await loader.loadAsync('/assets/models/'+id+'/tree.gltf');model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3());if(size.y<.001)throw Error('Empty tree '+id);
-  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m){m.userData.thermalClass=treeThermalClass(m.name);setThermalFrame(m,{profile:THERMAL_PROFILE.TREE,min:[-size.x/size.y/2,0,-size.z/size.y/2],max:[size.x/size.y/2,1,size.z/size.y/2]});}pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
+  // Game-ready walk meshes. The original broadleaf exceeded the triangle budget
+  // even at one instance, leaving a flat card right in front of the camera.
+  const tree=id==='pine_tree_01'?'pine':'orchard';
+  const url=SCENE_PROFILE.walk?'/assets/models/village-kit/'+tree+'.glb':'/assets/models/'+id+'/tree.gltf';
+  let compact=SCENE_PROFILE.walk;
+  const {scene:model}=await loader.loadAsync(url).catch(error=>{
+   if(compact)throw error;
+   // The full-size forest buffer is optional on a fresh checkout.
+   compact=true;
+   return loader.loadAsync('/assets/models/village-kit/'+tree+'.glb');
+  });
+  if(compact)model.traverse(o=>{
+   if(o.material?.name==='Orchard leaves'){
+    o.material.transparent=false;o.material.depthWrite=true;o.material.alphaTest=.44;
+   }
+  });
+  model.updateMatrixWorld(true);const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3());if(size.y<.001)throw Error('Empty tree '+id);
+  const pieces=[];let tris=0;model.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh){const g=o.geometry.clone().applyMatrix4(o.matrixWorld);if(compact)g.translate(0,-bounds.min.y,0);
+   else g.translate(-(bounds.min.x+bounds.max.x)/2,-bounds.min.y,-(bounds.min.z+bounds.max.z)/2);
+   g.scale(1/size.y,1/size.y,1/size.y);for(const m of [].concat(o.material))if(m){m.userData.thermalClass=treeThermalClass(m.name);setThermalFrame(m,{profile:THERMAL_PROFILE.TREE,min:[-size.x/size.y/2,0,-size.z/size.y/2],max:[size.x/size.y/2,1,size.z/size.y/2]});}pieces.push({g,material:o.material});tris+=(g.index?.count||g.attributes.position.count)/3;}});
   if(!pieces.length)throw Error('No tree meshes '+id);const atlas=bakeTree(renderer,model,bounds,true),bill=new THREE.PlaneGeometry(atlas.span,atlas.span);bill.translate(0,.5,0);const mat=treeImpostor(atlas,weather),cap=Math.min(48,Math.floor(260000/Math.max(1,tris)));
+  if(SCENE_PROFILE.walk)for(const p of pieces){
+   if(p.material.name==='Orchard leaves')windMaterial(p.material,{amp:.13,height:1});
+  }
   const detailed=cap?pieces.map(p=>{const m=new THREE.InstancedMesh(p.g,p.material,cap);m.count=0;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.frustumCulled=false;m.receiveShadow=true;m.castShadow=true;scene.add(m);return m;}):[];
   sets.push({bill,mat,atlas,cap,detailed,pieces,selected:[]});
  }
@@ -312,8 +333,8 @@ export async function makeStreamForest(world,scene,renderer,weather){
  function show(e,visible){if(!chunks.has(e.key)||chunks.get(e.key)[e.species]!==e.entry)return;const m=e.entry.mesh;m.setMatrixAt(e.i,visible?matrix(e.p):hidden);m.instanceMatrix.needsUpdate=true;}
  function drop(key){const entries=chunks.get(key);if(!entries)return;for(const e of entries){if(e.mesh){scene.remove(e.mesh);e.mesh.dispose();}if(e.shadow){scene.remove(e.shadow);e.shadow.dispose();}total-=e.list.length;}chunks.delete(key);last=-Infinity;}
  return {get total(){return total;},get nearby(){return nearby;},drop,add(key,t,data){drop(key);const entries=data.map(({list,matrices,shadows},k)=>{if(!list.length)return {list,mesh:null};const a=sets[k],mesh=new THREE.InstancedMesh(a.bill,a.mat,list.length);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.instanceMatrix.array.set(matrices);mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);total+=list.length;let shadow=null;if(shadows.length){shadow=new THREE.InstancedMesh(canopyShadowGeometry,canopyShadowMaterial,shadows.length/16);shadow.instanceMatrix.array.set(shadows);shadow.instanceMatrix.needsUpdate=true;shadow.computeBoundingSphere();shadow.castShadow=true;scene.add(shadow);}return {list,mesh,shadow};});chunks.set(key,entries);last=-Infinity;
- },update(camera,seconds){if(seconds-last<.45||(last!==-Infinity&&camera.position.distanceTo(at)<12))return;last=seconds;at.copy(camera.position);nearby=0;
-  for(let k=0;k<sets.length;k++){const a=sets[k];for(const e of a.selected)show(e,true);a.selected=[];if(!a.cap)continue;for(const [key,entries] of chunks){const entry=entries[k];if(!entry.mesh)continue;const sphere=entry.mesh.boundingSphere;if(sphere&&Math.hypot(sphere.center.x-at.x,sphere.center.z-at.z)>sphere.radius+300)continue;for(let i=0;i<entry.list.length;i++){const p=entry.list[i],d=(p.x-at.x)**2+(p.y-at.y)**2+(p.z-at.z)**2;if(d<260**2)a.selected.push({key,entry,species:k,i,p,d});}}
+ },update(camera,seconds){if(seconds-last<.45||(last!==-Infinity&&camera.position.distanceTo(at)<(SCENE_PROFILE.walk?2:12)))return;last=seconds;at.copy(camera.position);nearby=0;
+  for(let k=0;k<sets.length;k++){const a=sets[k];for(const e of a.selected)show(e,true);a.selected=[];if(!a.cap)continue;for(const [key,entries] of chunks){const entry=entries[k];if(!entry.mesh)continue;const sphere=entry.mesh.boundingSphere;if(sphere&&Math.hypot(sphere.center.x-at.x,sphere.center.z-at.z)>sphere.radius+300)continue;for(let i=0;i<entry.list.length;i++){const p=entry.list[i],d=(p.x-at.x)**2+(p.y-at.y)**2+(p.z-at.z)**2;if(d<(SCENE_PROFILE.walk?50:260)**2)a.selected.push({key,entry,species:k,i,p,d});}}
    a.selected.sort((a,b)=>a.d-b.d);a.selected.length=Math.min(a.cap,a.selected.length);for(let i=0;i<a.selected.length;i++){const e=a.selected[i];show(e,false);for(const m of a.detailed)m.setMatrixAt(i,matrix(e.p));}for(const m of a.detailed){m.count=a.selected.length;m.instanceMatrix.needsUpdate=true;}nearby+=a.selected.length;}
  },dispose(){for(const k of [...chunks.keys()])drop(k);for(const a of sets){for(const m of a.detailed){scene.remove(m);m.dispose();}a.bill.dispose();a.mat.dispose();for(const t of [a.atlas.side,a.atlas.oblique,a.atlas.top,a.atlas.normalSide,a.atlas.normalOblique,a.atlas.normalTop])t?.dispose();for(const p of a.pieces)p.g.dispose();}}};
 }
