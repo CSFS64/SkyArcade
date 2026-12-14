@@ -4,7 +4,7 @@ import {approach} from './street-art.mjs';
 // gates and risers to each house, wells and woodpiles, plus placements for small props.
 // Pure geometry data (no Three.js): batches of positions/normals/uvs/colours by material key.
 // Generic, fictional; follows the common post-war pattern of villages in Ukraine and its neighbours.
-import {nearGroundHeight,hash} from './countryside-layout.mjs';
+import {nearGroundHeight,hash,apartmentFront} from './countryside-layout.mjs';
 import {isHomestead,SETTLEMENT_BY_ID} from './settlement-catalog.mjs';
 import {BUILDING_ASSETS} from './building-assets.mjs';
 import {makeClaims,rect,circle,segment,SOLID} from './placement.mjs';
@@ -530,9 +530,9 @@ export function villageLife(world,v,opts={}){
   if(h.kind!=='apartment')continue;
   const spec=catalog(h.assetId);if(!spec)continue;
   const lot=v.lots.filter(l=>l.kind==='apartment').reduce((best,l)=>!best||Math.hypot(l.u-h.u,l.v-h.v)<Math.hypot(best.u-h.u,best.v-h.v)?l:best,null);if(!lot)continue;const row=v.rows[lot.rowIndex];
-  const wallRect=(h.rects||[[0,0,spec.width,spec.depth]])[0],W=wallRect[2],D=wallRect[3],x0=wallRect[0]-W/2,z0=wallRect[1]-D/2,zp=Math.min(...(h.rects||[wallRect]).map(q=>q[1]-q[3]/2));
-  const f=frame(h),n=Math.max(1,Math.round(W/15)),r0=H(h.x,h.z,100),xm=x0+W/2;
-  const walk1=zp-1.0,drive0=walk1-1.0,drive1=drive0-5.6,dm=(drive0+drive1)/2;
+  const wallRect=(h.rects||[[0,0,spec.width,spec.depth]])[0],W=wallRect[2],D=wallRect[3],x0=wallRect[0]-W/2,z0=wallRect[1]-D/2;
+  const {bays:n,walk1,drive0,drive1,width:laneWidth}=apartmentFront(h.rects||[wallRect]);
+  const f=frame(h),r0=H(h.x,h.z,100),xm=x0+W/2,dm=(drive0+drive1)/2;
   const lrect=(lx,lz,w,d)=>{const q=f.P(lx,lz);return rect(q.x,q.z,w,d,f.yaw);};
   const exs=Array.from({length:n},(_,k)=>x0+(k+.5)*W/n);
   // Path between two local points (soft edges all round, so it melts into what it joins).
@@ -540,8 +540,8 @@ export function villageLife(world,v,opts={}){
    patch(k,(A.x+B.x)/2,(A.z+B.z)/2,w,len,Math.atan2(B.x-A.x,B.z-A.z),{margin:.55,lift:.045,seed});claims.add('drive',segment(A.x,A.z,B.x,B.z,w));};
   // The drive: as long as the trees allow.
   const keep=['building','trunk','pole','pipe','fence','fixture','well','road','pavement','gateway','corridor'];
-  let ext=9;while(ext>0&&!free(lrect(xm,dm,W+2*ext,5.6),keep))ext-=3;
-  const drive=ext>=0&&free(lrect(xm,dm,W+2*ext,5.6),keep),dx0=x0-ext+1,dx1=x0+W+ext-1;
+  let ext=9;while(ext>0&&!free(lrect(xm,dm,W+2*ext,laneWidth),keep))ext-=3;
+  const drive=ext>=0&&free(lrect(xm,dm,W+2*ext,laneWidth),keep),dx0=x0-ext+1,dx1=x0+W+ext-1;
   // Bin enclosure at one block end (decided now, so the kerbs can open toward it).
   let bins=null;
   if(H(h.x,h.z,107)<.7)for(const e of [1,-1]){const bx=e>0?x0+W+5:x0-5,o=f.P(bx,z0-1.2),sh=rect(o.x,o.z,5.4,2.8,f.yaw);if(!free(sh,[...SOLID,'drive','road','pavement'],.2))continue;claims.add('fixture',sh);bins={bx,e,o};break;}
@@ -549,7 +549,7 @@ export function villageLife(world,v,opts={}){
   {const q=f.P(xm,(z0+walk1)/2+.15);patch('pv-asphalt',q.x,q.z,W+3,z0-walk1+.3,f.yaw,{soft:[0,1,0,1],margin:.6,lift:.045,seed:H(h.x,h.z,142)});
    const a=f.P(x0-1.5,walk1),b=f.P(x0+W+1.5,walk1);kerb(a.x,a.z,b.x,b.z,{gaps:drive?exs.map(ex=>[ex-x0+1.5-1.1,ex-x0+1.5+1.1]):[]});claims.add('drive',lrect(xm,(z0+walk1)/2,W+3,z0-walk1));}
   if(drive){
-   const q=f.P(xm,dm);patch('pv-road',q.x,q.z,W+2*ext,5.6,f.yaw,{soft:[0,1,0,1],margin:.9,seed:H(h.x,h.z,143)});claims.add('drive',lrect(xm,dm,W+2*ext,5.6));
+   const q=f.P(xm,dm);patch('pv-road',q.x,q.z,W+2*ext,laneWidth,f.yaw,{soft:[0,1,0,1],margin:.9,seed:H(h.x,h.z,143)});claims.add('drive',lrect(xm,dm,W+2*ext,laneWidth));
    const gaps=exs.map(ex=>[ex-dx0-1.1,ex-dx0+1.1]);
    if(bins&&bins.bx>dx0+1&&bins.bx<dx1-1)gaps.push([bins.bx-dx0-1.4,bins.bx-dx0+1.4]);
    {const a=f.P(dx0,drive0),b=f.P(dx1,drive0);kerb(a.x,a.z,b.x,b.z,{gaps});}

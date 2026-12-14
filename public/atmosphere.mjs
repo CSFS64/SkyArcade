@@ -19,7 +19,7 @@ export function installAtmosphere(THREE){
  // Three r180 exposes ShaderChunk. All changes are guarded by USE_FOG;
  // preserve the original depth varying and the non-exponential fog path.
  c.fog_pars_vertex+='\n#ifdef USE_FOG\nvarying vec3 vSceneryAirView;\n#endif\n';
- c.fog_pars_fragment+='\n#ifdef USE_FOG\nvarying vec3 vSceneryAirView;\nuniform vec3 airSunDirection;\nuniform vec3 airSunColor;\nuniform float airSunDirect;\nuniform float airThermal;\n#endif\n';
+ c.fog_pars_fragment+='\n#ifdef USE_FOG\nvarying vec3 vSceneryAirView;\nuniform vec3 airSunDirection;\nuniform vec3 airSunColor;\nuniform float airSunDirect;\nuniform float airThermal;\nuniform float airWalk;\n#endif\n';
  c.fog_vertex+='\n#ifdef USE_FOG\nvSceneryAirView=mvPosition.xyz;\n#endif\n';
  const before=c.fog_fragment;
  const expression=/float\s+fogFactor\s*=\s*1\.0\s*-\s*exp\([^;]+;/;
@@ -43,6 +43,9 @@ export function installAtmosphere(THREE){
  if(mixPattern.test(c.fog_fragment))c.fog_fragment=c.fog_fragment.replace(mixPattern,`
  #ifdef FOG_EXP2
  vec3 airT=exp(-optical*optical*.72*vec3(.78,1.0,1.28))*(1.0-airEdge);
+ // Ground view: separate the far tree line from the last row of
+ // houses. Preserve local contrast, night and the distant sky blend.
+ airT*=1.0-airWalk*.065*smoothstep(45.,740.,airDistance);
  vec3 airRay=normalize(transpose(mat3(viewMatrix))*vSceneryAirView+vec3(0.0,0.00001,0.0));
  float airMu=max(0.0,dot(airRay,airSunDirection));
  float airForward=pow(airMu,12.0)*airSunDirect*.20*fogFactor*(1.0-airEdge)*(1.0-airThermal);

@@ -69,6 +69,15 @@ export function artFootprint(p,family,asset,roof){
 }
 // Model origin for a ground-footprint centre q, given the final yaw (Object3D.rotation.y).
 const originOf=(q,angle,fp)=>{const c=Math.cos(angle),s=Math.sin(angle);return {x:q.x-(c*fp.gx+s*fp.gz),z:q.z-(-s*fp.gx+c*fp.gz)};};
+// Metres in the building frame. The tree plan and the service road
+// must agree even on blocks with projecting entrance landings.
+export function apartmentFront(rects){
+ const bays=Math.max(1,Math.round(rects[0][2]/15));
+ const front=Math.min(...rects.map(r=>r[1]-r[3]/2));
+ const walk1=front-1,drive0=walk1-1,width=5.6;
+ return {bays,front,walk1,drive0,drive1:drive0-width,width};
+}
+
 function generateVillage(p,tx,tz){
  const s=p.tileSize,k=p.seed+190,R=(i,j=0)=>hash(tx*37+i*17,tz*43+j*29,k+101+i),r=hash(tx,tz,k+15);
  if(s<1000||hash(tx,tz,k)>.58)return null;
@@ -281,8 +290,63 @@ function generateVillage(p,tx,tz){
     if(R(61,n+side*500)<.72){const poplar=R(63,n+side*500)<.58;tree(u,rowAt(main,u)+side*(main.width/2+d),poplar?17+7*R(62,n+side*500):9+6*R(62,n+side*500),7000+n+side*500,poplar?2:0);}
    }
   }
+  // Use the *actual* entrance facade, including blocks turned end-on to
+  // the street. The first planting pass above misses the main-street flats
+  // and often projects trunks into the road on shallow frontages.
+  for(const h of homes){
+   if(h.kind!=='apartment'||!h.rects?.length)continue;
+   const [cx,cz,w,d]=h.rects[0],c=Math.cos(h.angle),sn=Math.sin(h.angle);
+   const key=Math.round(h.u*13+h.v*17);
+   function shade(lx,lz,id){
+    const {u,v}=toUV(h.x+c*lx+sn*lz,h.z-sn*lx+c*lz);
+    const r=R(72,id),sp=r<.46?3:r<.86?0:2;
+    tree(u,v,(8.5+4.5*R(73,id))*(sp===2?1.45:1),id+32000,sp);
+   }
+   // Keep the centre of each stair bay open. Where a service lane
+   // fits, put trees on its outer verge, never in the parking strip.
+   const {front,bays,drive1:edge}=apartmentFront(h.rects);
+   const lot=lots.find(l=>l.u===h.u&&l.v===h.v);
+   const path=lot&&pavements.find(q=>q.row===lot.rowIndex&&q.side===lot.side);
+   // A bend can leave space at the centre and pinch the drive at
+   // one end. Check both ends as well, allowing for the kerb.
+   const narrow=[cx-w/2,cx,cx+w/2].some(lx=>{
+    const {u,v}=toUV(h.x+c*lx+sn*edge,h.z-sn*lx+c*edge);
+    return roadGap(u,v)<(path?path.d1+.2:1.2);
+   });
+   for(let i=0;i<=bays;i++){
+    const id=key+i;
+    if(R(70,id)<.21)continue;
+    const lx=cx+(i/bays-.5)*w+(i===0?2:i===bays?-2:0)+1.6*(R(71,id)-.5);
+    shade(lx,narrow?front-3.35-R(75,id)*.8:edge-1.7-R(74,id),id);
+   }
+   // A few crowns along two edges of the rear play lawn. Leave the
+   // 15 × 13 m sand court, its benches and the path around the end open.
+   for(const side of [-1,1]){
+    const id=key+10+side;
+    if(w>30)shade(cx+side*(11.8+R(76,id)*2),cz+d/2+7+7*R(77,id),id);
+    if(R(78,id)>.24)shade(cx+side*(3+5*R(79,id)),cz+d/2+21+R(80,id)*3,id+20);
+   }
+  }
+  // Shade occasional pairs of neighbouring cottages from inside
+  // their fence. Keep the centre gate, utility verge and lane open.
+  for(const lot of lots){
+   if(lot.fence==null||lot.houseWidth<4||lot.width<16)continue;
+   const id=Math.round(lot.u*17+lot.v*11);
+   if(R(81,id)>.41)continue;
+   const u=R(82,id)<.5?lot.left+1.4:lot.right-1.4;
+   if(Math.abs(u-lot.u)<5)continue;
+   const row=rows[lot.rowIndex],v=rowAt(row,u)+lot.side*(row.width/2+lot.fence+1.55+.7*R(83,id));
+   tree(u,v,6+4.5*R(84,id),id+41000,R(85,id)<.4?3:0);
+  }
+  // Check both leaves of the gate and its side wicket after all lots
+  // exist, including older verge trees planted before the adjoining lot.
+  const blocksGate=(u,v)=>lots.some(l=>{
+   if(l.fence==null||Math.abs(l.u-u)>3.8)return false;
+   const row=rows[l.rowIndex],d=(v-rowAt(row,u))*l.side-row.width/2;
+   return d>0&&d<Math.max(l.setback,l.fence+1);
+  });
   // A building placed after a tree wins: drop trunks that ended up inside or against a footprint.
-  for(let i=gardenTrees.length-1;i>=0;i--){const t=gardenTrees[i],tu=toUV(t.x,t.z);if(homes.some(h=>Math.abs(h.u-tu.u)<h.w/2+1.2&&Math.abs(h.v-tu.v)<h.d/2+1.2))gardenTrees.splice(i,1);}
+  for(let i=gardenTrees.length-1;i>=0;i--){const t=gardenTrees[i],tu=toUV(t.x,t.z);if(blocksGate(tu.u,tu.v)||homes.some(h=>Math.abs(h.u-tu.u)<h.w/2+1.2&&Math.abs(h.v-tu.v)<h.d/2+1.2))gardenTrees.splice(i,1);}
   const houseCount=homes.filter(q=>q.kind==='house'||q.kind==='villa').length;
   if(houseCount<(type==='farmstead'?2:8)||type==='town'&&!homes.some(q=>q.kind==='apartment'))continue;
   return {x,z,angle,co,si,half,spread,bend,curve,rowAt,rows,lanes,cross,crossSpans,laneWidth,type,centreU,homes,lots,lotGroups,gardenTrees,point,pavements:pavementPlan,mains};

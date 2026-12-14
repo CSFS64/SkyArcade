@@ -28,7 +28,7 @@ export function buildForestData(world,t,maskData=null){
  return forestLists(world,t,maskData).map((list,k)=>{
   const matrices=new Float32Array(list.length*16),step=Math.max(1,Math.ceil(list.length/(t.lod===0?1800:800))),shadowCount=t.lod<=1?Math.ceil(list.length/step):0,shadows=new Float32Array(shadowCount*16);
   for(let i=0;i<list.length;i++){fillMatrix(matrices,i,list[i]);if(shadowCount&&i%step===0)fillMatrix(shadows,i/step,list[i],true,k);}
-  return {list,matrices,shadows};
+  return {list,matrices,shadows,shadowStep:step};
  });
 }
 export function buildSceneData(kind,world,t,mask){if(kind==='terrain')return buildTerrainData(world,t);if(kind==='forest')return buildForestData(world,t,mask);if(kind==='life'){const v=villageForTile(world,t.x,t.z);return v?villageLife(world,v,{walk:t.walk}):null;}throw Error('Unknown scene build type');}

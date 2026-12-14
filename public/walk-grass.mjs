@@ -10,17 +10,21 @@ import {THERMAL_CLASS} from './thermal.mjs';
 // colour from the surface: meadow, verge, yard; nothing on roads, courts, beds, pavements, driveways or inside
 // buildings) are rebuilt around the walker every few metres. Beyond it the regular grass clumps continue.
 
-const PATCH=8,BLADES=2176,GRID=9,TEX=80; // 8 m patches, ~34 blades/m², 9×9 patches, 80 m textures at 1 m
+const PATCH=8,BLADES=4352,GRID=9,TEX=80; // 8 m patches, ~68 blades/m², 9×9 patches, 80 m textures at 1 m
 
 function bladeGeometry(){
  // Five vertices per blade (root pair, mid pair, tip), three triangles; both sides drawn by the material.
  const pos=[],data=[],along=[],index=[];
  for(let b=0;b<BLADES;b++){
-  const x=hash(b,7,91)*PATCH,z=hash(b,11,93)*PATCH,rnd=hash(b,17,94),h=.125+.315*hash(b,19,95)**1.6,yaw=hash(b,23,96)*Math.PI*2;
+  // Fans of leaves share a root and moisture, not a height or an angle.
+  const root=Math.floor(b/3),leaf=b%3;
+  const x=hash(root,7,91)*PATCH+.066*hash(b,11,102),z=hash(root,11,93)*PATCH+.066*hash(b,7,104),rnd=hash(root,17,94);
+  const h=(.13+.24*hash(root,19,95)**1.6)*(.65+.55*hash(b,53,97));
+  const yaw=hash(root,23,96)*Math.PI*2+leaf*2.13+hash(b,47,98)*.64;
   const k=pos.length/3;
   for(const [v,side] of [[0,-1],[0,1],[.55,-1],[.55,1],[1,0]]){pos.push(0,0,0);data.push(x,z,rnd,h);along.push(v,side,yaw,0);}
-  // Both windings as front faces: normals point up, so a double-sided material would darken the back.
-  index.push(k,k+1,k+3,k,k+3,k+2,k+2,k+3,k+4,k+3,k+1,k,k+2,k+3,k,k+4,k+3,k+2);
+  // Render both sides with one set of indices. Correct backface normals below.
+  index.push(k,k+1,k+3,k,k+3,k+2,k+2,k+3,k+4);
  }
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('bladeData',new THREE.Float32BufferAttribute(data,4));g.setAttribute('bladeShape',new THREE.Float32BufferAttribute(along,4));
  g.setAttribute('normal',new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_,i)=>i%3===1?1:0),3));g.setIndex(index);
@@ -66,7 +70,7 @@ export function makeWalkGrass(scene,world){
  const heightTex=new THREE.DataTexture(heights,TEX,TEX,THREE.RedFormat,THREE.FloatType);heightTex.minFilter=heightTex.magFilter=THREE.NearestFilter;heightTex.needsUpdate=true;
  const maskTex=new THREE.DataTexture(mask,TEX,TEX,THREE.RGBAFormat);maskTex.minFilter=maskTex.magFilter=THREE.LinearFilter;maskTex.colorSpace=THREE.NoColorSpace;maskTex.needsUpdate=true;
  const u={summerRange:SCENE_PROFILE.range,grassHeight:{value:heightTex},grassMask:{value:maskTex},grassOrigin:{value:new THREE.Vector3()},grassEye:{value:new THREE.Vector3()},...WIND};
- const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.9,side:THREE.FrontSide});mat.userData.thermalClass=THERMAL_CLASS.GRASS;
+ const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.9,side:THREE.DoubleSide});mat.userData.thermalClass=THERMAL_CLASS.GRASS;
  const grassSampling=`uniform float summerRange;uniform sampler2D grassHeight;uniform sampler2D grassMask;uniform vec3 grassOrigin;uniform vec3 grassEye;${WIND_GLSL}
 float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(clamp(i,vec2(0.),vec2(${TEX-2}.)));
  float h00=texelFetch(grassHeight,a,0).r,h10=texelFetch(grassHeight,a+ivec2(1,0),0).r,h01=texelFetch(grassHeight,a+ivec2(0,1),0).r,h11=texelFetch(grassHeight,a+ivec2(1,1),0).r;
@@ -83,17 +87,18 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
  float h=bladeData.w*(.42+.8*m.a)*alive;
  float k=bladeShape.x;
  vec2 dir=vec2(cos(bladeShape.z),sin(bladeShape.z)),side=vec2(-dir.y,dir.x);
- float width=alive*(bladeShape.y==0.0?0.0:.012*(1.0-k*.6))*bladeShape.y;
- vec2 bend=windAt(wxz,k,bladeData.z*6.28)*.11*alive+dir*k*k*h*.25;
+ float width=alive*(bladeShape.y==0.0?0.0:(.007+.006*bladeData.z)*(1.0-k*.57))*bladeShape.y;
+ vec2 bend=windAt(wxz,k,bladeData.z*6.28)*.08*alive+dir*(.04+k*k*(.36+.55*fract(bladeData.z*9.)))*h;
  vec3 transformed=vec3(local.x+side.x*width+bend.x,gH(wxz)+k*h,local.y+side.y*width+bend.y);
  // instanceMatrix carries only the patch offset (x,z); remove its y so the ground height is absolute.
  transformed.y-=instanceMatrix[3].y;
- vGrass=m.rgb*.25*(.82+.36*bladeData.z);vGrassK=k;`)
+ vGrass=m.rgb*.25*(.86+.31*fract(bladeData.z*21.4));vGrassK=k;`)
    .replace('#include <beginnormal_vertex>','vec3 objectNormal=vec3(0.0,1.0,0.0);');
   shader.fragmentShader='varying vec3 vGrass;varying float vGrassK;\n'+shader.fragmentShader.replace('#include <color_fragment>',
-   '#include <color_fragment>\n diffuseColor.rgb=vGrass*mix(.45,1.08,vGrassK);');
+   '#include <color_fragment>\n diffuseColor.rgb=vGrass*mix(.58,1.36,vGrassK);')
+   .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal*=faceDirection;');
  };
- mat.customProgramCacheKey=()=>'walk-grass-v2';
+ mat.customProgramCacheKey=()=>'walk-grass-v3';
  const geo=bladeGeometry(),mesh=new THREE.InstancedMesh(geo,mat,GRID*GRID);mesh.frustumCulled=false;mesh.receiveShadow=true;mesh.castShadow=false;mesh.count=0;scene.add(mesh);
  const herbMat=new THREE.MeshStandardMaterial({roughness:.91,vertexColors:true});
  herbMat.userData.thermalClass=THERMAL_CLASS.GRASS;
@@ -151,13 +156,14 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
     const forest=vegetation(world,x,z),v=villageAt(x,z),f=surfaceAt(world,x,z,fieldAt(world,x,z),y,forest,v);
     if(!(f.road>.12||f.court>.25||f.garden>.3||forest>.92||f.kind===2&&f.verge<.25&&f.yard<.3||blocked(v,x,z))){
      // Meadow and verges dense; yards trodden; dry stubble fields sparse and straw coloured; forest floor patchy.
-     dens=f.yard>.65?.55:f.verge>.3?1:forest>.45?.45:f.kind===1?.38:f.kind===3||f.kind===5?.92:.8;
+     dens=f.yard>.65?.86:f.verge>.3?1:forest>.45?.45:f.kind===1?.38:f.kind===3||f.kind===5?.92:.8;
      const cover=areas.length?groundCover(x,z,areas):0;dens*=cover>=1?0:1-cover;
      const n=noise(x/12,z/12,world.seed+361)*.65+noise(x/3,z/3,world.seed+363)*.35;
-     const dry=f.kind===1?.84:Math.min(1,Math.max(0,n-.37)*2.1);
+     // An underlying harvested field must not turn an entire yard to stubble.
+     const dry=f.kind===1&&f.yard<.25&&f.verge<.25?.84:Math.min(1,Math.max(0,n-.44)*2.5);
      const clump=noise(x/2.8,z/2.8,world.seed+362);
      dens*=Math.min(1,.46+clump*.95)*(1-.23*dry);
-     r=.085+.08*dry;g=.105+.035*dry;b=.045+.025*dry;
+     r=.082+.103*dry;g=.127+.026*dry;b=.036+.024*dry;
     }
    }
    mask[o*4]=Math.min(255,r*1020);mask[o*4+1]=Math.min(255,g*1020);mask[o*4+2]=Math.min(255,b*1020);mask[o*4+3]=Math.min(255,dens*255);
@@ -173,7 +179,7 @@ float gH(vec2 p){vec2 t=(p-grassOrigin.xz);vec2 i=floor(t),f=t-i;ivec2 a=ivec2(c
    // Reject whole patches before vertex work. Include their vertical extent
    // and an extra metre for wind, slopes and temporal camera jitter.
    const quality=u.summerRange.value,limit=26*quality;
-   geo.setDrawRange(0,18*Math.floor(BLADES*quality));
+   geo.setDrawRange(0,9*Math.floor(BLADES*quality));
    camera.updateMatrixWorld();
    frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
    const px=Math.floor(x/PATCH),pz=Math.floor(z/PATCH),r=Math.floor(GRID/2);

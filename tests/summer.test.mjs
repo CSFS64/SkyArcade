@@ -75,3 +75,25 @@ test('courtyard details fit the existing plan and keep paths clear',()=>{
   for(const p of pieces)assert.ok(life.obstacles.some(o=>Math.hypot(o.x-p.x,o.z-p.z)<.4));
  }
 });
+
+test('4,5 has shade near the swings without losing play space, parking or gates',()=>{
+ const v=villageForTile(world,4,5);
+ const {claims,props}=villageLife(world,v,{walk:true,audit:true});
+ const swings=props.filter(p=>p.kind==='swing');
+ assert.equal(swings.length,8);
+ assert.equal(props.filter(p=>p.kind==='car').length,23);
+ const shaded=swings.filter(p=>v.gardenTrees.some(t=>t.height>7&&Math.hypot(p.x-t.x,p.z-t.z)<16));
+ assert.ok(shaded.length>=swings.length/2);
+ const keepClear=claims.filter(c=>['road','building','drive','gateway','car','pavement','fixture'].includes(c.kind));
+ for(const t of claims.filter(c=>c.kind==='trunk')){
+  const hit=keepClear.find(c=>overlaps(t.shape,c.shape));
+  assert.ok(!hit,'trunk on '+hit?.kind);
+ }
+});
+
+test('worn streets reuse an intact surface only when its photograph is loaded',()=>{
+ for(const key of ['roadCracked','roadWorn']){
+  assert.match(streetFinish(key,true),/texture2D\(intactRoad/);
+  assert.doesNotMatch(streetFinish(key,false),/intactRoad/);
+ }
+});

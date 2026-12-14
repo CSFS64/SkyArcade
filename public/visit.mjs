@@ -11,7 +11,7 @@ SCENE_PROFILE.walk=true;
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
 import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
-import {marketArrival,chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,BODY_RADIUS,settlementLabels} from './visit-motion.mjs';
+import {marketArrival,settlementArrival,chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,BODY_RADIUS,settlementLabels} from './visit-motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
@@ -103,8 +103,11 @@ function loop(now){
 }
 try{
  const health=await api('/api/health');world=health.world;revision=world.revision;
- const market=new URLSearchParams(location.search).get('visit')==='market'?marketArrival(world):null;
- site=market??chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
+ const visit=new URLSearchParams(location.search).get('visit');
+ const coords=/^(-?\d+),(-?\d+)$/.exec(visit);
+ const market=visit==='market'?marketArrival(world):null;
+ const target=coords&&settlementArrival(world,Number(coords[1]),Number(coords[2]));
+ site=target??market??chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
  await syncClock();renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
  scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize)*.60);/* walking scale: lighter aerial haze */camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.15,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
  lighting.setCoverageSamples(output.samples??0);
@@ -113,5 +116,5 @@ try{
   try{walkGrass=makeWalkGrass(scene,world);}catch(e){console.warn('Grass field unavailable:',e.message);}lighting.register();
  ready=true;last=lastHud=performance.now();requestAnimationFrame(loop);setInterval(()=>syncClock().catch(console.warn),5000);setInterval(traffic,250);void traffic();addEventListener('resize',resize);document.addEventListener('fullscreenchange',()=>{resize();requestAnimationFrame(resize);});
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;if(locked())document.exitPointerLock();setPanel('图形上下文丢失','请刷新页面重新进入。',true);});
- setPanel('居民参观',market?'已到达小镇商店。点击进入第一人称。':'已到达随机定居点。点击进入第一人称。',false);
+ setPanel('居民参观',target?'已抵达定居点 '+target.key+'。点击进入第一人称。':coords?'指定位置没有可参观的定居点，已前往 '+site.key+'。':market?'已到达小镇商店。点击进入第一人称。':'已到达随机定居点。点击进入第一人称。',false);
 }catch(e){console.error(e);setPanel('加载失败',String(e.message||e)+' 请检查场景素材后刷新。',true);}

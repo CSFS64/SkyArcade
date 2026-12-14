@@ -104,16 +104,17 @@ function bakeTree(renderer,model,bounds,withNormals=false){
   cam.position.set(0,.5+3*Math.sin(elevation),3*Math.cos(elevation));cam.up.set(0,elevation===Math.PI/2?0:1,elevation===Math.PI/2?-1:0);cam.lookAt(0,.5,0);cam.updateMatrixWorld(true);
   const buffer=normalPass?normalTarget:target;renderer.setRenderTarget(buffer);renderer.setClearColor(0x000000,0);renderer.autoClear=true;renderer.render(scene,cam);
   const raw=new Uint8Array(N*N*4);renderer.readRenderTargetPixels(buffer,0,0,N,N,raw);
-  const cv=document.createElement('canvas');cv.width=cv.height=N;const cx=cv.getContext('2d'),im=cx.createImageData(N,N);
-  for(let y=0;y<N;y++)im.data.set(raw.subarray((N-1-y)*N*4,(N-y)*N*4),y*N*4);
+  // Keep the readback in bottom-up GPU order. A 2D canvas premultiplies
+  // transparent pixels, erasing the foliage colour padding before mipmapping.
   // Blended edges come out premultiplied over transparent black, and transparent texels are black: both
   // darken the mip levels (distant grass and impostors turned into black specks). Un-premultiply, then
   // fill transparent texels with the mean opaque colour so mipmaps average toward the real colour.
-  {const d=im.data;let sr=0,sg=0,sb=0,n=0;
+  {const d=raw;let sr=0,sg=0,sb=0,n=0;
    for(let i=0;i<d.length;i+=4){const a=d[i+3];if(a>0&&a<255){const k=255/a;d[i]=Math.min(255,d[i]*k);d[i+1]=Math.min(255,d[i+1]*k);d[i+2]=Math.min(255,d[i+2]*k);}if(a>160){sr+=d[i];sg+=d[i+1];sb+=d[i+2];n++;}}
    if(n){const fill=normalPass?[128,128,255]:[sr/n,sg/n,sb/n];for(let i=0;i<d.length;i+=4)if(d[i+3]<8){d[i]=fill[0];d[i+1]=fill[1];d[i+2]=fill[2];}}}
-  cx.putImageData(im,0,0);
-  const tex=new THREE.CanvasTexture(cv);tex.colorSpace=normalPass?THREE.NoColorSpace:THREE.SRGBColorSpace;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());return tex;
+  const tex=new THREE.DataTexture(raw,N,N);
+  tex.magFilter=THREE.LinearFilter;tex.minFilter=THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps=true;tex.needsUpdate=true;tex.colorSpace=normalPass?THREE.NoColorSpace:THREE.SRGBColorSpace;tex.anisotropy=Math.min(16,renderer.capabilities.getMaxAnisotropy());return tex;
  }
  const swaps=[],clones=new Map();
  try{const atlas={side:image(0),oblique:image(Math.PI/4),top:image(Math.PI/2),span};
@@ -375,9 +376,21 @@ export async function makeStreamForest(world,scene,renderer,weather){
   }
  }
  function matrix(p){dummy.position.set(p.x,p.y,p.z);dummy.rotation.set(0,p.s*tau,0);dummy.scale.setScalar(p.height??(10+p.r*9));dummy.updateMatrix();return dummy.matrix;}
- function show(e,visible){if(!chunks.has(e.key)||chunks.get(e.key)[e.species]!==e.entry)return;const m=e.entry.mesh;m.setMatrixAt(e.i,visible?matrix(e.p):hidden);m.instanceMatrix.needsUpdate=true;}
+ function show(e,visible){
+  if(chunks.get(e.key)?.[e.species]!==e.entry)return;
+  const {mesh,shadow,proxy,shadowStep}=e.entry;
+  mesh.setMatrixAt(e.i,visible?matrix(e.p):hidden);mesh.instanceMatrix.needsUpdate=true;
+  // A real, alpha-tested crown casts its own dappled shadow. Retaining
+  // the solid stand-in here filled in all the gaps between branches.
+  if(proxy&&e.i%shadowStep===0){
+   const index=e.i/shadowStep;
+   shadow.setMatrixAt(index,visible?restore.fromArray(proxy,index*16):hidden);
+   shadow.instanceMatrix.needsUpdate=true;
+  }
+ }
+ const restore=new THREE.Matrix4();
  function drop(key){const entries=chunks.get(key);if(!entries)return;for(const e of entries){if(e.mesh){scene.remove(e.mesh);e.mesh.dispose();}if(e.shadow){scene.remove(e.shadow);e.shadow.dispose();}total-=e.list.length;}chunks.delete(key);last=-Infinity;}
- return {get total(){return total;},get nearby(){return nearby;},drop,add(key,t,data){drop(key);const entries=data.map(({list,matrices,shadows},k)=>{if(!list.length)return {list,mesh:null};const a=sets[k],mesh=new THREE.InstancedMesh(a.bill,a.mat,list.length);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.instanceMatrix.array.set(matrices);mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);total+=list.length;let shadow=null;if(shadows.length){shadow=new THREE.InstancedMesh(canopyShadowGeometry,canopyShadowMaterial,shadows.length/16);shadow.instanceMatrix.array.set(shadows);shadow.instanceMatrix.needsUpdate=true;shadow.computeBoundingSphere();shadow.castShadow=true;scene.add(shadow);}return {list,mesh,shadow};});chunks.set(key,entries);last=-Infinity;
+ return {get total(){return total;},get nearby(){return nearby;},drop,add(key,t,data){drop(key);const entries=data.map(({list,matrices,shadows,shadowStep},k)=>{if(!list.length)return {list,mesh:null};const a=sets[k],mesh=new THREE.InstancedMesh(a.bill,a.mat,list.length);mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.instanceMatrix.array.set(matrices);mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);total+=list.length;let shadow=null;if(shadows.length){shadow=new THREE.InstancedMesh(canopyShadowGeometry,canopyShadowMaterial,shadows.length/16);shadow.instanceMatrix.array.set(shadows);shadow.instanceMatrix.needsUpdate=true;shadow.computeBoundingSphere();shadow.castShadow=true;scene.add(shadow);}return {list,mesh,shadow,shadowStep,proxy:shadow&&SCENE_PROFILE.walk?shadows:null};});chunks.set(key,entries);last=-Infinity;
  },update(camera,seconds){if(seconds-last<.45||(lastQuality===SCENE_PROFILE.range.value&&last!==-Infinity&&camera.position.distanceTo(at)<(SCENE_PROFILE.walk?2:12)))return;lastQuality=SCENE_PROFILE.range.value;last=seconds;at.copy(camera.position);nearby=0;
   for(let k=0;k<sets.length;k++){
     const a=sets[k],retained=new Map();

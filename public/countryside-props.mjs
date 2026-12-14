@@ -106,7 +106,11 @@ export async function loadYardArt(){
    if(!parts.length||parts.length>12||triangles>28000||size.y<.001||!Number.isFinite(size.y))throw Error('Prop outside detail budget: '+triangles+' triangles');
    const origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
    for(const part of parts)part.matrix.premultiply(origin);
-   out.push({...a,parts,scale:a.height/size.y});console.info('Yard art loaded:',a.id,triangles);
+   // Low rosettes can be several times wider than they are tall.
+   // Keep a single weed from spreading across a whole gate or footway.
+   const herb=SCENE_PROFILE.walk&&a.kind==='weed'&&!a.id.startsWith('shrub');
+   const scale=Math.min(a.height/size.y,herb?.58/Math.max(size.x,size.z):Infinity);
+   out.push({...a,parts,scale});console.info('Yard art loaded:',a.id,triangles);
   }catch(e){if(a!==shrubFallback)console.warn('Optional yard art:',a.id,e.message);else console.info('Yard art over budget; trying low-poly shrub fallback:',a.id);if(root)root.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}}});}
  }
  if(shrubFallback){
@@ -244,6 +248,20 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const WALL_PAINT=[[1,1,1],[1,1,1],[.74,.86,1.06],[.82,.98,.86],[1.05,.93,.68],[1.04,.86,.82],[.9,.9,.88],[.7,.82,1.02]];
  const ROOF_PAINT=[[1,1,1],[1,1,1],[.5,.78,.55],[.95,.52,.42],[.55,.66,.98],[.78,.62,.5],[.85,.86,.88]];
  const LICENSED_PROXY={'brick-house':{wall:0x9c6e58,roof:0x6e6a66},'wood-house':{wall:0x7f6c58,roof:0x6f7a74},'farm-house':{wall:0xb0a08e,roof:0x8a5a48},'apartment-small':{wall:0xc8c0b0,roof:0x5e5c58},'apartment-block':{wall:0xb9b1a5,roof:0x5e5c58}};
+ // Old roads have stretches of intact aggregate. Reuse the matching
+ // clean photograph and its mips for both streets and courtyard drives.
+ function resurfacing(key,m){
+  if(!SCENE_PROFILE.walk||!m.map)return null;
+  const base=key==='roadCracked'?surfaces.roadConcrete:key==='roadWorn'?surfaces.roadClean:null;
+  if(!base)return null;
+  m.normalScale.setScalar(.38);
+  return base;
+ }
+ function repairShader(sh,base){
+  if(!base)return;
+  sh.uniforms.intactRoad={value:base};
+  sh.fragmentShader='uniform sampler2D intactRoad;\n'+sh.fragmentShader;
+ }
  // ---- Ground patches from street life (pv-*): paving, asphalt, concrete aprons, playground sand, trodden
  // litter. The edge is cut by noise into soil and grass, with leaves along it (see PATCH_MATERIALS).
  const PATCH_TEX={'pv-paver':'paver','pv-asphalt':'patchAsphalt','pv-concrete':'concrete','pv-sand':'dirt','pv-litter':'litter','pv-dirt':'dirt'};
@@ -254,8 +272,10 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  function patchMaterial(k,key){
   const tex=surfaces[key]||null,leaves=k==='pv-litter'?.3:k==='pv-sand'?.8:k==='pv-dirt'?.7:k==='pv-road'?.72:.62,holes=k==='pv-dirt'?.68:.74;
   const m=new THREE.MeshStandardMaterial({color:new THREE.Color(...PATCH_TINT[k]),map:tex,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:1,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-6});
+  const base=resurfacing(key,m);
   if(!tex)m.color.set(k==='pv-asphalt'||k==='pv-road'?0x4a4a48:k==='pv-sand'?0xb8a27c:k==='pv-litter'?0x5a4a32:k==='pv-dirt'?0x6b5a44:0x9c988e);
   m.onBeforeCompile=sh=>{
+   repairShader(sh,base);
    sh.vertexShader='attribute vec3 color;\nvarying vec3 vPatch;varying vec3 vPatchW;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vPatch=color;vPatchW=(modelMatrix*vec4(transformed,1.)).xyz;');
    sh.uniforms.summerRange=SCENE_PROFILE.range;
    sh.fragmentShader='uniform float summerRange;varying vec3 vPatch;varying vec3 vPatchW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
@@ -270,7 +290,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     diffuseColor.rgb*=vPatch.x*(.86+.24*edgeNoise(w*.31+vPatch.z*9.));
     diffuseColor.rgb=mix(diffuseColor.rgb,soil,max(band*.7,outside));
     diffuseColor.rgb=mix(diffuseColor.rgb,leafc,leaf*.75);
-    ${SCENE_PROFILE.walk?streetFinish(key):''}
+    ${SCENE_PROFILE.walk?streetFinish(key,!!base):''}
     float holes=smoothstep(${holes.toFixed(2)},${(holes+.06).toFixed(2)},edgeNoise(w*5.7+11.))*(1.-smoothstep(thr+.2,thr+.8,e));
     diffuseColor.a*=max(cov*(1.-holes),outside*.8);}`);
   };
@@ -283,7 +303,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  // Road ribbons: the vertex alpha runs 0 at the edge to 1 inside; cut it with noise and darken a soil band, so
  // verges are ragged instead of an even fade.
  for(const [k,m] of Object.entries(roadMats)){if(k==='roadDamage')continue;const soil=k==='gravel'||k==='dirt'?'.25':'.55',prev=m.onBeforeCompile,key=m.customProgramCacheKey();
-  m.onBeforeCompile=function(sh,r){prev.call(this,sh,r);
+  const base=resurfacing(k,m);
+  m.onBeforeCompile=function(sh,r){prev.call(this,sh,r);repairShader(sh,base);
    sh.vertexShader='varying vec3 vRoadW;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vRoadW=(modelMatrix*vec4(transformed,1.)).xyz;');
    sh.uniforms.summerRange=SCENE_PROFILE.range;
    sh.fragmentShader='uniform float summerRange;varying vec3 vRoadW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
@@ -291,7 +312,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    {float a0=vColor.a;vec2 w=vRoadW.xz;float n=edgeNoise(w*.7)*.55+edgeNoise(w*2.3)*.3+edgeNoise(w*6.1)*.15;
     float thr=.08+.62*n,cov=smoothstep(thr-.05,thr+.05,a0),band=1.-smoothstep(thr,thr+.3,a0);
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.13,.09)*(.75+.5*edgeNoise(w*4.7)),band*${soil});
-    ${SCENE_PROFILE.walk?streetFinish(k):''}
+    ${SCENE_PROFILE.walk?streetFinish(k,!!base):''}
     diffuseColor.a=min(1.,diffuseColor.a/max(a0,.004))*cov;}
    #endif`);};
   const finish=SCENE_PROFILE.walk?k:soil;

@@ -55,7 +55,7 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  // Fractional coverage for thin cutout foliage and fences in the multisampled walk target.
  if(walk&&coverageSamples>0&&m.alphaTest>0&&!m.transparent)m.alphaToCoverage=true;
  const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
- const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
+ const airUniforms={airWalk:walk?shared.day:{value:0},airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
  if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}

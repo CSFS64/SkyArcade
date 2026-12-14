@@ -37,11 +37,17 @@ export const MEADOW_NORMAL = `
 
 // An occasional flush repair, sealed hairline seam and loose aggregate.
 // The seam is limited to isolated pieces, never a grid or a network of potholes.
-export function streetFinish(key) {
- const paved=['roadClean','roadWorn','asphalt','patchAsphalt'].includes(key);
+export function streetFinish(key,intact=false) {
+ const paved=['roadClean','roadWorn','roadCracked','roadConcrete','asphalt','patchAsphalt'].includes(key);
  const loose=key==='gravel'||key==='dirt';
  if(!loose&&!paved)return '';
  return `
+    ${intact?`
+    float age=edgeNoise(w*.116)*.72+edgeNoise(w*.53)*.28;
+    float fresh=.92-.56*smoothstep(.53,.75,age);
+    vec3 finish=texture2D(intactRoad,vMapUv*1.36).rgb;
+    diffuseColor.rgb=mix(diffuseColor.rgb,finish*${key==='roadCracked'?'1.14':'.82'},fresh*(1.-band));
+    `:''}
     float nearWear=1.-smoothstep(10.,52.,length(vViewPosition)/summerRange);
     if(nearWear>.001){
      vec2 localUV=mat2(.8,.6,-.6,.8)*w;
