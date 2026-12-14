@@ -67,6 +67,9 @@ export function visualSkirt(rect,top,sample,transform){
   for(let i=0;i<n;i++){const a=base+i*2,b=a+2;indices.push(a,a+1,b,b,a+1,b+1);}
   base+=2*(n+1);distance+=length;
  }
+ // Top cap at the plinth level: hidden under walls and landings, it closes the strip beside narrower steps.
+ for(const [cx,cz] of corners){const q=transform(rect.x+cx*rect.w*.5,rect.z+cz*rect.d*.5);vertices.push(q.x,top,q.z);uv.push(q.x/2,q.z/2);}
+ indices.push(base,base+1,base+2,base,base+2,base+3);
  return {vertices,uv,indices};
 }
 

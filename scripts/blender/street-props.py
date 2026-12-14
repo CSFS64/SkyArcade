@@ -26,7 +26,7 @@ Mesh, add, sub, mul, norm, cross, dot, lerp = (kit[k] for k in ('Mesh', 'add', '
 OUT = sys.argv[-1]
 rng = random.Random(4721)
 UV_SPAN = 64.
-ROLES = ['paint', 'steel', 'concrete', 'stone', 'granite', 'brick', 'wood', 'bark', 'felt', 'plastic', 'rubber', 'lens', 'cloth', 'sand', 'leaf', 'tile', 'gold']
+ROLES = ['paint', 'steel', 'concrete', 'stone', 'granite', 'brick', 'wood', 'bark', 'felt', 'plastic', 'rubber', 'lens', 'cloth', 'sand', 'leaf', 'tile', 'gold', 'glass']
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -171,7 +171,7 @@ def vnoise(x, y, z):
 
 
 RUST = hexrgb('6a3a22')
-AO_KEEP = {'lens': 0, 'cloth': .25, 'leaf': .5, 'sand': .7, 'steel': .8, 'gold': .6}
+AO_KEEP = {'glass': 0, 'lens': 0, 'cloth': .25, 'leaf': .5, 'sand': .7, 'steel': .8, 'gold': .6}
 
 
 def wear(role, rgb, x, y, z, ao, rust=1.):
@@ -723,7 +723,93 @@ def stump():
     emit('stump')
 
 
+def mailbox(name, color):
+    """Letterbox for a fence post: sloping lid over a slot with a flap, a door with a lock, hinges and a bracket."""
+    k = K('paint', color)
+    W, Hh, D = .32, .4, .14
+    box(k, (0, Hh / 2, -D / 2), (W, Hh, D), cell=.12)
+    M.quad(k, (-W / 2 - .02, Hh + .005, .01), (W / 2 + .02, Hh + .005, .01), (W / 2 + .02, Hh - .03, -D - .035), (-W / 2 - .02, Hh - .03, -D - .035), n=(0, .97, -.25), cell=None)
+    M.quad(k, (W / 2 + .02, Hh - .002, .01), (-W / 2 - .02, Hh - .002, .01), (-W / 2 - .02, Hh - .037, -D - .035), (W / 2 + .02, Hh - .037, -D - .035), n=(0, -.97, .25), cell=None)
+    box(K('steel', '1f2120'), (0, Hh - .09, -D - .001), (.22, .02, .004))
+    box(k, (0, Hh - .07, -D - .008), (.24, .03, .01))
+    box(k, (0, .15, -D - .006), (W - .05, .2, .008))
+    for y in (.08, .22): tube(K('steel', '4d4f4e'), (-W / 2 + .03, y - .015, -D - .01), (-W / 2 + .03, y + .015, -D - .01), .008, 6)
+    tube(K('steel', 'b9b3a0'), (W / 2 - .06, .15, -D - .01), (W / 2 - .06, .15, -D - .02), .012, 8)
+    box(K('steel', '3a3c3b'), (0, .2, .015), (.06, .3, .03))
+    emit(name, rust=1.2)
+
+
+def kiosk():
+    """Small street kiosk: steel frame, glazed front with goods behind, a sign band, an overhanging roof."""
+    W, D, Hh = 2.6, 1.9, 2.45
+    frame, panel = K('paint', '4a6474'), K('paint', 'b9b6a8')
+    box(K('concrete', 'a29d92'), (0, .06, 0), (W + .2, .12, D + .2), cell=.5)
+    for sx in (-1, 1):
+        for sz in (-1, 1): box(frame, (sx * (W / 2 - .04), .12 + Hh / 2, sz * (D / 2 - .04)), (.08, Hh, .08))
+    for sx in (-1, 1): box(panel, (sx * (W / 2 - .02), .12 + Hh / 2, 0), (.04, Hh, D - .1), cell=.4)
+    box(panel, (0, .12 + Hh / 2, D / 2 - .02), (W - .1, Hh, .04), cell=.4)
+    box(panel, (0, .12 + .45, -D / 2 + .02), (W - .1, .9, .04), cell=.4)
+    for x in (-.65, .65): box(frame, (x, .12 + .9 + .65, -D / 2 + .02), (.05, 1.3, .06))
+    box(frame, (0, 1.02, -D / 2 + .01), (W - .1, .05, .08))
+    M.quad(K('glass', '8fa3ad'), (-W / 2 + .06, 1.05, -D / 2 + .03), (W / 2 - .06, 1.05, -D / 2 + .03), (W / 2 - .06, 2.3, -D / 2 + .03), (-W / 2 + .06, 2.3, -D / 2 + .03), n=(0, 0, -1), cell=None)
+    for i in range(5):
+        for j in range(3):
+            c = rng.choice(['b8432f', 'd9b44a', '3f6f9a', 'e6e1d3', '5c8a4e', '9a3b6a'])
+            box(K('plastic', c), (-1.0 + i * .5 + rng.uniform(-.05, .05), 1.2 + j * .36, -D / 2 + .25), (.36, .26 + rng.uniform(-.05, .05), .2))
+    box(K('wood', '8a6a48'), (0, 1.0, -D / 2 - .12), (W - .3, .04, .28))
+    box(K('paint', '9b2f27'), (0, 2.42, -D / 2 - .03), (W + .1, .3, .04))
+    box(K('paint', 'e8e2d0'), (0, 2.42, -D / 2 - .052), (W - .4, .14, .01))
+    box(K('felt', '2f2e2b'), (0, 2.66, -.1), (W + .4, .08, D + .6), cell=.5)
+    box(K('steel', '6d7072'), (0, 2.6, -D / 2 - .4), (W + .4, .06, .03))
+    emit('kiosk', rust=.8)
+
+
+def goal():
+    """Mini football goal: 3 x 2 m steel tube frame with a sagging net, painted white long ago."""
+    k = K('paint', 'cfccc2')
+    path(k, [(-1.5, 0, 0), (-1.5, 2.0, 0), (1.5, 2.0, 0), (1.5, 0, 0)], .04, 10)
+    path(k, [(-1.5, 0, 0), (-1.5, 0, .9), (1.5, 0, .9), (1.5, 0, 0)], .025, 8)
+    for x in (-1.5, 1.5): tube(k, (x, 2.0, 0), (x, 0, .9), .025, 8)
+    net = K('steel', '9a9a94')
+    for i in range(13):
+        x = -1.5 + i * .25
+        path(net, [(x, 2.0, 0), (x, 1.2, .5), (x, 0, .9)], .004, 3, caps=False)
+    for j in range(7):
+        t = j / 6
+        y, z = 2.0 * (1 - t), .9 * t ** .8
+        tube(net, (-1.5, y, z), (1.5, y, z), .004, 3, caps=False)
+    emit('goal', rust=1.1)
+
+
+def hoop():
+    """Basketball post: steel pole with an arm, a plywood backboard and a ring with a chain net."""
+    k = K('paint', '3e5566')
+    tube(k, (0, -.1, .6), (0, 3.2, .6), .06, 10)
+    path(k, [(0, 3.2, .6), (0, 3.25, .2), (0, 3.25, 0)], .045, 8)
+    box(K('concrete', 'a29d92'), (0, .02, .6), (.4, .06, .4))
+    box(K('wood', 'c8c0ac'), (0, 3.25, -.02), (1.8, 1.05, .03), cell=.3)
+    box(K('paint', 'b8442f'), (0, 3.05, -.04), (.6, .04, .01))
+    ring = [(math.cos(a) * .23, 3.05, -.3 + math.sin(a) * .23) for a in [i * 2 * math.pi / 16 for i in range(17)]]
+    path(K('paint', 'c45a2c'), ring, .01, 6, caps=False)
+    for i in range(8):
+        a = i * 2 * math.pi / 8
+        chain((math.cos(a) * .23, 3.05, -.3 + math.sin(a) * .23), (math.cos(a) * .14, 2.65, -.3 + math.sin(a) * .14), 0, K('steel', '8a8d8f'), .05)
+    emit('hoop', rust=.9)
+
+
+def table():
+    """Yard table for dominoes and chess: concrete legs, a weathered board top, two benches."""
+    for x in (-.5, .5): box(K('concrete', 'a7a398'), (x, .36, 0), (.12, .72, .5), cell=.2)
+    box(K('wood', '8e7a60'), (0, .76, 0), (1.5, .05, .8), cell=.25)
+    for sz in (-1, 1):
+        for x in (-.55, .55): box(K('concrete', 'a7a398'), (x, .21, sz * .75), (.1, .42, .3))
+        box(K('wood', '8a765c'), (0, .45, sz * .75), (1.6, .045, .3), cell=.25)
+    emit('domino')
+
+
 bench(); bench_plain(); urn(); bins()
+for nm, c in (('mailbox-a', '2e5b9a'), ('mailbox-b', '3d6b3c'), ('mailbox-c', '8a8d8f')): mailbox(nm, c)
+kiosk(); goal(); hoop(); table()
 swing(); slide(); carousel(); climber(); sandbox(); bars()
 garage('garage-a', 'brick', 'b8a596', '3f5d44', .9)
 garage('garage-b', 'brick', 'e2ddd2', '3b5878', .7)

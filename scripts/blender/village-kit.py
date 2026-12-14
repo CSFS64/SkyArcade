@@ -604,6 +604,7 @@ def main():
     for a in data.get('settlement', []):
         if a['id'] not in SETTLEMENT_BUILDERS or (only and a['id'] not in only.split(',')): continue
         B = SETTLEMENT_BUILDERS[a['id']](a)
+        B.finish()
         emit('sk-' + a['id'], B.M, B.F, B.rects, B.front, {'plinth': .5}, ground)
     bpy.data.objects.remove(ground)
     bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_extras=True, export_yup=True, export_apply=False,

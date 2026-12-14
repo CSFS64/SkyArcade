@@ -42,15 +42,15 @@ export function streetFixtures(asset, random) {
    place('notices',1.77,2.11);
    place('flag',6,8.85,2.5);
    break;
-  case 'sa-panel5': case 'sa-panel5s': case 'sa-panel9': case 'sa-brick5': case 'sa-house2': {
+  case 'sa-panel5': case 'sa-panel5s': case 'sa-panel9': case 'sa-panel12': case 'sa-tower16': case 'sa-brick5': case 'sa-house2': {
    const sections=asset.baseRects.slice(1);
    for(const porch of sections)place('vestibule',porch.x-mid);
-   const bays=Math.round(w/3.2),pitch=w/bays,floors=asset.id==='sa-house2'?2:asset.id==='sa-panel9'?8:5,storey=asset.id==='sa-house2'?3.1:2.8;
+   const bays=Math.round(w/3.2),pitch=w/bays,floors=asset.id==='sa-house2'?2:asset.id==='sa-tower16'?16:asset.id==='sa-panel12'?12:asset.id==='sa-panel9'?9:5,storey=asset.id==='sa-house2'?3.1:2.8;
    for(let i=0;i<bays;i++){
     const x=(i+.5)*pitch-w/2;
     if(sections.some(q=>Math.abs(q.x-mid-x)<1.65))continue;
     if(random(i)<.36)place('geranium',x,1.55);
-    if(random(i+40)<.42)place('condenser',x,3.99+storey*Math.floor(random(i+60)*Math.min(3,floors-1)));
+    if(random(i+40)<.42)place('condenser',x,3.99+storey*Math.floor(random(i+60)*Math.min(floors>6?floors-1:3,floors-1)));
    }
    break;
   }
@@ -89,7 +89,7 @@ const porches={
  'sa-club':[3,.7,[-6.25,-3.75,-1.25,1.25,3.75,6.25],1.6,.45],
  'sa-villa':[1,.6,[-1.7,1.7],1.15,.25]
 };
-const panelPorch=[1,.7,[],0,0],floorCache=new WeakMap(),BLOCKS=['sa-panel5','sa-panel5s','sa-panel9','sa-brick5','sa-house2'];
+const panelPorch=[1,.7,[],0,0],floorCache=new WeakMap(),BLOCKS=['sa-panel5','sa-panel5s','sa-panel9','sa-panel12','sa-tower16','sa-brick5','sa-house2'];
 export function landing(a,i){
  if(!a.rects)return null;
  if(BLOCKS.includes(a.assetId))return i>0?panelPorch:null;

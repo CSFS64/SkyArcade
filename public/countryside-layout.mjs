@@ -187,7 +187,7 @@ function generateVillage(p,tx,tz){
   }
   // Panel blocks, early brick blocks and two-storey post-war houses, all Blender-built (settlement-kit.py).
   const houses=BUILDING_ASSETS.filter(b=>b.kind==='house');
-  const flat=(j,tall)=>{const q=R(31,j);if(tall&&q<.3)return SETTLEMENT_BY_ID['sa-panel9'];if(q<.62)return SETTLEMENT_BY_ID[R(32,j)<.45?'sa-panel5s':'sa-panel5'];return SETTLEMENT_BY_ID[R(32,j)<.5?'sa-brick5':'sa-house2'];};
+  const flat=(j,tall)=>{const q=R(31,j);if(tall&&q<.3)return SETTLEMENT_BY_ID[q<.11?'sa-panel9':q<.21?'sa-panel12':'sa-tower16'];if(q<.62)return SETTLEMENT_BY_ID[R(32,j)<.45?'sa-panel5s':'sa-panel5'];return SETTLEMENT_BY_ID[R(32,j)<.5?'sa-brick5':'sa-house2'];};
   const mixBrick=.32+.37*R(22),mixWood=.13+.19*R(23);
   const centreQueue={'-1':[],'1':[]};CENTRE[type].forEach((id,i)=>centreQueue[i%2?-1:1].push(SETTLEMENT_BY_ID[id]));
   for(let li=0;li<rows.length;li++)for(const side of [-1,1]){
