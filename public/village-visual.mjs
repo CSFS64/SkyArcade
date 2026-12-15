@@ -53,7 +53,7 @@ export function edgeBlend(offset,length,width,feather=.6){
 }
 // A visible skirt joins a model's existing wall base to the rendered ground.
 // Geometry is not shared with simulation, collision, or placement logic.
-export function visualSkirt(rect,top,sample,transform){
+export function visualSkirt(rect,top,sample,transform,aboveSoil=null){
  const vertices=[],uv=[],indices=[];
  const corners=[[-1,-1],[-1,1],[1,1],[1,-1]];
  let base=0,distance=0;
@@ -62,6 +62,7 @@ export function visualSkirt(rect,top,sample,transform){
   for(let i=0;i<=n;i++){
    const t=i/n,lx=rect.x+(a[0]+(b[0]-a[0])*t)*rect.w*.5,lz=rect.z+(a[1]+(b[1]-a[1])*t)*rect.d*.5;
    const q=transform(lx,lz),ground=sample(q.x,q.z),bottom=Math.min(top-.005,ground-.055),u=(distance+length*t)/2;
+   aboveSoil?.push(top-ground,bottom-ground);
    vertices.push(q.x,top,q.z,q.x,bottom,q.z);uv.push(u,top/2,u,bottom/2);
   }
   for(let i=0;i<n;i++){const a=base+i*2,b=a+2;indices.push(a,a+1,b,b,a+1,b+1);}
@@ -69,6 +70,7 @@ export function visualSkirt(rect,top,sample,transform){
  }
  // Top cap at the plinth level: hidden under walls and landings, it closes the strip beside narrower steps.
  for(const [cx,cz] of corners){const q=transform(rect.x+cx*rect.w*.5,rect.z+cz*rect.d*.5);vertices.push(q.x,top,q.z);uv.push(q.x/2,q.z/2);}
+ aboveSoil?.push(1,1,1,1); // Top caps stay clear of the splash band.
  indices.push(base,base+1,base+2,base,base+2,base+3);
  return {vertices,uv,indices};
 }

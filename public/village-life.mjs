@@ -152,14 +152,39 @@ export function makeKit(world,areas=null){
  function pavementStrip(F,L,wid,{rampA=true,rampB=true}={}){
   const out=[],f=t=>{const r=Math.min(rampA?t/1.8:1,rampB?(L-t)/1.8:1,1);const k=Math.max(0,r);return k*k*(3-2*k);};
   const P=(t,d,h)=>{const q=F(t,d);return [q.x,ground(q.x,q.z)+h,q.z];},kc=[.78,.76,.72],col=[1,1,1];
+  // Short chords follow curved pavements without blocking an entire street
+  // with one large rectangle, or testing every 60 cm ramp in the grass pass.
+  if(areas){
+   for(let t=0;t<L;t+=8){
+    const a=F(t,wid/2-.08),b=F(Math.min(L,t+8),wid/2-.08);
+    areas.push((a.x+b.x)*.5,(a.z+b.z)*.5,Math.hypot(b.x-a.x,b.z-a.z)+.22,
+     wid+.36,-Math.atan2(b.z-a.z,b.x-a.x),0);
+   }
+  }
+  const origin=F(0,0),seed=hash(Math.round(origin.x),Math.round(origin.z),173);
+  const courses=Math.max(2,Math.round(wid/.71)),paving=[courses,wid/courses,seed];
+  const stone=[0,L/Math.max(1,Math.round(L)),seed];
   const cuts=[0];for(let t=0;t<L-.01;){const near=(rampA&&t<2)||(rampB&&t>L-2.2);t=Math.min(L,t+(near?.6:2));cuts.push(t);}
   for(let i=0;i<cuts.length-1;i++){
    const ta=cuts[i],tb=cuts[i+1],sa=.015+.065*f(ta),sb=.015+.065*f(tb),ka=.02+.14*f(ta),kb=.02+.14*f(tb);
    const a=P(ta,0,sa),b=P(tb,0,sb),c=P(tb,wid,sb-.01),dd=P(ta,wid,sa-.01),A=F(ta,0),B=F(tb,wid);
-   quad('slab',a,b,c,dd,[0,1,0],[A.x/2.2,A.z/2.2],[F(tb,0).x/2.2,F(tb,0).z/2.2],[B.x/2.2,B.z/2.2],[F(ta,wid).x/2.2,F(ta,wid).z/2.2],col);
    const k0=P(ta,-.16,ka),k1=P(tb,-.16,kb),t0=P(ta,0,ka),t1=P(tb,0,kb),f0=P(ta,-.16,-.06),f1=P(tb,-.16,-.06);
-   quad('concrete',k0,k1,t1,t0,[0,1,0],[0,0],[(tb-ta)/2,0],[(tb-ta)/2,.08],[0,.08],kc);
-   const nx=(k0[0]-t0[0])/.16,nz=(k0[2]-t0[2])/.16;quad('concrete',f0,f1,k1,k0,[nx,0,nz],[0,0],[(tb-ta)/2,0],[(tb-ta)/2,.11],[0,.11],kc);
+   const nx=(k0[0]-t0[0])/.16,nz=(k0[2]-t0[2])/.16;
+   if(areas){
+    // Only the walking mesh needs the inside face of the raised kerb.
+    const slab=(p,q,r,t,normal,h,meta)=>{
+     const repeat=meta[1]*4;
+     quad('slab',p,q,r,t,normal,[ta/repeat,0],[tb/repeat,0],[tb/repeat,h/repeat],[ta/repeat,h/repeat],meta);
+    };
+    slab(a,b,c,dd,[0,1,0],wid,paving);
+    slab(k0,k1,t1,t0,[0,1,0],.16,stone);
+    slab(f0,f1,k1,k0,[nx,0,nz],.22,stone);
+    slab(a,b,t1,t0,[-nx,0,-nz],.08,stone);
+   }else{
+    quad('slab',a,b,c,dd,[0,1,0],[A.x/2.2,A.z/2.2],[F(tb,0).x/2.2,F(tb,0).z/2.2],[B.x/2.2,B.z/2.2],[F(ta,wid).x/2.2,F(ta,wid).z/2.2],col);
+    quad('concrete',k0,k1,t1,t0,[0,1,0],[0,0],[(tb-ta)/2,0],[(tb-ta)/2,.08],[0,.08],kc);
+    quad('concrete',f0,f1,k1,k0,[nx,0,nz],[0,0],[(tb-ta)/2,0],[(tb-ta)/2,.11],[0,.11],kc);
+   }
    {const g0=P(ta,wid,-.06),g1=P(tb,wid,-.06);quad('concrete',g0,g1,c,dd,[-nx,0,-nz],[0,0],[(tb-ta)/2,0],[(tb-ta)/2,.06],[0,.06],kc);}
    out.push([ta,tb]);
   }

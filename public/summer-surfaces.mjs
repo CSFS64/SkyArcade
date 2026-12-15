@@ -77,9 +77,9 @@ export function streetFinish(key,intact=false) {
  return `
     ${intact?`
     float age=edgeNoise(w*.116)*.72+edgeNoise(w*.53)*.28;
-    float fresh=.92-.56*smoothstep(.53,.75,age);
+    float fresh=${key==='patchAsphalt'?'.80':'.92'}-.56*smoothstep(.53,.75,age);
     vec3 finish=texture2D(intactRoad,vMapUv*1.36).rgb;
-    diffuseColor.rgb=mix(diffuseColor.rgb,finish*${key==='roadCracked'?'1.14':'.82'},fresh*(1.-band));
+    diffuseColor.rgb=mix(diffuseColor.rgb,finish*${key==='roadCracked'?'1.14':key==='patchAsphalt'?'1.17':'.82'},fresh*(1.-band));
     `:''}
     float nearWear=1.-smoothstep(10.,52.,length(vViewPosition)/summerRange);
     if(nearWear>.001){

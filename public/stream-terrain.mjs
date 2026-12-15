@@ -155,7 +155,7 @@ float normalRoad=texture2D(surfaceMask,surfaceUV).g;
  normal=normalize(mix(baseNormalAA,normal,(1.0-smoothstep(280.0,1700.0,length(vViewPosition)))*(1.0-.76*normalRoad)));
  ${SCENE_PROFILE.walk?MEADOW_NORMAL:''}`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
  // Interpolated cloud shade calculated in the vertex stage.
- reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v5-material-palette';return m;};
+ reflectedLight.directDiffuse*=groundCloudShade;reflectedLight.directSpecular*=groundCloudShade;`);};m.customProgramCacheKey=()=> 'stream-land-grounded-v5-material-palette';countryside.contact?.receive(m);return m;};
  const key=t=>`${t.x},${t.z}`;
  function drop(k){const e=loaded.get(k);if(!e)return;forest.drop(k);countryside.drop(k);scene.remove(e.mesh);e.mesh.geometry.dispose();e.mesh.material.dispose();e.tex?.dispose();e.maskTex?.dispose();loaded.delete(k);}
  function build(t,data){const g=new THREE.BufferGeometry();for(const [name,values,size] of [['position',data.positions,3],['normal',data.normals,3],['color',data.colors,3],['uv',data.uv,2]])g.setAttribute(name,new THREE.BufferAttribute(values,size));g.setIndex(new THREE.BufferAttribute(data.indices,1));g.computeBoundingSphere();const m=material(),mesh=new THREE.Mesh(g,m);mesh.receiveShadow=true;mesh.castShadow=t.lod<=1;mesh.position.set(t.x*world.tileSize,0,t.z*world.tileSize);return {mesh,t};}

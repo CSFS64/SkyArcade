@@ -1,4 +1,5 @@
-import {streetFinish} from './summer-surfaces.mjs';
+import {makeStreetContact} from './street-contact.mjs';
+import {streetFinish,turfUniforms} from './summer-surfaces.mjs';
 import {makeClaims,circle} from './placement.mjs';
 import {STREET_LIMITS,streetFixtures} from './street-art.mjs';
 import {windMaterial,WIND} from './wind.mjs';
@@ -155,6 +156,53 @@ const EDGE_NOISE=`
 float edgeHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float edgeNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(edgeHash(i),edgeHash(i+vec2(1,0)),f.x),mix(edgeHash(i+vec2(0,1)),edgeHash(i+vec2(1,1)),f.x),f.y);}
 `;
+// One photographic repeat contains 4 x 4 slabs. Interpolate the metric strip
+// coordinates across bends and ramps, keeping the outer joints at the edges.
+// The existing colour stream holds [courses across, metres per course, seed].
+// Zero courses mark the vertical and horizontal faces of the kerbstones.
+function pavingMaterial(m,photo){
+ if(!photo)m.map.repeat.set(2,2); // fallback atlas is 2 x 2
+ m.normalScale.setScalar(.72);
+ m.onBeforeCompile=sh=>{
+  sh.uniforms.pavingRange=SCENE_PROFILE.range;
+  sh.vertexShader='attribute vec3 color;varying vec3 vPaving;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vPaving=color;');
+  sh.fragmentShader='uniform float pavingRange;varying vec3 vPaving;\n'+EDGE_NOISE+
+   sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    vec2 grid=vMapUv*${photo?'4.':'2.'};
+    vec2 scale=fwidth(grid);
+    bool kerb=vPaving.x<.5;
+    vec2 metres=grid*vPaving.y;
+    // Quantize before hashing: interpolation noise in a nominally constant seed
+    // would otherwise amplify into a moving pattern on oblique slabs.
+    float seed=floor(vPaving.z*81.+.5);
+    float closePaving=1.-smoothstep(9.,41.,length(vViewPosition)/pavingRange);
+    float luma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+    vec3 stone=mix(diffuseColor.rgb,luma*vec3(1.105,1.04,.947),.78);
+    diffuseColor.rgb=stone*${photo?'1.54':'1.'};
+    if(closePaving>0.){
+     vec2 id=floor(grid)+seed;
+     vec2 margin=abs(fract(grid+.5)-.5);
+     float age=edgeHash(id);
+     float chips=edgeNoise(metres*26.+seed);
+     float patina=edgeNoise(metres*1.63+seed);
+     float recess=.009+.008*chips;
+     vec2 aa=clamp(scale,.001,.15);
+     vec2 groove=(1.-smoothstep(vec2(.0),aa+recess,margin))*min(vec2(1.),vec2(.021)/aa);
+     float joint=kerb?groove.x:max(groove.x,groove.y);
+     float verge=kerb?0.:1.-smoothstep(.0,.25,(vPaving.x-grid.y)*vPaving.y+.095*(patina-.5));
+     float gutter=kerb?0.:1.-smoothstep(.0,.18,metres.y);
+     float dirt=clamp(.46*joint+.27*verge+.21*gutter,0.,1.);
+     float detail=1.-smoothstep(.06,.22,length(scale));
+     vec3 worn=diffuseColor.rgb*(1.+(.18*(age-.5)+.17*(chips-.5))*detail+.16*(patina-.5));
+     worn*=1.-vec3(.77,.88,.98)*dirt;
+     float moss=smoothstep(.49,.74,patina)*min(1.,joint+verge);
+     worn=mix(worn,vec3(.074,.079,.036),.42*moss);
+     diffuseColor.rgb=mix(diffuseColor.rgb,worn,closePaving);
+    }`);
+ };
+ m.customProgramCacheKey=()=> 'pavement-courses-v1-'+photo;
+}
+
 // Match existing sky/terrain illumination using one generic material hook.
 export function applySceneryCloud(material,weather){
  if(!weather||!material?.isMeshStandardMaterial||material.userData.sceneryCloud)return;
@@ -182,6 +230,7 @@ export function applySceneryCloud(material,weather){
  material.needsUpdate=true;
 }
 export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null){
+ const contact=SCENE_PROFILE.walk?makeStreetContact(THREE,SCENE_PROFILE.range):null;
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
  const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1,side:THREE.DoubleSide});
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
@@ -219,6 +268,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   // Street lamp lenses: grey by day, glowing sodium-white at night.
   lamp:new THREE.MeshStandardMaterial({color:0x9a9c9e,emissive:0xffc98a,emissiveIntensity:7,roughness:.3})
  };
+ if(SCENE_PROFILE.walk)pavingMaterial(lifeMats.slab,!!surfaces.slab);
  const lampNight={value:0},thermalOn=weather?.light?.thermalOn||{value:0};
  lifeMats.lamp.onBeforeCompile=sh=>{sh.uniforms.lampNight=lampNight;sh.fragmentShader='uniform float lampNight;\n'+sh.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance*=lampNight;');};
  lifeMats.lamp.customProgramCacheKey=()=>'street-lamp-v1';
@@ -252,7 +302,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  // clean photograph and its mips for both streets and courtyard drives.
  function resurfacing(key,m){
   if(!SCENE_PROFILE.walk||!m.map)return null;
-  const base=key==='roadCracked'?surfaces.roadConcrete:key==='roadWorn'?surfaces.roadClean:null;
+  const base=key==='roadCracked'?surfaces.roadConcrete:key==='roadWorn'||key==='patchAsphalt'?surfaces.roadClean:null;
   if(!base)return null;
   m.normalScale.setScalar(.38);
   return base;
@@ -273,6 +323,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   const tex=surfaces[key]||null,leaves=k==='pv-litter'?.3:k==='pv-sand'?.8:k==='pv-dirt'?.7:k==='pv-road'?.72:.62,holes=k==='pv-dirt'?.68:.74;
   const m=new THREE.MeshStandardMaterial({color:new THREE.Color(...PATCH_TINT[k]),map:tex,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:1,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-6});
   const base=resurfacing(key,m);
+  if(contact&&k==='pv-concrete')m.color.setRGB(.87,1.04,1.23);
   if(!tex)m.color.set(k==='pv-asphalt'||k==='pv-road'?0x4a4a48:k==='pv-sand'?0xb8a27c:k==='pv-litter'?0x5a4a32:k==='pv-dirt'?0x6b5a44:0x9c988e);
   m.onBeforeCompile=sh=>{
    repairShader(sh,base);
@@ -302,7 +353,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     `:`diffuseColor.a*=max(cov*(1.-holes),outside*.8);`}
     }`);
   };
-  m.customProgramCacheKey=()=>'patch-v2-'+k+'-'+key;
+  m.customProgramCacheKey=()=>'patch-v3-'+k+'-'+key;
+  contact?.receive(m);
   m.userData.thermalClass=k==='pv-sand'||k==='pv-litter'||k==='pv-dirt'?THERMAL_CLASS.SOIL:k==='pv-asphalt'||k==='pv-road'?THERMAL_CLASS.ASPHALT:THERMAL_CLASS.CONCRETE;
   return m;
  }
@@ -399,6 +451,17 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
  // Building skirts continue the plinth into the ground: plain grey concrete, not rubble stone.
  const skirtMat=new THREE.MeshStandardMaterial({color:new THREE.Color().setScalar(Math.min(4,.3/Math.max(.02,mapReference('concrete')))),map:surfaces.concrete||null,normalMap:surfaces.concreteNormal||null,roughnessMap:surfaces.concreteRough||null,roughness:1,side:THREE.DoubleSide});
  skirtMat.userData.thermalClass=THERMAL_CLASS.CONCRETE;
+ if(contact){
+  // Height above the sampled terrain, including on stepped foundations.
+  skirtMat.onBeforeCompile=sh=>{
+   sh.vertexShader='attribute float aboveSoil;varying float vHeight;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vHeight=aboveSoil;');
+   sh.fragmentShader='varying float vHeight;\n'+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    float splash=1.-smoothstep(.025,.38,vHeight);
+    diffuseColor.rgb*=1.-vec3(.39,.41,.43)*splash*(1.-smoothstep(14.,48.,length(vViewPosition)));`);
+  };
+  skirtMat.customProgramCacheKey=()=> 'footing-height-v1';
+ }
+ if(contact)for(const m of [lifeMats.slab,lifeMats.paver,...Object.values(roadMats)])contact.receive(m);
  for(const m of [footingMat,skirtMat,trimMat,...Object.values(proxyMats),...Object.values(lifeMats),...Object.values(roadMats),...[...buildingArt,...yardArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
@@ -509,6 +572,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
  function updateNear(camera,seconds){
   const p=camera.position;if(!nearDirty&&nearAt&&seconds-nearTime<.4&&Math.hypot(p.x-nearAt.x,p.z-nearAt.z)<3)return;
   if(!nearSets)makeNearSets();nearAt={x:p.x,z:p.z};nearTime=seconds;nearDirty=false;
+  const selected=contact?[]:null;
   const high=p.y-nearGroundHeight(world,p.x,p.z)>60;
   for(const updates of buildingLODs.values())for(const update of updates)update(p);
   updateGardens(p,high);
@@ -518,6 +582,9 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    for(let t=0;t<cfg.ids.length;t++){const set=sets[t];if(!set)continue;const list=picks[t],count=Math.min(list.length/3,cfg.caps[t]),order=Array.from({length:list.length/3},(_,k)=>k);
     if(order.length>count)order.sort((a,b)=>list[a*3]-list[b*3]);
     for(let k=0;k<count;k++){const j=order[k]*3,arr=list[j+2],i=list[j+1];nearPos.set(arr[i],arr[i+1],arr[i+2]);nearQuat.setFromAxisAngle(nearUp,arr[i+3]+(set.asset.yaw||0));
+     if(selected&&(n===1||n===PROPS||n===STREET)&&list[j]<32*32){
+      selected.push(n===1?'car':set.asset.id,arr[i],arr[i+2],arr[i+3]);
+     }
      if(n===1){// Parked cars sit on all four wheels: pitch and roll from the ground.
       const yaw=arr[i+3],fx=Math.sin(yaw),fz=Math.cos(yaw),rx=fz,rz=-fx,hl=1.3,hw=.75,x=arr[i],z=arr[i+2],g=(a,b)=>nearGroundHeight(world,a,b);
       const fl=g(x+fx*hl-rx*hw,z+fz*hl-rz*hw),fr=g(x+fx*hl+rx*hw,z+fz*hl+rz*hw),bl=g(x-fx*hl-rx*hw,z-fz*hl-rz*hw),br=g(x-fx*hl+rx*hw,z-fz*hl+rz*hw);
@@ -528,11 +595,12 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
      if(count&&(n>=YARDS||SCENE_PROFILE.walk)){m.frustumCulled=true;m.computeBoundingSphere();if(n===0)m.boundingSphere.radius+=.4;}}
    }
   }
+  contact?.update(p.x,p.z,selected);
  }
- function drop(key){walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {drop,blocksWalk,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ function drop(key){contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ return {contact,drop,blocksWalk,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
-  const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
+  const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[],above:contact?[]:null},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
   if(t.lod===0)scenicRibbons(ribbons,t);
   if(!v){flushRibbons(group,ribbons);if(group.children.length){scene.add(group);chunks.set(key,group);}return;}
@@ -569,7 +637,9 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);placed.set(a,{asset,y});
    if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
-    for(const r of asset.baseRects){const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform),offset=skirts.vertices.length/3;
+    for(const r of asset.baseRects){
+     const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform,skirts.above);
+     const offset=skirts.vertices.length/3;
      for(const x of mesh.vertices)skirts.vertices.push(x);for(const x of mesh.uv)skirts.uv.push(x);for(const i of mesh.indices)skirts.indices.push(i+offset);}
    }else if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});
   }
@@ -584,7 +654,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    }
    if(fixtures.length){tileNear[STREET].set(key,new Float32Array(fixtures));nearDirty=true;}
   }
-  if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
+  if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));if(skirts.above)g.setAttribute('aboveSoil',new THREE.Float32BufferAttribute(skirts.above,1));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
   const combined=new THREE.Matrix4(),tint=new THREE.Color();
   for(const [asset,homes] of models){
    // A house's static transform is identical for every material batch.
@@ -656,6 +726,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   flushRibbons(group,drive);
   // Fences, gates, poles, wires, gas pipes, wells, woodpiles (village-life.mjs), merged per material.
   const life=prepared||villageLife(world,v,{walk:SCENE_PROFILE.walk});
+  contact?.add(key,placed,v.gardenTrees||[],life.obstacles||[]);
   if(life.obstacles?.length){
    const solid=makeClaims(5);
    for(const shape of life.obstacles)solid.add('solid',shape);
@@ -717,6 +788,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   };
   batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);if(t.lod===0)decorations.set(key,{group,run:decorate}); // fences and yard life only on the nearest tiles
  },dispose(){
+  contact?.dispose();
   for(const k of [...chunks.keys()])drop(k);for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}for(const m of gardenSets||[]){scene.remove(m);m.geometry.dispose();m.material.map?.dispose();m.material.dispose();m.dispose();}unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of [...Object.values(proxyMats),...Object.values(lifeMats)]){for(const t of [m.map,m.normalMap,m.roughnessMap])t?.dispose();m.dispose();}poolMat.dispose();glowMat.dispose();for(const m of roadPatchMats.values())m.dispose();skirtMat.dispose();for(const m of propMats.values())m.dispose();for(const m of Object.values(roadMats))m.dispose();
   const geometries=new Set(),materials=new Set(),textures=new Set();
   for(const a of [...buildingArt,...yardArt,...generatedArt()])for(const p of [...a.parts,...(a.lodParts||[])]){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}
@@ -741,7 +813,29 @@ export function makeGroundCover(scene,world,grass=null){
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geo.setIndex(indices);
  // Grass cards take the ground's lighting (normals up), not the dark side-lit look of vertical quads.
  geo.setAttribute('normal',new THREE.Float32BufferAttribute(new Float32Array(points.length).map((_,i)=>i%3===1?1:0),3));
- const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.FrontSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;if(SCENE_PROFILE.walk)windMaterial(mat,{amp:.22,height:1});const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
+ const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.FrontSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;
+ if(SCENE_PROFILE.walk){
+  if(grass){
+   // Use the same dry/live ground as the nearby blades. Recover the tuft's
+   // relative lightness without multiplying dark baked grass by a second green.
+   mat.onBeforeCompile=sh=>{
+    Object.assign(sh.uniforms,turfUniforms(scene));
+    sh.vertexShader='uniform sampler2D turfMask;uniform vec3 turfWindow;varying float vDry;\n'+sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+     vec2 root=instanceMatrix[3].xz;
+     vec4 sod=texture2D(turfMask,(root-turfWindow.xy+.5)*turfWindow.z);
+     float blend=(1.-smoothstep(18.,29.,length(root-cameraPosition.xz)))*step(.001,turfWindow.z);
+     transformed*=mix(1.,smoothstep(.08,.52,sod.a),blend);
+     vDry=blend*sod.r;`);
+    sh.fragmentShader='varying float vDry;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+     float value=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+     vec3 leaf=mix(vec3(.124,.136,.064),vec3(.241,.192,.095),vDry);
+     diffuseColor.rgb=leaf*clamp(.69+value*4.2,.69,1.56);`);
+   };
+   mat.customProgramCacheKey=()=>'summer-tuft-v1';
+  }
+  windMaterial(mat,{amp:.22,height:1});
+ }
+ const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
  mesh.count=0;mesh.visible=false;mesh.receiveShadow=true;mesh.castShadow=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);
  let last='',lastCount=0,seen=-1;
  return {get count(){return lastCount;},update(camera){const x=camera.position.x,z=camera.position.z,h=elevation(world,x,z);if(camera.position.y-h>90||!contains(world,x,z)){mesh.visible=false;last='';lastCount=0;return;}
