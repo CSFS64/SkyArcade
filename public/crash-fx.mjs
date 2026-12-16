@@ -76,6 +76,8 @@ uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float 
 uniform vec4 fire;uniform vec3 fogColor;uniform float fogDensity;uniform float thermalOn;uniform float thermalAir;uniform float plumeAge;uniform vec3 drift;uniform float fold;
 uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform sampler2D sceneZ;
 uniform vec2 clipPlanes;
+uniform vec4 facade; // outward normal xz, half width and roof level
+uniform vec3 wallCentre; // xz, half depth
 varying vec3 vWorld;
 ${VOL_GLSL}
 float hgPhase(float c,float g){float g2=g*g;return (1.0-g2)/pow(1.0+g2-2.0*g*c,1.5);}
@@ -100,23 +102,31 @@ void main(){
  }
  if(t1<=t0)discard;
  float n=clamp(ceil((t1-t0)/.35),8.0,steps),dt=(t1-t0)/n;
- float jit=.5+.85*(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5);
+ float jit=.5+.46*(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5);
  float Tr=1.0,tFirst=-1.0,thermal=0.0;vec3 col=vec3(0.0);
  float c=dot(rd,sunDir),phase=mix(1.0,hgPhase(c,.55),.45);
  vec3 skyAmb=haze*(.22+.55*day)+vec3(.004,.005,.008);
  float nearDetail=1.-smoothstep(200.,740.,t0);
 
  float evolving=log(1.+plumeAge)*.071;
- vec3 advect=drift+seedOff;
+ // Scale local distances only. Scaling the (potentially kilometre-sized)
+ // random seed with a growing plume scrolls the noise through it every frame.
  for(int i=0;i<64;i++){
   if(float(i)>=n)break;
   float t=t0+(float(i)+jit)*dt;vec3 p=ro+rd*t;
   vec3 u=(p-volMin)/volSize;vec3 v=u*${GRID}.0;
   float g=texture2D(hf,u.xz).r*volSize.y+volMin.y;
   if(p.y<g)break;
+  // Kernels and noise can extend past their parcel centres. Keep the
+  // occupied footprint clear even when viewing past a corner or the roof.
+  if(facade.z>0.&&p.y<facade.w){
+   vec2 delta=p.xz-wallCentre.xy;
+   if(abs(dot(delta,facade.xy))<wallCentre.z &&
+      abs(dot(delta,vec2(-facade.y,facade.x)))<facade.z)continue;
+  }
   // Fold the coordinates of the medium itself. A shared moving noise
   // field joins the lobes, including at their edges and inside the cloud.
-  vec3 q=(p-advect)/fold;
+  vec3 q=(p-drift)/fold+seedOff;
   vec4 w=texture(noise3,q*.018+vec3(evolving,-evolving,.0));
   vec3 warp=(w.rag-vec3(.5,.5,.56))*vec3(5.8,5.1,4.2);
   vec4 f=texture(noise3,(q+warp)*.048+vec3(.0,-evolving*1.8,evolving));
@@ -188,9 +198,9 @@ varying vec2 vUv;varying vec4 vA;
 vec3 fireColor(float h){return vec3(1.0,.12+.75*smoothstep(.12,.95,h),.02+.6*smoothstep(.55,1.0,h))*(.35+4.2*h*h);}
 void main(){
  vec2 uv=vUv;float seed=vA.w;
- float n=texture2D(noiseTex,vec2(uv.x*.6+seed,uv.y*.5-time*1.4)).r*.6+texture2D(noiseTex,vec2(uv.x*1.3-seed,uv.y*1.1-time*2.3)).g*.4;
+ float n=texture2D(noiseTex,vec2(uv.x*.6+seed,uv.y*.5-time*.46)).r*.6+texture2D(noiseTex,vec2(uv.x*1.3-seed,uv.y*1.1-time*.78)).g*.4;
  float x=(uv.x-.5)*2.0+(n-.5)*.8*uv.y;
- x+=.57*(texture2D(noiseTex,vec2(seed+.2*uv.x,uv.y*.57-time*.54)).g-.5);
+ x+=.57*(texture2D(noiseTex,vec2(seed+.2*uv.x,uv.y*.57-time*.3)).g-.5);
  float shape=(1.-x*x)*(1.-uv.y*uv.y)-uv.y*.55+1.47*(n-.5)-.23;
  float a=smoothstep(.0,.51,shape)*vA.z*.53*smoothstep(.0,.19,uv.y);
  if(a<.01)discard;
@@ -345,7 +355,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const u={dens:{value:densRT.texture},lightVol:{value:lightRT.texture},noise3,hf:{value:hfTex},volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)},
    camPos,plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
    fogColor,fogDensity,thermalOn,thermalAir,occA:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},occB:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},
-   sceneZ,clipPlanes};
+   sceneZ,clipPlanes,facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
   const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul});
   const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.onBeforeRender=captureDepth;mesh.visible=false;scene.add(mesh);
   return {densRT,lightRT,hfData,hfTex,u,mat,mesh,vs:null,min:new THREE.Vector3(),size:new THREE.Vector3(),owner:null,count:0};
@@ -451,7 +461,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  // Splat one group of particles into a volume and light it.
  const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),bounds=new THREE.Box3();
  function fillVolume(vol,ev,parts,plume){
-  const st=ev.st,fold=plume?Math.min(8,.68+.48*Math.sqrt(st.t)):.82;
+  const st=ev.st,fold=plume?Math.min(8,.75+.48*(Math.sqrt(st.t+1)-1)):.82;
   bounds.makeEmpty();
   const lo=bounds.min,hi=bounds.max;
   for(const p of parts){
@@ -462,14 +472,21 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   if(!frustum.intersectsBox(bounds))return false;
   if(vol.owner===ev&&vol.plume===plume&&vol.tick===st.t&&vol.thermal===thermalOn.value)return vol.count>0;
   const u=vol.u;
+  const wall=st.wall;
+  if(wall){
+   u.facade.value.set(wall.nx,wall.nz,wall.half,wall.top);
+   u.wallCentre.value.set(wall.cx,wall.cz,wall.depth*.5);
+  }else u.facade.value.set(0,0,0,0);
   u.fold.value=fold;u.plumeAge.value=st.t;
   if(plume)u.drift.value.set(st.cap.x,st.cap.y,st.cap.z);
-  else u.drift.value.set(st.C.x+wind[0]*st.t*.47,st.C.y,st.C.z+wind[2]*st.t*.47);
-  // Leave one spare cell for the snapped origin.
+  else u.drift.value.set(st.C.x+st.lowDrift.x,st.C.y,st.C.z+st.lowDrift.z);
+  // Move the volume continuously with its contents. Stepwise changes in
+  // box size re-phase every integration sample along every view ray.
   for(const axis of ['x','y','z']){
-   const step=Math.max(.25,Math.ceil((hi[axis]-lo[axis])/(GRID-1)*4)*.25);
-   vol.min[axis]=Math.floor(lo[axis]/step)*step;
-   vol.size[axis]=step*GRID;
+   const extent=Math.max(16,(hi[axis]-lo[axis])*1.035);
+   const centre=(lo[axis]+hi[axis])*.5;
+   vol.min[axis]=centre-extent*.5;
+   vol.size[axis]=extent;
   }
   let n=0;
   for(const p of parts){
@@ -550,7 +567,11 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    const parts=st.parts.filter(p=>p.k!==KIND.FLAME&&PLUME.has(p.k)===(g===0)&&!(p.born>st.t)&&p.age<p.life);
    if(parts.length<1)return;
    if(!fillVolume(vol,ev,parts,g===0))return;
-   // Inside the box the front faces are behind the eye: draw the back faces and test nothing (rays still stop at buildings and ground).
+   // World-space sort by the moving box centres can swap two overlapping
+   // layers on alternate frames. Keep the ground haze in front from below.
+   const above=cam.y>st.cap.y;
+   vol.mesh.renderOrder=30+((g===0)===above ? .25 : 0);
+   // Inside the volume only the back faces are visible.
    const m=.6,inside=cam.x>vol.min.x-m&&cam.x<vol.min.x+vol.size.x+m&&cam.y>vol.min.y-m&&cam.y<vol.min.y+vol.size.y+m&&cam.z>vol.min.z-m&&cam.z<vol.min.z+vol.size.z+m;
    const side=inside?THREE.BackSide:THREE.FrontSide;if(vol.mat.side!==side){vol.mat.side=side;vol.mat.depthTest=!inside;vol.mat.needsUpdate=true;}
    const d=Math.hypot(vol.mesh.position.x-cam.x,vol.mesh.position.y-cam.y,vol.mesh.position.z-cam.z);

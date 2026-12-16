@@ -33,6 +33,8 @@ test('fireball rises into a cap that drifts with the wind and outlives the fire'
 test('impact surfaces: wall, roof, ground and water',()=>{
  const env=prepareEnvironment(wallHit.env);
  const w=classifyImpact(wallHit,env,flat);assert.equal(w.surface,'wall');assert.ok(w.n[0]<-.99,'west wall faces -x');
+ assert.equal(classifyImpact({...wallHit,y:100.8},env,flat).surface,'wall');
+ assert.equal(classifyImpact({...wallHit,y:100.8,kind:'terrain'},env,flat).surface,'ground');
  assert.equal(classifyImpact({...wallHit,x:20,y:130.5},env,flat).surface,'roof');
  assert.equal(classifyImpact({...field},prepareEnvironment(field.env),flat).surface,'ground');
  assert.equal(classifyImpact({...field,y:0},prepareEnvironment({ground:'water'}),()=>-3).surface,'water');
@@ -125,4 +127,42 @@ test('aloft soot turns pale, becomes optically thin and finally disperses',()=>{
  assert.ok(pale.length>=25&&pale.some(p=>p.y>220));
  assert.ok(opacity(175)<late);
  assert.equal(opacity(320),0);
+});
+
+test('wind changes affect future motion only and the glow stays at the wreck',()=>{
+ let east=2;
+ const st=createExplosion(field,{groundAt:flat,windAt:()=>[east,0,0],quality:.25});
+ advance(st,60);
+ const travel=st.cap.x-st.C.x;
+ assert.ok(travel>60&&travel<2*60,'aloft drift stays below weather speed');
+ const before=st.lowDrift.x;
+ assert.ok(before>0&&before<travel*.6);
+ east=-2;
+ advance(st,60.1);
+ assert.ok(st.lowDrift.x>=before&&st.lowDrift.x-before<.2,'no texture jump on wind reversal');
+ advance(st,66);
+ assert.ok(st.lowDrift.x<before);
+ assert.equal(st.lowDrift.z,0);
+ assert.equal(st.light.x,st.fires[0].x);
+ assert.equal(st.light.z,st.fires[0].z);
+});
+
+test('smoke climbs a rotated facade, clears its eaves and leaves dust at both sides of the foot',()=>{
+ const angle=.73,c=Math.cos(angle),s=Math.sin(angle);
+ const env={boxes:[[20*c,100,-20*s,10,30,15,angle]],ground:'paved'};
+ const st=createExplosion({...wallHit,x:10*c,z:-10*s,vx:40*c,vz:-40*s,env},
+  {groundAt:flat,windAt:()=>[2*c,0,-2*s],quality:.55});
+ assert.equal(st.wall.half,15);
+ assert.equal(st.wall.depth,20);
+ const along=p=>p.x*s+p.z*c,across=p=>p.x*c-p.z*s;
+ advance(st,2);
+ const column=st.parts.filter(p=>p.k===KIND.STEM&&p.age>0);
+ assert.ok(column.some(p=>across(p)>5&&across(p)<10&&p.y>105&&p.vy>0));
+ const skirt=st.parts.filter(p=>p.k===KIND.SURGE&&p.age>0&&p.y<106);
+ for(const side of [1,-1])assert.ok(skirt.some(p=>side*along(p)>6));
+ advance(st,6);
+ const cap=st.parts.filter(p=>p.k===KIND.FIRE||p.k===KIND.SOOT);
+ assert.ok(cap.some(p=>p.y>130&&across(p)>10&&Math.abs(along(p))<15));
+ assert.ok(st.parts.every(p=>p.age===0||across(p)<=10.001||across(p)>=29.999||
+  Math.abs(along(p))>=14.999||p.y>=129.999));
 });

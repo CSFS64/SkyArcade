@@ -117,7 +117,7 @@ export function classifyImpact(ev,env,groundAt){
   const [lx,lz]=toLocal(b,p.x,p.z);
   if(Math.abs(lx)>b.hx+1.6||Math.abs(lz)>b.hz+1.6||p.y<b.y0-1||p.y>b.y1+1.6)continue;
   if(p.y>b.y1-1.6&&Math.abs(lx)<b.hx+.3&&Math.abs(lz)<b.hz+.3)return {surface:'roof',n:[0,1,0],p:{x:p.x,y:b.y1,z:p.z},box:b};
-  if(p.y-g<1.8)break;
+  if(p.y-g<1.8&&ev.kind!=='building')continue;
   const ox=Math.abs(lx)-b.hx,oz=Math.abs(lz)-b.hz;
   const [nx,nz]=ox>oz?toWorldDir(b,Math.sign(lx)||1,0):toWorldDir(b,0,Math.sign(lz)||1);
   // Contact sits on the face: move it onto the plane.
@@ -150,8 +150,17 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  const water=hit.surface==='water';
  const C={x:P.x+N[0]*2*S+vh[0]*1.5,y:P.y+N[1]*2*S,z:P.z+N[2]*2*S+vh[2]*1.5};
  const shape=plumeShape(ev.seed,hit,open);
+ // A facade has a finite span. The constraint must end at the corner and
+ // at the eaves, even on a rotated building.
+ let wall=null;
+ if(hit.surface==='wall'){
+  const b=hit.box,tx=-N[2],tz=N[0];
+  const alongX=Math.abs(tx*b.c-tz*b.s)>.5,half=alongX?b.hx:b.hz;
+  wall={nx:N[0],nz:N[2],tx,tz,half,cx:b.cx,cz:b.cz,top:b.y1,
+   depth:2*(alongX?b.hz:b.hx)};
+ }
  pushOut(env,C,.4);
- const st={ev,env,hit,S,C,N,P,shape,t:0,parts:[],debris:[],sparks:[],fires:[],cap:{x:C.x,y:C.y,z:C.z,vy:0,r:10*S},
+ const st={ev,env,hit,S,C,N,P,shape,wall,lowDrift:{x:0,z:0},flow:null,t:0,parts:[],debris:[],sparks:[],fires:[],cap:{x:C.x,y:C.y,z:C.z,vy:0,r:10*S},
   dustC,dustAmount,water,rubble,closed,open,light:{x:C.x,y:C.y,z:C.z,i:0},seedR:R,windAt,groundAt,spawn:[],done:false,trailAcc:0};
  const add=o=>{st.parts.push(Object.assign({age:0,dens:.8,heat:0,cool:1,cap:0,capTo:0,drag:1,buoy:0,grow:0,growTau:1,
   rot:R()*6.283,spin:(R()-.5)*.6,var:Math.floor(R()*16),albEnd:null,albT:60,fadeIn:.08,hug:0,warm:0},o));};
@@ -178,7 +187,7 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  // Dust stem drawn up under the cap.
  {
   const nStem=Math.round(215*q*(water?.7:clamp(dustAmount,.4,1.3)));
-  const sx=hit.surface==='wall'?C.x+N[0]*5:P.x,sz=hit.surface==='wall'?C.z+N[2]*5:P.z;
+  const sx=wall?P.x+wall.nx*2.4:P.x,sz=wall?P.z+wall.nz*2.4:P.z;
   for(let i=0;i<nStem;i++){const a=R()*6.283,r=(1+6*Math.sqrt(R()))*S;
    const reach=rayBoxes(env,sx,P.y+1,sz,Math.cos(a),Math.sin(a),r);
    const off=Math.max(0,(hit.surface==='roof'?Math.min(reach,roofEdge(hit.box,sx,sz,Math.cos(a),Math.sin(a))):reach)-.3);
@@ -194,7 +203,11 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
   const amount=water?.8:hit.surface==='roof'?.45:clamp(dustAmount,.4,1.4),nSurge=Math.round(170*q*amount);
   for(let i=0;i<nSurge;i++){
    let a=R()*6.283;
-   if(hit.surface==='wall'){const base=Math.atan2(N[2],N[0]);a=base+(R()-.5)*Math.PI*1.1;}
+   if(wall){
+    // Dust at the base fans out along both sides of the facade.
+    const side=R()*2-1;
+    a=Math.atan2(wall.nz,wall.nx)+Math.sign(side)*Math.sqrt(Math.abs(side))*Math.PI*.5;
+   }
    // Sample the actual direction. Adjacent rays can fall on different
    // sides of a corner. Vary the apron with slope and correlated lobes.
    const dx=Math.cos(a),dz=Math.sin(a);
@@ -203,7 +216,8 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
    // can drift past the edge, rather than originating on the street below.
    const roof=hit.surface==='roof';
    const edge=roof?roofEdge(hit.box,ox,oz,dx,dz):Infinity;
-   const limit=Math.min(edge,Rmax*clamp(.66+.17*Math.sin(a*3+shape.phase)+.09*Math.sin(a*7-shape.axis)-slope*.7,.32,1));
+   const fan=wall ? .48+.49*Math.abs(dx*wall.tx+dz*wall.tz) : 1;
+   const limit=Math.min(edge,Rmax*fan*clamp(.66+.17*Math.sin(a*3+shape.phase)+.09*Math.sin(a*7-shape.axis)-slope*.7,.32,1));
    const bd=rayBoxes(env,ox,gY+1.5,oz,dx,dz,Rmax);
    let r=limit*Math.pow(R(),1.55);const blocked=r>bd-1;
    if(blocked)r=Math.max(0,bd-.7-R()*Math.min(4,bd*.5));
@@ -239,7 +253,7 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  // Fires: the burning wreck (on the roof, at the foot of the wall, on the ground, in the crown) and a burning
  // patch where it struck a wall.
  const fire=(x,y,z,r,dur,power)=>st.fires.push({x,y,z,r,dur,power,acc:0,sacc:0,age:0,phase:R()*6});
- const wreckDur=lerp(140,260,R())*(water?.35:1);
+ const wreckDur=lerp(140,260,R());
  if(hit.surface==='roof')fire(P.x,P.y,P.z,3.5*S,wreckDur,1);
  else if(hit.surface==='wall'){
   const fx=P.x+N[0]*2.5,fz=P.z+N[2]*2.5;fire(fx,groundAt(fx,fz),fz,3.2*S,wreckDur,1);
@@ -249,15 +263,54 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  return st;
 }
 
-// Wind slows near the ground (rough log profile) and drives everything once the blast's own motion dies.
-function windFactor(h){return clamp(.45+.2*Math.log(1+Math.max(0,h)/2),.45,1.7);}
+// The weather vector is already in m/s. Ease from sheltered ground to
+// open air without the previous high-altitude speed multiplier.
+function windFactor(h){return .22+.58*(1-Math.exp(-Math.max(0,h)/42));}
+
+function followFacade(st,p,dt){
+ const {wall:w,P}=st;
+ const height=p.y-w.top;
+ if(height>7)return;
+ const across=(p.x-w.cx)*w.tx+(p.z-w.cz)*w.tz;
+ const gap=(p.x-P.x)*w.nx+(p.z-P.z)*w.nz;
+ if(Math.abs(across)>w.half||gap>12||gap< -w.depth)return;
+ const edge=1-smooth(w.half-2,w.half,Math.abs(across));
+ const near=(1-smooth(2,12,Math.abs(gap)))*edge;
+ if(p.k===KIND.SURGE){
+  // Keep the low skirt separate from the rising column.
+  const along=(p.x-P.x)*w.tx+(p.z-P.z)*w.tz;
+  const slide=Math.tanh(along*.6)*near*6*Math.exp(-p.age/2)*dt;
+  p.vx+=w.tx*slide;p.vz+=w.tz*slide;
+  return;
+ }
+ const carried=CAP_KINDS.has(p.k);
+ if(!carried&&p.k!==KIND.STEM&&p.k!==KIND.SMOKE)return;
+ const normal=p.vx*w.nx+p.vz*w.nz;
+ const climb=near*(1-smooth(-1,3,height));
+ // Suppress motion into the wall. Lift the hot part and keep a narrow
+ // column feeding it. A soft turn over the top releases it to the wind.
+ const strength=carried?Math.exp(-p.age/4):.52;
+ const k=1-Math.exp(-dt*3*climb);
+ const lift=carried?9:5;
+ p.vy+=Math.max(0,lift*strength-p.vy)*k;
+ const turn=near*smooth(-.5,2,height)*(1-smooth(2,7,height));
+ const dv=(clamp((2.1-gap)*.85,-3,2)-normal)*k-6*turn*dt;
+ p.vx+=dv*w.nx;p.vz+=dv*w.nz;
+}
 
 function stepOnce(st,dt){
- const R=st.seedR,{S,C,env,groundAt}=st,t=st.t+dt,cap=st.cap,w=st.windAt(t);
+ const R=st.seedR,{S,C,env,groundAt}=st,t=st.t+dt,cap=st.cap,weather=st.windAt(t);
+ const w=st.flow??=[weather[0],0,weather[2]],response=1-Math.exp(-dt/1.6);
+ w[0]+=(weather[0]-w[0])*response;w[2]+=(weather[2]-w[2])*response;
+ // A new weather sample only changes future drift, never past travel.
+ st.lowDrift.x+=w[0]*dt*windFactor(4);st.lowDrift.z+=w[2]*dt*windFactor(4);
  // Cap: rises fast at first, then settles at a few hundred metres; carried by the wind; keeps spreading.
  const {shape}=st;
  const vy=11.8*S*shape.lift*(t/(t+1.15))*Math.exp(-t/23);
- cap.vy=vy;cap.y+=vy*dt;const cw=windFactor(cap.y-groundAt(cap.x,cap.z));cap.x+=w[0]*cw*dt*smooth(0,8,t);cap.z+=w[2]*cw*dt*smooth(0,8,t);
+ cap.vy=vy;cap.y+=vy*dt;
+ const cw=windFactor(cap.y-groundAt(cap.x,cap.z))*smooth(0,8,t);
+ cap.x+=w[0]*cw*dt;cap.z+=w[2]*cw*dt;
+ if(st.wall&&cap.y<st.wall.top+1)pushOut(env,cap,.75);
  cap.r=S*(10+30*(1-Math.exp(-t/6))+.3*t);
  const om=shape.roll*.94*Math.exp(-t/10),fireR=S*(4+9*(1-Math.exp(-t/.45)));
  const relax=smooth(8,38,t),ax=Math.cos(shape.axis),az=Math.sin(shape.axis);
@@ -291,7 +344,7 @@ function stepOnce(st,dt){
    const pull=Math.max(0,dist-cap.r*.45)*.6;vr-=pr/dist*pull;vv-=hy/dist*pull*.7;
    // As the roll dies the upper and lower layers drift apart. Release
    // the circular constraint so the old cloud frays into wind-stretched strands.
-   const shear=relax*clamp(hy/55,-.45,.45),drift=wf+shear;
+   const shear=relax*clamp(hy/150,-.12,.12),drift=cw+shear;
    const lean=shape.lean*Math.exp(-t/18);
    const tvx=ux*vr*(1-relax)+w[0]*drift+ax*lean*3+relax*.26*Math.sin(p.rot),
     tvz=uz*vr*(1-relax)+w[2]*drift+az*lean*3+relax*.26*Math.cos(p.rot),
@@ -318,6 +371,7 @@ function stepOnce(st,dt){
   // Turbulence: slow, smooth per-particle wander.
   const ph=p.rot*3.1,tw=(p.k===KIND.FIRE||p.k===KIND.SOOT?2.2:1.2)*S;
   p.vx+=Math.sin(t*.7+ph)*tw*dt;p.vz+=Math.cos(t*.6+ph*1.3)*tw*dt;p.vy+=Math.sin(t*.5+ph*.7)*tw*.5*dt;
+  if(st.wall)followFacade(st,p,dt);
   p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;p.rot+=p.spin*dt*Math.exp(-p.age/20);
   // Ground and buildings: gas slides along walls and climbs them; nothing goes below ground.
   const r=Math.min(3,p.size*.19),gnd=(st.water?0:groundAt(p.x,p.z))+r*.6;
@@ -354,7 +408,7 @@ function stepOnce(st,dt){
  for(const f of st.fires){
   f.age+=dt;if(f.age>f.dur+120)continue;
   const life=f.age/f.dur,power=f.power*(f.age<f.dur?(1-smooth(.55,1,life))*(.75+.25*Math.sin(f.age*2.3+f.phase)):0);
-  fireI+=power*(.85+.15*Math.sin(t*17+f.phase)*Math.sin(t*7.3));
+  fireI+=power*(.93+.07*Math.sin(t*6+f.phase)*Math.sin(t*3.1));
   f.acc+=dt*power*24;
   while(f.acc>=1){f.acc-=1;const a=R()*6.283,r=f.r*Math.sqrt(R());
    st.parts.push({k:KIND.FLAME,x:f.x+Math.cos(a)*r,y:f.y+.3,z:f.z+Math.sin(a)*r,vx:0,vy:2.5+3*R(),vz:0,size:(1.2+1.8*R())*(.5+.5*f.power)*Math.sqrt(f.r/3),grow:(2.6+2*R())*Math.sqrt(f.r/3),growTau:.5,
@@ -369,7 +423,11 @@ function stepOnce(st,dt){
  }
  // Light of the blast: a flash, then the fireball, then the fires.
  const flash=Math.exp(-t/.07)*6;
- st.light.i=flash+Math.min(4,heatSum/18)+fireI*.9;st.light.x=lerp(C.x,cap.x,smooth(.5,3,t));st.light.y=lerp(C.y,(st.fires[0]?st.fires[0].y+2:C.y),smooth(4,10,t));st.light.z=lerp(C.z,cap.z,smooth(.5,3,t));
+ const ember=st.fires[0],settle=smooth(1.5,4,t);
+ st.light.i=flash+Math.min(4,heatSum/18)+fireI*.9;
+ st.light.x=lerp(C.x,ember?.x??C.x,settle);
+ st.light.y=lerp(C.y,ember?ember.y+2:C.y,settle);
+ st.light.z=lerp(C.z,ember?.z??C.z,settle);
  st.t=t;
  if(t>LIFETIME_S&&!st.parts.length)st.done=true;
 }
