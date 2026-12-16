@@ -22,6 +22,34 @@ const RUBBLE=[.50,.48,.45]; // pulverised concrete and plaster
 const SOOT=[.055,.05,.046];
 export const LIFETIME_S=330;
 
+// Independent, continuous shape parameters. The same crash keeps its outline
+// across frame rates, while neighbouring crashes need not have the same axis.
+function plumeShape(seed,hit,open){
+ const random=rng(seed^0x5ac097),phase=random()*Math.PI*2;
+ let x=0,z=0;
+ for(let i=0;i<open.length;i++){
+  const a=i*2*Math.PI/open.length,k=1-open[i]/60;
+  x-=Math.cos(a)*k;z-=Math.sin(a)*k;
+ }
+ const wall=hit.surface==='wall';
+ const axis=wall?Math.atan2(hit.n[2],hit.n[0])+Math.PI/2:
+  Math.hypot(x,z)>1?Math.atan2(z,x)+.35*(random()-.5):phase;
+ return {axis,phase,spread:(wall?.48:.14)+.23*random(),lean:random()*.38+.14,
+  lift:.81+.31*random(),roll:.74+.5*random(),veil:50+random()*39};
+}
+
+// Optical weights for the renderer. A cloud can grow and become less opaque
+// before individual parcels expire. Keep diffuse, optically thin edges alive.
+export function opticalWeight(p){
+ const age=p.age,tail=1-smooth(.52*p.life,p.life,age);
+ let k=p.dens*tail*smooth(0,p.fadeIn??.12,age);
+ if(CAP_KINDS.has(p.k))k*=.84/(1+Math.pow(age/15,2.48));
+ if(p.k===KIND.SURGE)k*=.66/(1+age*.36);
+ if(p.k===KIND.STEM)k*=1/(1+age*.08);
+ if(p.k===KIND.SMOKE)k*=.84/(1+age*.07);
+ return k;
+}
+
 export function rng(seed){let a=seed>>>0;return ()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
 const lerp=(a,b,t)=>a+(b-a)*t,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t);};
 const mix3=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
@@ -76,6 +104,11 @@ export function rayBoxes(env,x,y,z,dx,dz,max){
  }
  return best;
 }
+function roofEdge(b,x,z,dx,dz){
+ const [u,v]=toLocal(b,x,z),du=b.c*dx-b.s*dz,dv=b.s*dx+b.c*dz;
+ const exit=(q,d,h)=>Math.abs(d)<1e-7?Infinity:(Math.sign(d)*h-q)/d;
+ return Math.max(0,Math.min(exit(u,du,b.hx),exit(v,dv,b.hz)));
+}
 // What the aircraft struck: open ground, a roof, a wall (with its outward normal), a tree, or water.
 export function classifyImpact(ev,env,groundAt){
  const g=groundAt(ev.x,ev.z),p={x:ev.x,y:ev.y,z:ev.z};
@@ -116,8 +149,9 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  const dustC=mix3(dust.c,RUBBLE,rubble),dustAmount=hit.surface==='roof'?.35:hit.surface==='wall'?.85:hit.surface==='tree'?.55:dust.amount+rubble*.4;
  const water=hit.surface==='water';
  const C={x:P.x+N[0]*2*S+vh[0]*1.5,y:P.y+N[1]*2*S,z:P.z+N[2]*2*S+vh[2]*1.5};
- const base=groundAt(C.x,C.z);
- const st={ev,env,hit,S,C,N,P,t:0,parts:[],debris:[],sparks:[],fires:[],cap:{x:C.x,y:C.y,z:C.z,vy:0,r:10*S},
+ const shape=plumeShape(ev.seed,hit,open);
+ pushOut(env,C,.4);
+ const st={ev,env,hit,S,C,N,P,shape,t:0,parts:[],debris:[],sparks:[],fires:[],cap:{x:C.x,y:C.y,z:C.z,vy:0,r:10*S},
   dustC,dustAmount,water,rubble,closed,open,light:{x:C.x,y:C.y,z:C.z,i:0},seedR:R,windAt,groundAt,spawn:[],done:false,trailAcc:0};
  const add=o=>{st.parts.push(Object.assign({age:0,dens:.8,heat:0,cool:1,cap:0,capTo:0,drag:1,buoy:0,grow:0,growTau:1,
   rot:R()*6.283,spin:(R()-.5)*.6,var:Math.floor(R()*16),albEnd:null,albT:60,fadeIn:.08,hug:0,warm:0},o));};
@@ -126,45 +160,58 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  // Fireball: hot puffs thrown out from the centre, braked hard by the air, swelling, cooling into soot.
  const nFire=Math.round(110*q);
  for(let i=0;i<nFire;i++){
-  const d=hemi(),k=Math.pow(R(),.6),sp=(24+34*k)*S;
+  const d=hemi(),k=Math.pow(R(),.6),a=Math.atan2(d[2],d[0]);
+  const lobe=Math.cos(2*(a-shape.axis))*shape.spread+.19*Math.sin(3*a+shape.phase);
+  const sp=(24+34*k)*S*(1+lobe*.65);
   // A dive carries the fireball forward along the ground; a wall hit spreads it along the wall.
   const dv=[d[0]+vh[0]*.35,d[1]+Math.max(0,vh[1])*.35,d[2]+vh[2]*.35];
   add({k:KIND.FIRE,x:C.x+d[0]*1.5,y:C.y+d[1]*1.5,z:C.z+d[2]*1.5,vx:dv[0]*sp,vy:dv[1]*sp*.85+3,vz:dv[2]*sp,size:(3+3*R())*S,grow:(9+5*R())*S,growTau:.45,
-   life:(140+90*R())*(water?.8:1),heat:1,cool:(1.3+1.5*(1-k))*lerp(.85,1.15,R()),drag:3.6,buoy:2.5,dens:.85+.15*R(),alb:SOOT.slice(),
-   albEnd:[.40+.12*R(),.39+.12*R(),.37+.12*R()],albT:lerp(45,110,R()),capTo:1,capAt:lerp(.5,1.8,R()),born:R()*.12});
+   life:(195+105*R())*(water?.8:1),heat:1,cool:(1.3+1.5*(1-k))*lerp(.85,1.15,R()),drag:3.6,buoy:2.5,dens:.85+.15*R(),alb:SOOT.slice(),
+   albEnd:[.40+.12*R(),.39+.12*R(),.37+.12*R()],albT:shape.veil*lerp(.65,1.2,R()),capTo:1,capAt:lerp(.5,1.8,R()),born:R()*.12});
  }
  // Soot wrapping the fireball from its edges (1.5-3.5 s in the reference).
  const nSoot=Math.round(130*q);
  for(let i=0;i<nSoot;i++){
-  add({k:KIND.SOOT,born:lerp(.25,2.6,Math.pow(R(),.8)),life:(150+100*R()),size:(6+4*R())*S,grow:(11+6*R())*S,growTau:1.5,heat:.35*R(),cool:.6,
-   drag:2,buoy:1,dens:.7+.25*R(),alb:SOOT.slice(),albEnd:[.42+.12*R(),.41+.12*R(),.39+.12*R()],albT:lerp(50,120,R()),capTo:1,capAt:.1,ring:true,x:C.x,y:C.y,z:C.z,vx:0,vy:0,vz:0});
+  add({k:KIND.SOOT,born:lerp(.25,2.6,Math.pow(R(),.8)),life:(200+112*R()),size:(6+4*R())*S,grow:(11+6*R())*S,growTau:1.5,heat:.35*R(),cool:.6,
+   drag:2,buoy:1,dens:.7+.25*R(),alb:SOOT.slice(),albEnd:[.42+.12*R(),.41+.12*R(),.39+.12*R()],albT:shape.veil*lerp(.7,1.25,R()),capTo:1,capAt:.1,ring:true,x:C.x,y:C.y,z:C.z,vx:0,vy:0,vz:0});
  }
  // Dust stem drawn up under the cap.
- if(!water||true){
-  const nStem=Math.round(150*q*(water?.7:clamp(dustAmount,.4,1.3)));
+ {
+  const nStem=Math.round(215*q*(water?.7:clamp(dustAmount,.4,1.3)));
   const sx=hit.surface==='wall'?C.x+N[0]*5:P.x,sz=hit.surface==='wall'?C.z+N[2]*5:P.z;
-  for(let i=0;i<nStem;i++){const a=R()*6.283,r=(2+12*Math.sqrt(R()))*S;
-   add({k:KIND.STEM,born:lerp(.35,26,Math.pow(R(),1.8)),x:sx+Math.cos(a)*r,z:sz+Math.sin(a)*r,y:0,vx:0,vy:0,vz:0,size:(5+3*R())*S,grow:(10+7*R())*S,growTau:3,
+  for(let i=0;i<nStem;i++){const a=R()*6.283,r=(1+6*Math.sqrt(R()))*S;
+   const reach=rayBoxes(env,sx,P.y+1,sz,Math.cos(a),Math.sin(a),r);
+   const off=Math.max(0,(hit.surface==='roof'?Math.min(reach,roofEdge(hit.box,sx,sz,Math.cos(a),Math.sin(a))):reach)-.3);
+   add({k:KIND.STEM,born:lerp(.12,21,Math.pow(R(),1.52)),x:sx+Math.cos(a)*off,z:sz+Math.sin(a)*off,y:0,vx:0,vy:0,vz:0,size:(5+3*R())*S,grow:(14+7*R())*S,growTau:1.9,
     life:lerp(45,95,R()),drag:1.2,buoy:0,dens:(water?.45:.5)*(.7+.3*R()),alb:water?[.78,.8,.82]:dustC.map(v=>v*lerp(.9,1.1,R())),albEnd:null,stem:true});}
  }
  // Shock front: the dust it lifts marks a ring racing outwards (~230 m/s at first, slowing within a second),
  // stopped where a wall stands in the way (the dust is thrown up the wall instead), then left to billow and drift.
  {
-  const Rmax=(water?60:74)*S,tau=.32,dirs=48,ox=hit.surface==='wall'?C.x+N[0]*2:P.x,oz=hit.surface==='wall'?C.z+N[2]*2:P.z;
+  const Rmax=(water?60:74)*S,tau=.32,ox=hit.surface==='wall'?C.x+N[0]*2:P.x,oz=hit.surface==='wall'?C.z+N[2]*2:P.z;
   const gY=hit.surface==='ground'||hit.surface==='water'||hit.surface==='roof'?P.y:groundAt(ox,oz);
-  const block=[];for(let i=0;i<dirs;i++){const a=i/dirs*Math.PI*2;block.push(rayBoxes(env,ox,gY+1.5,oz,Math.cos(a),Math.sin(a),Rmax));}
-  st.front={x:ox,z:oz,y:gY,rmax:Rmax,tau,block};
+  const groundOrigin=groundAt(ox,oz);
   const amount=water?.8:hit.surface==='roof'?.45:clamp(dustAmount,.4,1.4),nSurge=Math.round(170*q*amount);
   for(let i=0;i<nSurge;i++){
    let a=R()*6.283;
    if(hit.surface==='wall'){const base=Math.atan2(N[2],N[0]);a=base+(R()-.5)*Math.PI*1.1;}
-   const bd=block[((Math.round(a/(Math.PI*2)*dirs)%dirs)+dirs)%dirs];
-   let r=3+(Rmax*.92-3)*Math.pow(R(),.8);const blocked=r>bd-2;if(blocked)r=Math.max(2,bd-1.2);
-   const born=-tau*Math.log(1-Math.min(.97,r/Rmax)),front=(Rmax-r)/tau,dx=Math.cos(a),dz=Math.sin(a);
+   // Sample the actual direction. Adjacent rays can fall on different
+   // sides of a corner. Vary the apron with slope and correlated lobes.
+   const dx=Math.cos(a),dz=Math.sin(a);
+   const slope=(groundAt(ox+dx*14,oz+dz*14)-groundOrigin)/14;
+   // Keep roof dust on its own deck at emission. Once airborne it
+   // can drift past the edge, rather than originating on the street below.
+   const roof=hit.surface==='roof';
+   const edge=roof?roofEdge(hit.box,ox,oz,dx,dz):Infinity;
+   const limit=Math.min(edge,Rmax*clamp(.66+.17*Math.sin(a*3+shape.phase)+.09*Math.sin(a*7-shape.axis)-slope*.7,.32,1));
+   const bd=rayBoxes(env,ox,gY+1.5,oz,dx,dz,Rmax);
+   let r=limit*Math.pow(R(),1.55);const blocked=r>bd-1;
+   if(blocked)r=Math.max(0,bd-.7-R()*Math.min(4,bd*.5));
+   const born=-tau*Math.log(1-Math.min(.97,r/Rmax)),front=(Rmax-r)/tau;
    const near=1-r/Rmax;
-   add({k:KIND.SURGE,born,x:ox+dx*r,z:oz+dz*r,y:gY+.8,vx:dx*(blocked?0:front*.1),vy:blocked?front*.08+5+4*R():1+2.5*R(),vz:dz*(blocked?0:front*.1),
+   add({k:KIND.SURGE,born,x:ox+dx*r,z:oz+dz*r,y:(hit.surface==='roof'?gY:water?0:groundAt(ox+dx*r,oz+dz*r))+.8,vx:dx*(blocked?0:front*.055),vy:blocked?front*.039+2+4*R():1+2.5*R(),vz:dz*(blocked?0:front*.055),
     size:(2.5+2*R())*S*(.7+.6*near),grow:(8+7*R())*S*(.75+.6*near),growTau:2.5,life:lerp(28,70,R()),drag:1.1,buoy:blocked?.4:-.2,
-    dens:(water?.5:.58)*(.65+.35*R())*(.7+.5*near),alb:water?[.85,.87,.9]:dustC.map(v=>v*lerp(.88,1.1,R())),hug:blocked?0:1});
+    dens:(water?.5:.58)*(.65+.35*R())*(.7+.5*near),alb:water?[.85,.87,.9]:dustC.map(v=>v*lerp(.88,1.1,R())),hug:blocked||roof?0:1});
   }
  }
  // Water: a white spray dome and steam instead of the dust.
@@ -183,11 +230,11 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
   const big=R()<.08,sz=big?lerp(.4,1,R()):R()<.6?lerp(.04,.14,R()):lerp(.14,.35,R());
   st.debris.push({x:C.x,y:C.y,z:C.z,vx:up[0]*sp+vh[0]*6,vy:up[1]*sp,vz:up[2]*sp+vh[2]*6,size:sz,drag:big?.02:lerp(.05,.2,R()),
    rx:R()*6,ry:R()*6,rz:R()*6,spin:[(R()-.5)*14,(R()-.5)*14,(R()-.5)*14],shape:Math.floor(R()*3),
-   col:R()<.6?debCol:(R()<.5?SOOT:[.09,.085,.08]),trail:sz>.12&&R()<.28,burn:sz>.12&&R()<.22?lerp(15,80,R()):0,heat:1,rest:false,age:0,born:R()*.05});
-  const last=st.debris[st.debris.length-1];if(last.burn)last.trail=true;
+   col:R()<.6?debCol:(R()<.5?SOOT:[.09,.085,.08]),trail:sz>.12&&R()<.046,burn:!water&&sz>.12&&R()<.045?lerp(15,80,R()):0,heat:1,rest:false,age:0,born:R()*.05});
+  const last=st.debris[st.debris.length-1];if(last.burn&&sz>.25)last.trail=true;
  }
  // Sparks: short bright streaks thrown far.
- const nSpark=Math.round(110*q);
+ const nSpark=Math.round(34*q);
  for(let i=0;i<nSpark;i++){const d=hemi(),sp=lerp(40,115,R());st.sparks.push({x:C.x,y:C.y,z:C.z,vx:d[0]*sp,vy:d[1]*sp+5,vz:d[2]*sp,life:lerp(.35,1.6,R()),age:-R()*.12,heat:1});}
  // Fires: the burning wreck (on the roof, at the foot of the wall, on the ground, in the crown) and a burning
  // patch where it struck a wall.
@@ -198,7 +245,7 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
   const fx=P.x+N[0]*2.5,fz=P.z+N[2]*2.5;fire(fx,groundAt(fx,fz),fz,3.2*S,wreckDur,1);
   fire(P.x+N[0]*.6,P.y,P.z+N[2]*.6,2*S,lerp(50,110,R()),.55);
  }else if(hit.surface==='tree'){fire(P.x,P.y,P.z,2.5*S,lerp(30,70,R()),.6);fire(P.x,groundAt(P.x,P.z),P.z,3*S,wreckDur*.8,.9);}
- else fire(P.x+vh[0]*3,(water?0:groundAt(P.x+vh[0]*3,P.z+vh[2]*3)),P.z+vh[2]*3,(water?6:4)*S,wreckDur,water?.8:1);
+ else if(!water)fire(C.x,groundAt(C.x,C.z),C.z,3.2*S,wreckDur,1);
  return st;
 }
 
@@ -208,20 +255,24 @@ function windFactor(h){return clamp(.45+.2*Math.log(1+Math.max(0,h)/2),.45,1.7);
 function stepOnce(st,dt){
  const R=st.seedR,{S,C,env,groundAt}=st,t=st.t+dt,cap=st.cap,w=st.windAt(t);
  // Cap: rises fast at first, then settles at a few hundred metres; carried by the wind; keeps spreading.
- const vy=15*S*(t/(t+.9))*Math.exp(-t/20);
+ const {shape}=st;
+ const vy=11.8*S*shape.lift*(t/(t+1.15))*Math.exp(-t/23);
  cap.vy=vy;cap.y+=vy*dt;const cw=windFactor(cap.y-groundAt(cap.x,cap.z));cap.x+=w[0]*cw*dt*smooth(0,8,t);cap.z+=w[2]*cw*dt*smooth(0,8,t);
  cap.r=S*(10+30*(1-Math.exp(-t/6))+.3*t);
- const om=1.1*Math.exp(-t/14)+.08,ring=cap.r*.55,fireR=S*(4+9*(1-Math.exp(-t/.45)));
+ const om=shape.roll*.94*Math.exp(-t/10),fireR=S*(4+9*(1-Math.exp(-t/.45)));
+ const relax=smooth(8,38,t),ax=Math.cos(shape.axis),az=Math.sin(shape.axis);
  let heatSum=0;
  for(const p of st.parts){
   if(p.born!==undefined){if(t<p.born)continue;
    if(p.age===0&&p.ring){const d=(()=>{const u=R()*2-1,a=R()*6.283,s=Math.sqrt(1-u*u);return [s*Math.cos(a),Math.abs(u)*.8+.1,s*Math.sin(a)];})();
-    p.x=cap.x+d[0]*fireR*.95;p.y=Math.max(cap.y,C.y)+d[1]*fireR*.8;p.z=cap.z+d[2]*fireR*.95;p.vx=d[0]*6;p.vy=d[1]*6+vy;p.vz=d[2]*6;}
-   if(p.age===0&&p.stem){p.y=groundAt(p.x,p.z)+p.size*.3;}}
+    const r=fireR*(.89+shape.spread*Math.cos(2*(Math.atan2(d[2],d[0])-shape.axis))*.72);
+    const reach=Math.min(r,rayBoxes(env,cap.x,cap.y,cap.z,d[0],d[2],r));
+    p.x=cap.x+d[0]*reach;p.y=Math.max(cap.y,C.y)+d[1]*fireR*.8;p.z=cap.z+d[2]*reach;p.vx=d[0]*6;p.vy=d[1]*6+vy;p.vz=d[2]*6;}
+   if(p.age===0&&p.stem){p.y=(st.hit.surface==='roof'?st.P.y:st.water?0:groundAt(p.x,p.z))+p.size*.3;}}
   p.age+=dt;if(p.age>p.life){p.dead=true;continue;}
   const gh=p.y-groundAt(p.x,p.z),wf=windFactor(gh);
   // Cooling, puff growth, drag towards the (height-scaled) wind.
-  if(p.heat>0){p.heat=Math.exp(-Math.pow(p.age/p.cool,1.7))*(p.k===KIND.SOOT?.35:1);heatSum+=p.heat*(p.k===KIND.FIRE?1:.3);}
+  if(p.heat>0){p.initialHeat??=p.heat;p.heat=p.initialHeat*Math.exp(-Math.pow(p.age/p.cool,1.7));heatSum+=p.heat*(p.k===KIND.FIRE?1:.3);}
   p.size+= (p.grow-p.size)*(1-Math.exp(-dt/p.growTau));p.grow+=dt*S*(p.k===KIND.SURGE?.3:p.k===KIND.STEM?.25:p.k===KIND.FIRE||p.k===KIND.SOOT?1.1:p.k===KIND.SMOKE?.35:.15)*Math.exp(-p.age/45);
   const dr=(1-Math.exp(-p.drag*dt))*(1-p.cap);
   p.vx+=(w[0]*wf-p.vx)*dr*(p.k===KIND.FIRE&&p.age<1?.15:1);p.vz+=(w[2]*wf-p.vz)*dr*(p.k===KIND.FIRE&&p.age<1?.15:1);if(p.k!==KIND.STEM)p.vy-=p.vy*dr;
@@ -231,29 +282,37 @@ function stepOnce(st,dt){
   if(p.capTo>0&&p.age>(p.capAt??0))p.cap=Math.min(p.capTo,p.cap+dt/1.2);
   if(p.cap>0){
    const rx=p.x-cap.x,rz=p.z-cap.z,rh=Math.hypot(rx,rz)||1e-3,ux=rx/rh,uz=rz/rh,hy=(p.y-cap.y)/.7;
+   const side=ux*ax+uz*az;
+   const ring=cap.r*(.51+.40*shape.spread*(2*side*side-1)+.08*Math.sin(3*Math.atan2(uz,ux)+shape.phase));
    const pr=rh-ring,dist=Math.hypot(pr,hy)||1e-3;
    // poloidal roll: up through the middle, out over the top, down the outside, in along the bottom
    let vr=om*hy,vv=-om*pr*.7;
    // keep the cloud together around the ring core
    const pull=Math.max(0,dist-cap.r*.45)*.6;vr-=pr/dist*pull;vv-=hy/dist*pull*.7;
-   const tx=cap.vx??0;void tx;
-   const tvx=ux*vr+w[0]*wf,tvz=uz*vr+w[2]*wf,tvy=vv+vy;
+   // As the roll dies the upper and lower layers drift apart. Release
+   // the circular constraint so the old cloud frays into wind-stretched strands.
+   const shear=relax*clamp(hy/55,-.45,.45),drift=wf+shear;
+   const lean=shape.lean*Math.exp(-t/18);
+   const tvx=ux*vr*(1-relax)+w[0]*drift+ax*lean*3+relax*.26*Math.sin(p.rot),
+    tvz=uz*vr*(1-relax)+w[2]*drift+az*lean*3+relax*.26*Math.cos(p.rot),
+    tvy=vv*(1-relax)+vy*(1+side*lean)-relax*hy*.009;
    const k=1-Math.exp(-dt*2.2*p.cap);p.vx+=(tvx-p.vx)*k;p.vy+=(tvy-p.vy)*k;p.vz+=(tvz-p.vz)*k;
   }
   if(p.k===KIND.STEM){
    // Inflow under the cap: drawn towards the axis and up, thinning out once the cap has gone high.
-   const rx=cap.x-p.x,rz=cap.z-p.z,rh=Math.hypot(rx,rz)||1e-3,below=cap.y-cap.r*.5-p.y;
-   const lift=below>0?(vy+2+below*.25)*Math.exp(-t/45):0;
+   const u=clamp((p.y-st.P.y)/Math.max(1,cap.y-st.P.y),0,1);
+   const rx=lerp(C.x,cap.x,u)-p.x,rz=lerp(C.z,cap.z,u)-p.z,rh=Math.hypot(rx,rz)||1e-3,below=cap.y-cap.r*.32-p.y;
+   const lift=below>0?(vy*.88+2+below*.14)*Math.exp(-t/45):0;
    const inr=Math.max(0,rh-cap.r*.22)*.25*Math.exp(-t/40);
    const k=1-Math.exp(-dt*1.5);p.vx+=(rx/rh*inr+w[0]*wf-p.vx)*k;p.vz+=(rz/rh*inr+w[2]*wf-p.vz)*k;p.vy+=(lift-p.vy)*k;
    // reaching the cap, it becomes part of it
-   if(below<cap.r*.2&&p.capTo===0){p.capTo=.6;p.capAt=0;}
+   if(t>3&&u>.64&&below<cap.r*.2&&p.capTo===0){p.capTo=.6;p.capAt=0;}
   }
   if(p.hug){
    // Density current: stays low, follows the slope downhill.
    const e=2,g0=groundAt(p.x,p.z),gx=(groundAt(p.x+e,p.z)-g0)/e,gz=(groundAt(p.x,p.z+e)-g0)/e;
    p.vx-=gx*6*dt*Math.exp(-p.age/10);p.vz-=gz*6*dt*Math.exp(-p.age/10);
-   const target=g0+p.size*.32+p.age*.04;p.vy+=((target-p.y)*1.2-p.vy)*(1-Math.exp(-dt*2));
+   const target=(st.water?0:g0)+p.size*.19+p.age*.04;p.vy+=((target-p.y)*1.2-p.vy)*(1-Math.exp(-dt*2));
   }
   if(p.k===KIND.SMOKE){const rise=(4.5*Math.exp(-p.age/18)+.6)*(p.warm?1:.5);p.vy+=(rise-p.vy)*(1-Math.exp(-dt*1.5));}
   // Turbulence: slow, smooth per-particle wander.
@@ -261,12 +320,12 @@ function stepOnce(st,dt){
   p.vx+=Math.sin(t*.7+ph)*tw*dt;p.vz+=Math.cos(t*.6+ph*1.3)*tw*dt;p.vy+=Math.sin(t*.5+ph*.7)*tw*.5*dt;
   p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;p.rot+=p.spin*dt*Math.exp(-p.age/20);
   // Ground and buildings: gas slides along walls and climbs them; nothing goes below ground.
-  const r=p.size*.28,gnd=groundAt(p.x,p.z)+r*.6;
+  const r=Math.min(3,p.size*.19),gnd=(st.water?0:groundAt(p.x,p.z))+r*.6;
   if(p.y<gnd){p.y=gnd;if(p.vy<0)p.vy*=-.1;}
   if(env.boxes.length){const n=pushOut(env,p,r);if(n){const vn=p.vx*n[0]+p.vy*n[1]+p.vz*n[2];if(vn<0){p.vx-=vn*n[0];p.vy-=vn*n[1];p.vz-=vn*n[2];if(n[1]===0)p.vy+=-vn*.45;}}}
-  if(p.k===KIND.SPRAY&&p.y<1)p.dead=true;
+  if(p.k===KIND.SPRAY&&p.vy<=0&&p.y<=gnd+.1)p.dead=true;
   // Colour ages: soot turns grey-white as it thins out in the sky.
-  if(p.albEnd){const a=smooth(8,p.albT,p.age);p.cur=mix3(p.alb,p.albEnd,a);}else p.cur=p.alb;
+  if(p.albEnd){const a=smooth(7,p.albT,p.age);p.cur=mix3(p.alb,p.albEnd,a);}else p.cur=p.alb;
  }
  if(st.parts.some(p=>p.dead))st.parts=st.parts.filter(p=>!p.dead);
  // Debris: ballistic with drag, bounce, tumble, settle.
@@ -277,6 +336,7 @@ function stepOnce(st,dt){
   const sp=Math.hypot(d.vx,d.vy,d.vz),k=d.drag*sp*dt*.05;d.vx-=d.vx*k;d.vy-=d.vy*k;d.vz-=d.vz*k;d.vy-=9.81*dt;
   d.x+=d.vx*dt;d.y+=d.vy*dt;d.z+=d.vz*dt;d.rx+=d.spin[0]*dt;d.ry+=d.spin[1]*dt;d.rz+=d.spin[2]*dt;
   const g=groundAt(d.x,d.z)+d.size*.3;
+  if(st.water&&d.y<0){d.rest=true;d.heat=0;continue;}
   if(d.y<g){d.y=g;if(Math.abs(d.vy)<2.5&&sp<5){d.rest=true;d.vx=d.vy=d.vz=0;
     if(d.burn>20&&d.size>.35&&st.fires.length<7)st.fires.push({x:d.x,y:d.y,z:d.z,r:1.2,dur:d.burn,power:.35,acc:0,sacc:0,age:0,phase:R()*6});}
    else{d.vy=-d.vy*.3;d.vx*=.55;d.vz*=.55;d.spin=d.spin.map(s=>s*.6);}}
@@ -314,13 +374,16 @@ function stepOnce(st,dt){
  if(t>LIFETIME_S&&!st.parts.length)st.done=true;
 }
 
-// Advance to time `target` (s since impact). Small steps while the blast is violent, larger ones later
-// (a late joiner fast-forwards minutes in a few hundred steps).
-export function advance(st,target){
- let guard=0;
- while(st.t<target-1e-6&&guard++<4000){
-  const t=st.t,max=t<4?1/30:t<20?.08:t<90?.25:.6;
-  stepOnce(st,Math.min(max,target-t));
+// Fixed event-time ticks keep emission order independent of redraw cadence.
+// Limit catch-up work after a hidden tab or a late join.
+export function advance(st,target,limit=4000){
+ let steps=0;
+ while(steps<limit){
+  const t=st.t,dt=t<4-1e-6?1/60:t<20-1e-6?1/30:t<90-1e-6?.1:.25;
+  if(t+dt>target+1e-6)break;
+  stepOnce(st,dt);
+  steps++;
  }
+ st.lastSteps=steps;
  return st;
 }

@@ -8,11 +8,13 @@
 // flames at the wreck are small procedural billboards; sparks are streaks. In LWIR all of it writes
 // temperature instead of colour.
 import * as THREE from '/vendor/three.module.js';
-import {createExplosion,advance,KIND,LIFETIME_S} from './crash-sim.mjs';
+import {createExplosion,advance,KIND,LIFETIME_S,opticalWeight} from './crash-sim.mjs';
 
-const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=30,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
-const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,MAX_TREES=16,HF=32,VISIBLE_RANGE=9000,K_EXT=.34;
-const VOLUME_KINDS=[new Set([KIND.FIRE,KIND.SOOT,KIND.STEM,KIND.SURGE,KIND.SPRAY,KIND.STEAM]),new Set([KIND.SMOKE])];
+const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
+const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34;
+// Keep the rising plume at full grid resolution as it separates from the
+// much wider, shallow apron of dust. The second grid also holds residual fires.
+const PLUME=new Set([KIND.FIRE,KIND.SOOT,KIND.STEM]);
 
 // Flattened 3D sampling: voxel coordinates v in [0,64]^3 (voxel i centred at i+.5), trilinear between slices.
 const VOL_GLSL=`
@@ -69,21 +71,26 @@ void main(){
 const MARCH_VERT=`varying vec3 vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const MARCH_FRAG=`
 uniform sampler2D dens;uniform sampler2D lightVol;uniform highp sampler3D noise3;uniform sampler2D hf;
-uniform vec3 volMin;uniform vec3 volSize;uniform vec3 camPos;uniform float time;uniform vec3 seedOff;uniform float kExt;uniform float steps;
+uniform vec3 volMin;uniform vec3 volSize;uniform vec3 camPos;uniform vec3 seedOff;uniform float kExt;uniform float steps;
 uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;uniform vec3 dustColor;
-uniform vec4 fire;uniform vec3 fogColor;uniform float fogDensity;uniform float thermalOn;uniform float thermalAir;uniform float frame;
-uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform vec4 trees[${MAX_TREES}];
+uniform vec4 fire;uniform vec3 fogColor;uniform float fogDensity;uniform float thermalOn;uniform float thermalAir;uniform float plumeAge;uniform vec3 drift;uniform float fold;
+uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform sampler2D sceneZ;
+uniform vec2 clipPlanes;
 varying vec3 vWorld;
 ${VOL_GLSL}
-vec3 fireColor(float h){return vec3(1.0,.12+.75*smoothstep(.12,.95,h),.02+.6*smoothstep(.55,1.0,h))*(.35+4.2*h*h);}
 float hgPhase(float c,float g){float g2=g*g;return (1.0-g2)/pow(1.0+g2-2.0*g*c,1.5);}
 void main(){
  vec3 ro=camPos,rd=normalize(vWorld-camPos);
  vec3 inv=1.0/(rd+vec3(1e-7));vec3 ta=(volMin-ro)*inv,tb=(volMin+volSize-ro)*inv;
  vec3 tn=min(ta,tb),tx=max(ta,tb);
  float t0=max(max(tn.x,tn.y),max(tn.z,0.0)),t1=min(min(tx.x,tx.y),tx.z);
- // Buildings and tree crowns end the ray.
- for(int i=0;i<${MAX_OCC};i++){
+ // Stop at the actual visible leaf, windowsill or roof, including when
+ // the camera is inside the volume. Direct-to-canvas has no readable depth.
+ if(clipPlanes.x>0.){
+  float z=texelFetch(sceneZ,ivec2(gl_FragCoord.xy),0).r;
+  float viewZ=clipPlanes.x*clipPlanes.y/mix(clipPlanes.y,clipPlanes.x,z);
+  t1=min(t1,viewZ/max(.0001,-(mat3(viewMatrix)*rd).z));
+ }else for(int i=0;i<${MAX_OCC};i++){
   vec4 A=occA[i],B=occB[i];if(A.z<=0.0)continue;
   vec2 o=ro.xz-A.xy;vec2 lo=vec2(B.x*o.x-B.y*o.y,B.y*o.x+B.x*o.y),ld=vec2(B.x*rd.x-B.y*rd.z,B.y*rd.x+B.x*rd.z);
   vec3 l0=vec3(lo.x,ro.y,lo.y),l1=vec3(ld.x,rd.y,ld.y),bi=1.0/(l1+vec3(1e-7));
@@ -91,46 +98,68 @@ void main(){
   vec3 n3=min(a3,b3),x3=max(a3,b3);float e=max(max(n3.x,n3.y),n3.z),f=min(min(x3.x,x3.y),x3.z);
   if(e<f&&f>0.0)t1=min(t1,max(e,0.0));
  }
- for(int i=0;i<${MAX_TREES};i++){
-  vec4 T=trees[i];if(T.w<=0.0)continue;vec3 oc=ro-T.xyz;float b=dot(oc,rd),c=dot(oc,oc)-T.w*T.w,h=b*b-c;
-  if(h>0.0){float th=-b-sqrt(h);if(th>0.0)t1=min(t1,th);}
- }
  if(t1<=t0)discard;
  float n=clamp(ceil((t1-t0)/.35),8.0,steps),dt=(t1-t0)/n;
- float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy+frame*vec2(5.588238,3.31),vec2(.06711056,.00583715))));
+ float jit=.5+.85*(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5);
  float Tr=1.0,tFirst=-1.0,thermal=0.0;vec3 col=vec3(0.0);
  float c=dot(rd,sunDir),phase=mix(1.0,hgPhase(c,.55),.45);
  vec3 skyAmb=haze*(.22+.55*day)+vec3(.004,.005,.008);
- float far=length(vWorld-camPos);
+ float nearDetail=1.-smoothstep(200.,740.,t0);
+
+ float evolving=log(1.+plumeAge)*.071;
+ vec3 advect=drift+seedOff;
  for(int i=0;i<64;i++){
   if(float(i)>=n)break;
   float t=t0+(float(i)+jit)*dt;vec3 p=ro+rd*t;
   vec3 u=(p-volMin)/volSize;vec3 v=u*${GRID}.0;
   float g=texture2D(hf,u.xz).r*volSize.y+volMin.y;
   if(p.y<g)break;
+  // Fold the coordinates of the medium itself. A shared moving noise
+  // field joins the lobes, including at their edges and inside the cloud.
+  vec3 q=(p-advect)/fold;
+  vec4 w=texture(noise3,q*.018+vec3(evolving,-evolving,.0));
+  vec3 warp=(w.rag-vec3(.5,.5,.56))*vec3(5.8,5.1,4.2);
+  vec4 f=texture(noise3,(q+warp)*.048+vec3(.0,-evolving*1.8,evolving));
+  warp+=(f.agr-vec3(.5,.56,.5))*1.85;
+  vec3 uvw=u+warp*fold/volSize;
+  if(any(lessThan(uvw,vec3(.0)))||any(greaterThan(uvw,vec3(1.))))continue;
+  v=uvw*${GRID}.0;
   vec4 s=volAt(dens,v);
-  if(s.r<.006)continue;
-  // Detail: billows (Perlin-Worley), lobes and curls, drifting and boiling slowly.
-  vec3 q=p+seedOff;
-  float n1=texture(noise3,q*.021+vec3(0.0,-time*.012,0.0)).r;
-  float n2=texture(noise3,q*.062+vec3(time*.01,-time*.03,0.0)).g;
-  float n3=far<420.0?texture(noise3,q*.19+vec3(0.0,-time*.07,time*.02)).b:.5;
-  float detail=n1*.52+n2*.3+n3*.18;
-  float d=clamp((s.r-(1.0-detail)*.85)*1.45,0.0,4.0);
-  d*=smoothstep(0.0,1.6,p.y-g);
-  if(d<=0.0)continue;
-  float heat=s.g/s.r,dust=s.b/s.r,pale=s.a/s.r;
-  float sig=d*kExt,a=1.0-exp(-sig*dt);
-  if(tFirst<0.0&&a>.02)tFirst=t;
+  if(s.r<.00015)continue;
+  vec4 fine=texture(noise3,(q+warp)*.126-vec3(.0,evolving*3.,.0));
+  float detail=.42*w.r+.35*f.g+.23*mix(.54,fine.b,nearDetail);
+  float breakup=smoothstep(.36,.64,detail);
+  float heat=s.g/s.r,dust=s.b/s.r,pale=clamp(s.a/s.r,0.,1.);
+  float opacity=mix(.042,1.92,breakup)*smoothstep(.16,.84,s.r*7.+detail*mix(.69,1.78,pale));
+  float d=min(s.r,3.)*opacity*smoothstep(.0,.65,p.y-g);
+  // Thin soot strands transmit sky between them. There is no constant
+  // density cut-off which could make an entire fading cloud disappear.
+  float sig=d*kExt,a=1.-exp(-sig*dt);
+  if(tFirst<0.&&a>.008)tFirst=t;
+  float flicker=.47*f.a+.33*fine.a+.2*w.a;
+  float ht=heat*clamp(.93+1.62*(flicker-.5),.24,1.32);
+  if(thermalOn>.5){
+   // Apparent contrast through suspended dust. Let the sensor's own AGC
+   // and palette operate on this signal, including distant, sub-pixel wisps.
+   float warm=(.009+.24*exp(-plumeAge*.36))*(1.-dust)*(1.-pale);
+   float hot=smoothstep(.06,1.15,ht)*(.49+.92*flicker);
+   float excess=hot+warm*(.45+breakup)+dust*.032*exp(-plumeAge*.20);
+   float coverage=a*mix(.46,1.,smoothstep(.0,.3,heat));
+   thermal+=Tr*coverage*(thermalAir+excess);
+   Tr*=1.-coverage;
+   if(Tr<.01)break;
+   continue;
+  }
   vec4 L=volAt(lightVol,v);
   float sunT=L.r*(.75+.25*exp(-d*.6))+.22*pow(L.r,.3);
-  vec3 alb=mix(mix(vec3(.052,.048,.045),vec3(.46,.45,.43),pale),dustColor,dust);
-  vec3 lit=sunColor*sunDirect*1.35*sunT*phase+skyAmb*(.25+.75*L.g)+haze*.05;
-  float ht=heat*(.55+.9*texture(noise3,q*.11+vec3(0.0,-time*.9,0.0)).a);
-  vec3 glow=vec3(1.0,.42,.12)*(L.b*3.2+fire.w*45.0/(dot(fire.xyz-p,fire.xyz-p)+40.0));
-  vec3 emis=fireColor(clamp(ht,0.0,1.0))*smoothstep(.16,.55,ht)*1.6;
+  vec3 alb=mix(mix(vec3(.066,.059,.056),vec3(.56,.57,.58),pale),dustColor,dust);
+  vec3 lit=sunColor*sunDirect*1.22*sunT*phase+skyAmb*(.44+.56*L.g)+haze*.07;
+  lit+=pale*day*vec3(.28,.28,.28);
+  lit*=.73+.59*breakup;
+  vec3 glow=vec3(1.,.25,.054)*(min(L.b,1.3)*1.2+fire.w*16./(dot(fire.xyz-p,fire.xyz-p)+40.));
+  vec3 emis=vec3(1.,.03+.49*smoothstep(.52,1.19,ht),.007+.34*smoothstep(.9,1.32,ht))
+    *(smoothstep(.11,.65,ht)*(.63+1.18*ht*ht)+2.2*exp(-plumeAge*6.)*heat*heat);
   col+=Tr*a*(alb*(lit+glow)+emis);
-  thermal+=Tr*a*(thermalAir+heat*6.5*smoothstep(.1,.5,ht)+heat*.6+.03*(1.0-dust));
   Tr*=1.0-a;
   if(Tr<.01)break;
  }
@@ -161,12 +190,13 @@ void main(){
  vec2 uv=vUv;float seed=vA.w;
  float n=texture2D(noiseTex,vec2(uv.x*.6+seed,uv.y*.5-time*1.4)).r*.6+texture2D(noiseTex,vec2(uv.x*1.3-seed,uv.y*1.1-time*2.3)).g*.4;
  float x=(uv.x-.5)*2.0+(n-.5)*.8*uv.y;
- float shape=(1.0-x*x)*(1.0-uv.y*uv.y*.9)-uv.y*.55+n*.55-.25;
- float a=smoothstep(0.0,.25,shape)*vA.z;
+ x+=.57*(texture2D(noiseTex,vec2(seed+.2*uv.x,uv.y*.57-time*.54)).g-.5);
+ float shape=(1.-x*x)*(1.-uv.y*uv.y)-uv.y*.55+1.47*(n-.5)-.23;
+ float a=smoothstep(.0,.51,shape)*vA.z*.53*smoothstep(.0,.19,uv.y);
  if(a<.01)discard;
  float h=clamp(shape*1.6*vA.y,0.0,1.0);
- if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+6.0*h+1.0)*a,a);return;}
- vec3 c=fireColor(h)*1.4+vec3(.02)*(1.0-h);
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+.7*h+.25)*a,a);return;}
+ vec3 c=fireColor(h*.81)*.62+vec3(.02)*(1.0-h);
  gl_FragColor=vec4(c,1.0);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
@@ -206,13 +236,13 @@ void main(){
  float age=vT.x,side=vT.y,along=vT.z,heat=vT.w;
  float n=texture2D(noiseTex,vec2(along*.35,side*.25+age*.3)).r*.65+texture2D(noiseTex,vec2(along*1.1+.3,side*.6)).g*.35;
  float edge=1.0-smoothstep(.15+.35*n,1.0,abs(side));
- float a=edge*smoothstep(.25,.75,n+.25-age*.35)*(1.0-age)*(1.0-age)*.85;
+ float a=edge*smoothstep(.33,.83,n+.15-age*.35)*(1.0-age)*(1.0-age)*.37;
  if(a<.01)discard;
- if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+heat*4.0*(1.0-age)+.1)*a,a);return;}
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+heat*.28*(1.0-age)+.016)*a,a);return;}
  vec3 alb=mix(vec3(.06,.056,.052),vec3(.35,.34,.33),smoothstep(.1,.9,age));
  vec3 skyAmb=haze*(.22+.55*day);
  vec3 col=alb*(sunColor*sunDirect*1.2*(.55+.45*side*side)+skyAmb);
- col+=vec3(1.0,.35,.06)*heat*heat*smoothstep(.12,0.0,age)*6.0;
+ col+=vec3(1.0,.35,.06)*heat*heat*(1.-smoothstep(.0,.055,age))*.53;
  float d=length(vWorld-camPos);float f=1.0-exp(-fogDensity*fogDensity*d*d);col=mix(col,fogColor,f);
  gl_FragColor=vec4(col,1.0);
  #include <tonemapping_fragment>
@@ -237,7 +267,7 @@ float shadowed(vec3 p,vec3 l){
 }
 void main(){
  vec3 d=light.xyz-vWorld;float r2=dot(d,d);float ndl=max(0.0,dot(normalize(vN),d*inversesqrt(r2)));
- float e=light.w*90.0/(r2+60.0)*ndl*albedo;
+ float e=light.w*63.0/(r2+60.0)*ndl*albedo;
  if(e<.002)discard;
  e*=1.0-shadowed(vWorld+vN*.2,light.xyz);
  gl_FragColor=vec4(vec3(1.0,.45,.13)*e,1.0);
@@ -264,7 +294,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  fetch('/assets/surfaces/fx-noise3d.bin').then(r=>r.ok?r.arrayBuffer():Promise.reject(Error('HTTP '+r.status))).then(buf=>{noise3.value=tex3(new Uint8Array(buf),64);})
   .catch(e=>console.warn('Crash smoke detail noise:',e.message));
  const thermalOn=light.thermalOn||{value:0},thermalAir=light.thermalAir||{value:.12};
- const fogColor={value:new THREE.Color()},fogDensity={value:0},camPos={value:new THREE.Vector3()},camRight={value:new THREE.Vector3()},time={value:0},frame={value:0};
+ const fogColor={value:new THREE.Color()},fogDensity={value:0},camPos={value:new THREE.Vector3()},camRight={value:new THREE.Vector3()},time={value:0};
  const premul={transparent:true,depthWrite:false,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor};
  const sunU={sunDir:light.direction,sunColor:light.sunColor,sunDirect:light.direct,day:light.day,haze:light.haze};
  // Offscreen passes: splat and light, each a single draw into a 512² half-float atlas.
@@ -281,16 +311,43 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const lightU={dens:{value:null},volSize:{value:new THREE.Vector3()},sunDir:light.direction,kExt:{value:K_EXT}};
  const lightMat=new THREE.ShaderMaterial({uniforms:lightU,vertexShader:'void main(){gl_Position=vec4(position.xy*2.0,0.0,1.0);}',fragmentShader:LIGHT_FRAG,depthTest:false,depthWrite:false});
  const lightScene=new THREE.Scene(),lightQuad=new THREE.Mesh(new THREE.PlaneGeometry(1,1),lightMat);lightQuad.frustumCulled=false;lightScene.add(lightQuad);
+ // The opaque scene is still bound during the transparent pass. Resolve
+ // its D24 depth once before the first volume. Never sample a texture while
+ // it is attached to the active framebuffer. No CPU pixel readback.
+ const sceneZ={value:null},clipPlanes={value:new THREE.Vector2()};
+ let depthCopy=null,depthReady=false;
+ function captureDepth(r,scene,camera){
+  if(depthReady)return;
+  depthReady=true;clipPlanes.value.set(0,0);
+  const src=r.getRenderTarget();
+  if(!src?.depthBuffer||src.stencilBuffer||!camera.isPerspectiveCamera)return;
+  const {width:w,height:h}=src,gl=r.getContext();
+  if(!depthCopy){
+   depthCopy=new THREE.WebGLRenderTarget(w,h,{format:THREE.RedFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});
+   sceneZ.value=depthCopy.depthTexture;
+  }
+  depthCopy.setSize(w,h);
+  const draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  r.setRenderTarget(depthCopy);
+  try{
+   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,draw);
+   gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.DEPTH_BUFFER_BIT,gl.NEAREST);
+  }finally{
+   r.setRenderTarget(src);
+   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);
+  }
+  clipPlanes.value.set(camera.near,camera.far);
+ }
  const boxGeo=new THREE.BoxGeometry(1,1,1);
  function makeVolume(){
   const densRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts),lightRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts);
   const hfData=new Uint16Array(HF*HF),hfTex=new THREE.DataTexture(hfData,HF,HF,THREE.RedFormat,THREE.HalfFloatType);hfTex.minFilter=hfTex.magFilter=THREE.LinearFilter;hfTex.needsUpdate=true;
   const u={dens:{value:densRT.texture},lightVol:{value:lightRT.texture},noise3,hf:{value:hfTex},volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)},
-   camPos,time,frame,seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
+   camPos,plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
    fogColor,fogDensity,thermalOn,thermalAir,occA:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},occB:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},
-   trees:{value:Array.from({length:MAX_TREES},()=>new THREE.Vector4())}};
+   sceneZ,clipPlanes};
   const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul});
-  const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.visible=false;scene.add(mesh);
+  const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.onBeforeRender=captureDepth;mesh.visible=false;scene.add(mesh);
   return {densRT,lightRT,hfData,hfTex,u,mat,mesh,vs:null,min:new THREE.Vector3(),size:new THREE.Vector3(),owner:null,count:0};
  }
  const volumes=[];
@@ -299,7 +356,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const fPos=new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLAMES*3),3),fA=new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLAMES*4),4);
  fPos.setUsage(THREE.DynamicDrawUsage);fA.setUsage(THREE.DynamicDrawUsage);fGeo.setAttribute('iPos',fPos);fGeo.setAttribute('iA',fA);fGeo.instanceCount=0;
  const flameMat=new THREE.ShaderMaterial({uniforms:{noiseTex:{value:noise},time,camRight,camPos,thermalOn,thermalAir},vertexShader:FLAME_VERT,fragmentShader:FLAME_FRAG,...premul,side:THREE.DoubleSide});
- const flames=new THREE.Mesh(fGeo,flameMat);flames.frustumCulled=false;flames.renderOrder=31;flames.name='crash-flames';scene.add(flames);
+ const flames=new THREE.Mesh(fGeo,flameMat);flames.frustumCulled=false;flames.renderOrder=28;flames.name='crash-flames';scene.add(flames);
  // Sparks
  const sGeo=new THREE.InstancedBufferGeometry(),sq=new THREE.PlaneGeometry(1,1).translate(0,-.5,0);
  sGeo.index=sq.index;sGeo.setAttribute('position',sq.attributes.position);sGeo.setAttribute('uv',sq.attributes.uv);
@@ -325,9 +382,9 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const debrisMeshes=debrisGeometries().map((g,i)=>{const h=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS),1);h.setUsage(THREE.DynamicDrawUsage);g.setAttribute('iHeat',h);
   const m=new THREE.InstancedMesh(g,debrisMat,MAX_DEBRIS);m.count=0;m.frustumCulled=false;m.name='crash-debris-'+i;m.castShadow=true;
   m.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS*3),3);m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return {m,h};});
- const scorchMat=new THREE.ShaderMaterial({vertexShader:SCORCH_VERT,fragmentShader:SCORCH_FRAG,transparent:true,depthWrite:false,blending:THREE.CustomBlending,
+ const scorchMat=new THREE.ShaderMaterial({vertexShader:SCORCH_VERT,fragmentShader:SCORCH_FRAG,side:THREE.DoubleSide,forceSinglePass:true,transparent:true,depthWrite:false,blending:THREE.CustomBlending,
   blendSrc:THREE.ZeroFactor,blendDst:THREE.SrcColorFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-6});
- const glowBase={toneMapped:false,vertexShader:GLOW_VERT,fragmentShader:GLOW_FRAG,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-8};
+ const glowBase={toneMapped:false,side:THREE.DoubleSide,forceSinglePass:true,vertexShader:GLOW_VERT,fragmentShader:GLOW_FRAG,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-8};
 
  const events=new Map();let wind=[0,0,0];
  const dummy=new THREE.Object3D(),col=new THREE.Color();
@@ -392,64 +449,92 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const fwd=new THREE.Vector3(),tmp=new THREE.Vector3();let shakeAmp=0;
  const lum=c=>c[0]*.3+c[1]*.55+c[2]*.15;
  // Splat one group of particles into a volume and light it.
- function fillVolume(vol,st,parts,dustColor){
-  let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity,n=0;
-  for(const p of parts){const r=p.size*.62;x0=Math.min(x0,p.x-r);y0=Math.min(y0,p.y-r);z0=Math.min(z0,p.z-r);x1=Math.max(x1,p.x+r);y1=Math.max(y1,p.y+r);z1=Math.max(z1,p.z+r);}
-  // Voxel size in 25 cm steps and an aligned origin: the grid does not swim as the cloud grows.
-  const vs=[x1-x0,y1-y0,z1-z0].map(e=>Math.max(.25,Math.ceil(Math.max(e,6)/GRID/.25)*.25));
-  const min=[Math.floor(x0/vs[0])*vs[0],Math.floor(y0/vs[1])*vs[1],Math.floor(z0/vs[2])*vs[2]];
-  vol.min.set(...min);vol.size.set(vs[0]*GRID,vs[1]*GRID,vs[2]*GRID);
-  if(vol.size.x<x1-min[0])vol.size.x+=vs[0]*2;if(vol.size.y<y1-min[1])vol.size.y+=vs[1]*2;if(vol.size.z<z1-min[2])vol.size.z+=vs[2]*2;
+ const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),bounds=new THREE.Box3();
+ function fillVolume(vol,ev,parts,plume){
+  const st=ev.st,fold=plume?Math.min(8,.68+.48*Math.sqrt(st.t)):.82;
+  bounds.makeEmpty();
+  const lo=bounds.min,hi=bounds.max;
+  for(const p of parts){
+   const r=p.size*.62+fold*2.8;
+   lo.x=Math.min(lo.x,p.x-r);lo.y=Math.min(lo.y,p.y-r);lo.z=Math.min(lo.z,p.z-r);
+   hi.x=Math.max(hi.x,p.x+r);hi.y=Math.max(hi.y,p.y+r);hi.z=Math.max(hi.z,p.z+r);
+  }
+  if(!frustum.intersectsBox(bounds))return false;
+  if(vol.owner===ev&&vol.plume===plume&&vol.tick===st.t&&vol.thermal===thermalOn.value)return vol.count>0;
+  const u=vol.u;
+  u.fold.value=fold;u.plumeAge.value=st.t;
+  if(plume)u.drift.value.set(st.cap.x,st.cap.y,st.cap.z);
+  else u.drift.value.set(st.C.x+wind[0]*st.t*.47,st.C.y,st.C.z+wind[2]*st.t*.47);
+  // Leave one spare cell for the snapped origin.
+  for(const axis of ['x','y','z']){
+   const step=Math.max(.25,Math.ceil((hi[axis]-lo[axis])/(GRID-1)*4)*.25);
+   vol.min[axis]=Math.floor(lo[axis]/step)*step;
+   vol.size[axis]=step*GRID;
+  }
+  let n=0;
   for(const p of parts){
    if(n>=MAX_SPLAT)break;
-   const fade=(1-smoothstep(p.life*.55,p.life,p.age))*Math.min(1,p.age/.12+.2);
-   let dens=p.dens*fade;if(p.k===KIND.FIRE||p.k===KIND.SOOT)dens*=1-.6*smoothstep(25,150,p.age);
-   if(dens<.01)continue;
+   const dens=opticalWeight(p);if(dens<.0001)continue;
    const dust=p.k===KIND.STEM||p.k===KIND.SURGE||p.k===KIND.SPRAY||p.k===KIND.STEAM?1:0;
    const pale=dust?0:Math.max(0,Math.min(1,(lum(p.cur||p.alb)-.05)/.4));
    pA.setXYZW(n,p.x,p.y,p.z,p.size);pB.setXYZW(n,dens,p.heat,dust,pale);n++;
   }
   vol.count=n;
+  if(!n)return false;
   for(const a of [pA,pB]){a.clearUpdateRanges();a.addUpdateRange(0,n*4);a.needsUpdate=true;}
   splatGeo.instanceCount=n*K_SLICES;splatU.volMin.value.copy(vol.min);splatU.volSize.value.copy(vol.size);
   const prevTarget=renderer.getRenderTarget(),prevClear=renderer.getClearColor(new THREE.Color()),prevAlpha=renderer.getClearAlpha(),prevAuto=renderer.autoClear;
-  renderer.autoClear=false;renderer.setClearColor(0x000000,0);
-  renderer.setRenderTarget(vol.densRT);renderer.clear(true,false,false);if(n)renderer.render(splatScene,ortho);
-  lightU.dens.value=vol.densRT.texture;lightU.volSize.value.copy(vol.size);
-  renderer.setRenderTarget(vol.lightRT);renderer.render(lightScene,ortho);
-  renderer.setRenderTarget(prevTarget);renderer.setClearColor(prevClear,prevAlpha);renderer.autoClear=prevAuto;
-  // Ground under the volume (relative height), the buildings and crowns that end the rays.
-  for(let j=0;j<HF;j++)for(let i=0;i<HF;i++){const x=vol.min.x+(i+.5)/HF*vol.size.x,z=vol.min.z+(j+.5)/HF*vol.size.z;
-   vol.hfData[j*HF+i]=THREE.DataUtils.toHalfFloat(Math.max(-1,Math.min(2,(st.groundAt(x,z)-vol.min.y)/vol.size.y)));}
-  vol.hfTex.needsUpdate=true;
-  const u=vol.u;u.volMin.value.copy(vol.min);u.volSize.value.copy(vol.size);u.dustColor.value.setRGB(...dustColor);
+  try{
+   renderer.autoClear=false;renderer.setClearColor(0x000000,0);
+   renderer.setRenderTarget(vol.densRT);renderer.clear(true,false,false);renderer.render(splatScene,ortho);
+   lightU.dens.value=vol.densRT.texture;lightU.volSize.value.copy(vol.size);
+   if(!thermalOn.value){renderer.setRenderTarget(vol.lightRT);renderer.render(lightScene,ortho);}
+  }finally{
+   renderer.setRenderTarget(prevTarget);renderer.setClearColor(prevClear,prevAlpha);renderer.autoClear=prevAuto;
+  }
+  // Height samples are invariant until the grid moves.
+  if(vol.owner!==ev||!u.volMin.value.equals(vol.min)||!u.volSize.value.equals(vol.size)){
+   for(let j=0;j<HF;j++)for(let i=0;i<HF;i++){
+    const x=vol.min.x+(i+.5)/HF*vol.size.x,z=vol.min.z+(j+.5)/HF*vol.size.z;
+    const ground=st.water?Math.max(0,st.groundAt(x,z)):st.groundAt(x,z);
+    vol.hfData[j*HF+i]=THREE.DataUtils.toHalfFloat(Math.max(-1,Math.min(2,(ground-vol.min.y)/vol.size.y)));
+   }
+   vol.hfTex.needsUpdate=true;
+  }
+  vol.owner=ev;vol.plume=plume;vol.tick=st.t;vol.thermal=thermalOn.value;
+  u.volMin.value.copy(vol.min);u.volSize.value.copy(vol.size);
+  u.dustColor.value.setRGB(...(st.water?[.76,.8,.82]:st.dustC));
   u.fire.value.set(st.light.x,st.light.y,st.light.z,st.light.i);u.seedOff.value.set((st.ev.seed%997)*1.37,(st.ev.seed%389)*.71,(st.ev.seed%613)*1.13);
   const c={x:vol.min.x+vol.size.x/2,z:vol.min.z+vol.size.z/2};
   const occ=st.env.boxes.map(b=>({b,d:Math.hypot(b.cx-c.x,b.cz-c.z)})).sort((a,b)=>a.d-b.d);
   for(let i=0;i<MAX_OCC;i++){const o=occ[i]?.b;if(o){u.occA.value[i].set(o.cx,o.cz,o.hx,o.hz);u.occB.value[i].set(o.c,o.s,o.y0,o.y1);}else u.occA.value[i].set(0,0,0,0);}
-  const tr=st.env.trees.map(t=>({t,d:Math.hypot(t.x-c.x,t.z-c.z)})).sort((a,b)=>a.d-b.d);
-  for(let i=0;i<MAX_TREES;i++){const t=tr[i]?.t;if(t)u.trees.value[i].set(t.x,t.cy,t.z,t.r*.8);else u.trees.value[i].set(0,0,0,0);}
   vol.mesh.position.set(vol.min.x+vol.size.x/2,vol.min.y+vol.size.y/2,vol.min.z+vol.size.z/2);vol.mesh.scale.copy(vol.size);vol.mesh.updateMatrixWorld();
+  return true;
  }
  function update(camera,nowMs=performance.now()){
   camera.updateMatrixWorld();const e=camera.matrixWorld.elements;
   fwd.set(-e[8],-e[9],-e[10]).normalize();camRight.value.set(e[0],e[1],e[2]).normalize();camPos.value.copy(camera.position);
-  time.value=nowMs/1000;frame.value=(frame.value+1)%64;
+  depthReady=false;
+  if(!events.size&&depthCopy){depthCopy.dispose();depthCopy=null;sceneZ.value=null;}
+  time.value=nowMs/1000;
   const fog=scene.fog;if(fog){fogColor.value.copy(fog.color);fogDensity.value=fog.density??0;}
   const thermal=thermalOn.value>.5;
-  let nf=0,ns=0,budget=160;shakeAmp=0;const cam=camera.position,live=[];
+  frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  let nf=0,ns=0,budget=18;shakeAmp=0;const cam=camera.position,live=[];
   for(const [id,ev] of events){
    const age=(nowMs-ev.start)/1000,st=ev.st;
    if(age>LIFETIME_S+20||st.done){dispose(ev);events.delete(id);continue;}
    // Catch up within a step budget per frame; show it only once caught up (a late joiner sees it as it is now).
-   const t0=st.t;advance(st,Math.min(age,st.t+(ev.ready?age:budget*(st.t<4?1/30:st.t<20?.08:st.t<90?.25:.6))));budget-=Math.max(1,(st.t-t0)*12);
+   const dist=Math.hypot(st.C.x-cam.x,st.C.z-cam.z);
+   if(dist>VISIBLE_RANGE){for(const m of ev.surf?.meshes||[])m.visible=false;continue;}
+   const catchingUp=age-st.t>.4;
+   advance(st,age,catchingUp?Math.max(0,budget):32);
+   if(catchingUp)budget-=st.lastSteps;
    if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
    if(!ev.ready)continue;
-   const dist=Math.hypot(st.C.x-cam.x,st.C.z-cam.z);
    ev.surf.glow.visible=!thermal&&dist<2500;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
    for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
    const arrive=age-dist/340;if(arrive>0&&arrive<2.5)shakeAmp=Math.max(shakeAmp,Math.exp(-arrive/.35)*Math.min(1,60/(dist+20)));
-   if(dist>VISIBLE_RANGE)continue;
    live.push({ev,dist});
    for(const p of st.parts)if(p.k===KIND.FLAME&&nf<MAX_FLAMES&&p.age<p.life){const i=nf++;fPos.setXYZ(i,p.x,p.y-p.size*.3,p.z);
     fA.setXYZW(i,p.size,p.heat,Math.min(1,p.age/.1)*(1-smoothstep(p.life*.6,p.life,p.age)),(p.var*.137)%1);}
@@ -461,11 +546,10 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   while(volumes.length<want.length)volumes.push(makeVolume());
   volumes.forEach(v=>{v.mesh.visible=false;});
   want.forEach(({ev,g},i)=>{
-   const vol=volumes[i],st=ev.st,kinds=VOLUME_KINDS[g];
-   const parts=st.parts.filter(p=>kinds.has(p.k)&&!(p.born>st.t)&&p.age<p.life);
+   const vol=volumes[i],st=ev.st;
+   const parts=st.parts.filter(p=>p.k!==KIND.FLAME&&PLUME.has(p.k)===(g===0)&&!(p.born>st.t)&&p.age<p.life);
    if(parts.length<1)return;
-   fillVolume(vol,st,parts,st.dustC);
-   if(!vol.count)return;
+   if(!fillVolume(vol,ev,parts,g===0))return;
    // Inside the box the front faces are behind the eye: draw the back faces and test nothing (rays still stop at buildings and ground).
    const m=.6,inside=cam.x>vol.min.x-m&&cam.x<vol.min.x+vol.size.x+m&&cam.y>vol.min.y-m&&cam.y<vol.min.y+vol.size.y+m&&cam.z>vol.min.z-m&&cam.z<vol.min.z+vol.size.z+m;
    const side=inside?THREE.BackSide:THREE.FrontSide;if(vol.mat.side!==side){vol.mat.side=side;vol.mat.depthTest=!inside;vol.mat.needsUpdate=true;}
@@ -478,12 +562,12 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   let tv=0,ti=0;const P=tPosA.array,T=tTA.array;
   for(const {ev} of live){const st=ev.st;
    for(const d of st.debris){const h=d.hist;if(!h||h.length<2)continue;
-    const life=d.burn?5:3.5;if(tv/2+h.length>=MAX_TRAIL_PTS)break;
+    const life=d.burn?2.5:1.6;if(tv/2+h.length>=MAX_TRAIL_PTS)break;
     const first=tv/2;let along=0;
     for(let k=0;k<h.length;k++){const p=h[k],q=h[Math.min(h.length-1,k+1)],o=h[Math.max(0,k-1)];
      const dx=q.x-o.x,dy=q.y-o.y,dz=q.z-o.z,age=Math.min(1,(st.t-p.t)/life);
      tmp.set(cam.x-p.x,cam.y-p.y,cam.z-p.z);let sx=dy*tmp.z-dz*tmp.y,sy=dz*tmp.x-dx*tmp.z,sz=dx*tmp.y-dy*tmp.x;const l=Math.hypot(sx,sy,sz)||1;
-     const w=(.12+d.size*.6+age*(1.4+d.size*2))*(k===h.length-1?.4:1);sx*=w/l;sy*=w/l;sz*=w/l;
+     const w=(.035+d.size*.19+age*(.6+d.size))*(k===h.length-1?.4:1);sx*=w/l;sy*=w/l;sz*=w/l;
      if(k>0)along+=Math.hypot(p.x-h[k-1].x,p.y-h[k-1].y,p.z-h[k-1].z);
      for(const sgn of [-1,1]){P[tv*3]=p.x+sx*sgn;P[tv*3+1]=p.y+sy*sgn;P[tv*3+2]=p.z+sz*sgn;T[tv*4]=age;T[tv*4+1]=sgn;T[tv*4+2]=along*.25+d.rx;T[tv*4+3]=p.h*(d.burn?1:.4);tv++;}
      if(k>0){const a=(first+k-1)*2,b=a+2;tIdx[ti++]=a;tIdx[ti++]=a+1;tIdx[ti++]=b;tIdx[ti++]=a+1;tIdx[ti++]=b+1;tIdx[ti++]=b;}
@@ -494,7 +578,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   tGeo.index.clearUpdateRanges();tGeo.index.addUpdateRange(0,ti);tGeo.index.needsUpdate=true;
   // Debris
   const counts=[0,0,0];
-  for(const {ev} of live)for(const d of ev.st.debris){if(d.age<=0)continue;const k=d.shape%3,dm=debrisMeshes[k];const i=counts[k];if(i>=MAX_DEBRIS)continue;counts[k]++;
+  for(const {ev} of live)for(const d of ev.st.debris){if(d.age<=0||ev.st.water&&d.y<0)continue;const k=d.shape%3,dm=debrisMeshes[k];const i=counts[k];if(i>=MAX_DEBRIS)continue;counts[k]++;
    dummy.position.set(d.x,d.y,d.z);dummy.rotation.set(d.rx,d.ry,d.rz);dummy.scale.setScalar(d.size);dummy.updateMatrix();
    dm.m.setMatrixAt(i,dummy.matrix);col.setRGB(d.col[0],d.col[1],d.col[2]);dm.m.setColorAt(i,col);dm.h.array[i]=d.burn?d.heat:d.heat*.4;}
   debrisMeshes.forEach(({m,h},k)=>{m.count=counts[k];m.visible=counts[k]>0;m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;h.needsUpdate=true;});

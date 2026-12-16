@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExplosion,advance,KIND,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
+import {createExplosion,advance,KIND,opticalWeight,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
 import {makeCrashEvents,groundImpact} from '../crash-events.mjs';
 
 const flat=()=>100;
@@ -70,4 +70,59 @@ test('crash events: impact point, ages and sequence',async()=>{
  assert.equal(ev.since(99).crashes.length,1,'restarted server: client gets the list again');
  now+=13*60*1000;assert.equal(ev.since(-1).crashes.length,0,'expires');
  assert.equal(await ev.record({x:NaN,y:0,z:0}),null);
+});
+
+test('fixed clock gives identical plumes with uneven frame intervals and bounded catch-up',()=>{
+ const make=()=>createExplosion(field,{groundAt:flat,quality:.3,windAt:t=>[1+t*.01,0,-1]});
+ const normal=make(),late=make();
+ for(let t=0;t<5;t+=.043)advance(normal,t);
+ advance(normal,5);
+ for(let i=0;i<32&&late.t<4.999;i++){
+  advance(late,5,15);
+  assert.ok(late.lastSteps<=15);
+ }
+ assert.deepEqual(normal.cap,late.cap);
+ assert.deepEqual(normal.parts,late.parts);
+});
+
+test('roof dust originates on the elevated deck, even near its edge',()=>{
+ const st=createExplosion({...wallHit,x:29,y:130,z:13},{groundAt:flat});
+ assert.equal(st.hit.surface,'roof');
+ const airborne=st.parts.filter(p=>p.k===KIND.SURGE||p.k===KIND.STEM);
+ assert.ok(airborne.length>40);
+ for(const p of airborne){
+  assert.ok(Math.abs(p.x-20)<=10.0001&&Math.abs(p.z)<=15.0001);
+  if(p.k===KIND.SURGE)assert.ok(p.y>=130);
+ }
+ advance(st,1);
+ assert.ok(airborne.filter(p=>p.age>0).every(p=>p.y>=130));
+});
+
+test('sloping ground shapes the footprint and water leaves spray without wreck fires',()=>{
+ const hill=(x,z)=>100+x*.31;
+ const st=createExplosion(field,{groundAt:hill});
+ const dust=st.parts.filter(p=>p.k===KIND.SURGE);
+ assert.ok(dust.every(p=>Math.abs(p.y-hill(p.x,p.z)-.8)<.001));
+ const reach=sign=>Math.max(...dust.map(p=>sign*p.x));
+ assert.ok(reach(-1)>reach(1));
+ const lake=createExplosion({...field,y:0,env:{ground:'water'}},{groundAt:()=>-5,quality:.3});
+ advance(lake,.6);
+ assert.ok(lake.parts.some(p=>p.k===KIND.SPRAY&&p.y>1));
+ advance(lake,8);
+ assert.equal(lake.fires.length,0);
+ assert.ok(!lake.parts.some(p=>p.k===KIND.SPRAY||p.k===KIND.FLAME));
+});
+
+test('aloft soot turns pale, becomes optically thin and finally disperses',()=>{
+ const st=createExplosion(field,{groundAt:flat,quality:.3,windAt:()=>[2,0,-1]});
+ const opacity=t=>{
+  advance(st,t);
+  return st.parts.filter(p=>p.k===KIND.SOOT).reduce((sum,p)=>sum+opticalWeight(p),0);
+ };
+ const early=opacity(6),late=opacity(110);
+ assert.ok(late>0&&late<early*.1);
+ const pale=st.parts.filter(p=>p.k===KIND.SOOT&&p.cur[0]>.3);
+ assert.ok(pale.length>=25&&pale.some(p=>p.y>220));
+ assert.ok(opacity(175)<late);
+ assert.equal(opacity(320),0);
 });
