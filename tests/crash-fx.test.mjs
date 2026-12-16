@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExplosion,advance,KIND,opticalWeight,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
+import {tickBlend,createExplosion,advance,KIND,opticalWeight,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
 import {makeCrashEvents,groundImpact} from '../crash-events.mjs';
 
 const flat=()=>100;
@@ -121,12 +121,16 @@ test('aloft soot turns pale, becomes optically thin and finally disperses',()=>{
   advance(st,t);
   return st.parts.filter(p=>p.k===KIND.SOOT).reduce((sum,p)=>sum+opticalWeight(p),0);
  };
- const early=opacity(6),late=opacity(110);
- assert.ok(late>0&&late<early*.1);
+ // Grey, not black, and gone within a couple of minutes: it spreads and thins like a smoke ring.
+ const early=opacity(6),mid=opacity(40);
+ assert.ok(mid>0&&mid<early*.25);
  const pale=st.parts.filter(p=>p.k===KIND.SOOT&&p.cur[0]>.3);
- assert.ok(pale.length>=25&&pale.some(p=>p.y>220));
- assert.ok(opacity(175)<late);
- assert.equal(opacity(320),0);
+ assert.ok(pale.length>=25&&pale.some(p=>p.y>150));
+ const spread=a=>{const xs=a.map(p=>p.x),zs=a.map(p=>p.z);return Math.max(...xs)-Math.min(...xs)+Math.max(...zs)-Math.min(...zs);};
+ const s40=spread(st.parts.filter(p=>p.k===KIND.SOOT));
+ assert.ok(opacity(80)<mid);
+ assert.ok(spread(st.parts.filter(p=>p.k===KIND.SOOT))>s40,'the cloud keeps spreading out');
+ assert.equal(opacity(140),0);
 });
 
 test('wind changes affect future motion only and the glow stays at the wreck',()=>{
@@ -165,4 +169,20 @@ test('smoke climbs a rotated facade, clears its eaves and leaves dust at both si
  assert.ok(cap.some(p=>p.y>130&&across(p)>10&&Math.abs(along(p))<15));
  assert.ok(st.parts.every(p=>p.age===0||across(p)<=10.001||across(p)>=29.999||
   Math.abs(along(p))>=14.999||p.y>=129.999));
+});
+
+test('a detonation: the fireball is nearly full size within a fifth of a second',()=>{
+ const st=createExplosion(field,{groundAt:flat});
+ const radius=t=>{advance(st,t);const r=st.parts.filter(p=>p.k===KIND.FIRE&&!(p.born>st.t)).map(p=>Math.hypot(p.x-st.C.x,p.z-st.C.z)+p.size/2).sort((a,b)=>a-b);return r[Math.floor(r.length*.9)];};
+ const early=radius(.2),later=radius(1);
+ assert.ok(early>later*.8,`${early} vs ${later}`);
+});
+
+test('drawing between ticks: the blend runs over the next tick and never holds still',()=>{
+ const st=createExplosion(field,{groundAt:flat,quality:.3});
+ for(const t of [3.99,19.99,89.9]){
+  advance(st,t);const t0=st.t;
+  const a=[0,.3,.6,.9].map(f=>tickBlend(st,t0+f*(t0<4?1/60:t0<20?1/30:t0<90?.1:.25)));
+  assert.ok(a.every((v,i)=>i===0||v>a[i-1]),'increases through the interval at '+t);
+ }
 });

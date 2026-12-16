@@ -19,7 +19,7 @@ export const GROUND_DUST=Object.freeze({
  yard:{c:[.35,.31,.25],amount:.95},forest:{c:[.24,.21,.17],amount:.6},road:{c:[.28,.27,.26],amount:.55},
  paved:{c:[.42,.41,.39],amount:.8},water:{c:[.75,.78,.80],amount:0}});
 const RUBBLE=[.50,.48,.45]; // pulverised concrete and plaster
-const SOOT=[.055,.05,.046];
+const SOOT=[.12,.115,.11]; // dark grey fuel smoke, not black; it pales to grey-white as it thins
 export const LIFETIME_S=330;
 
 // Independent, continuous shape parameters. The same crash keeps its outline
@@ -35,7 +35,7 @@ function plumeShape(seed,hit,open){
  const axis=wall?Math.atan2(hit.n[2],hit.n[0])+Math.PI/2:
   Math.hypot(x,z)>1?Math.atan2(z,x)+.35*(random()-.5):phase;
  return {axis,phase,spread:(wall?.48:.14)+.23*random(),lean:random()*.38+.14,
-  lift:.81+.31*random(),roll:.74+.5*random(),veil:50+random()*39};
+  lift:.81+.31*random(),roll:.74+.5*random(),veil:18+random()*17};
 }
 
 // Optical weights for the renderer. A cloud can grow and become less opaque
@@ -166,23 +166,25 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
   rot:R()*6.283,spin:(R()-.5)*.6,var:Math.floor(R()*16),albEnd:null,albT:60,fadeIn:.08,hug:0,warm:0},o));};
  const unit=()=>{const u=R()*2-1,a=R()*6.283,s=Math.sqrt(1-u*u);return [s*Math.cos(a),u,s*Math.sin(a)];};
  const hemi=()=>{let d=unit();const k=d[0]*N[0]+d[1]*N[1]+d[2]*N[2];if(k<0)d=d.map((v,i)=>v-2*k*N[i]);return d;};
- // Fireball: hot puffs thrown out from the centre, braked hard by the air, swelling, cooling into soot.
- const nFire=Math.round(110*q);
+ // Fireball: a detonation, not a deflagration. Hot puffs are thrown out at 100-200 m/s and braked hard by the
+ // air, so the fireball reaches nearly full size within ~0.2 s (reference: full size in the first video frames),
+ // then swells slowly, rises and cools into soot.
+ const nFire=Math.round(200*q);
  for(let i=0;i<nFire;i++){
   const d=hemi(),k=Math.pow(R(),.6),a=Math.atan2(d[2],d[0]);
   const lobe=Math.cos(2*(a-shape.axis))*shape.spread+.19*Math.sin(3*a+shape.phase);
-  const sp=(24+34*k)*S*(1+lobe*.65);
+  const sp=(95+95*k)*S*(1+lobe*.5);
   // A dive carries the fireball forward along the ground; a wall hit spreads it along the wall.
   const dv=[d[0]+vh[0]*.35,d[1]+Math.max(0,vh[1])*.35,d[2]+vh[2]*.35];
-  add({k:KIND.FIRE,x:C.x+d[0]*1.5,y:C.y+d[1]*1.5,z:C.z+d[2]*1.5,vx:dv[0]*sp,vy:dv[1]*sp*.85+3,vz:dv[2]*sp,size:(3+3*R())*S,grow:(9+5*R())*S,growTau:.45,
-   life:(195+105*R())*(water?.8:1),heat:1,cool:(1.3+1.5*(1-k))*lerp(.85,1.15,R()),drag:3.6,buoy:2.5,dens:.85+.15*R(),alb:SOOT.slice(),
-   albEnd:[.40+.12*R(),.39+.12*R(),.37+.12*R()],albT:shape.veil*lerp(.65,1.2,R()),capTo:1,capAt:lerp(.5,1.8,R()),born:R()*.12});
+  add({k:KIND.FIRE,x:C.x+d[0]*1.5,y:C.y+d[1]*1.5,z:C.z+d[2]*1.5,vx:dv[0]*sp,vy:dv[1]*sp*.85+3,vz:dv[2]*sp,size:(4.5+3*R())*S,grow:(8.5+4.5*R())*S,growTau:.12,
+   life:(70+50*R())*(water?.8:1),heat:1,cool:(1.3+1.5*(1-k))*lerp(.85,1.15,R()),drag:3.6,buoy:2.5,dens:.85+.15*R(),alb:SOOT.slice(),
+   albEnd:[.56+.08*R(),.56+.08*R(),.55+.08*R()],albT:shape.veil*lerp(.65,1.2,R()),capTo:1,capAt:lerp(.5,1.8,R()),born:R()*.12});
  }
  // Soot wrapping the fireball from its edges (1.5-3.5 s in the reference).
- const nSoot=Math.round(130*q);
+ const nSoot=Math.round(210*q);
  for(let i=0;i<nSoot;i++){
-  add({k:KIND.SOOT,born:lerp(.25,2.6,Math.pow(R(),.8)),life:(200+112*R()),size:(6+4*R())*S,grow:(11+6*R())*S,growTau:1.5,heat:.35*R(),cool:.6,
-   drag:2,buoy:1,dens:.7+.25*R(),alb:SOOT.slice(),albEnd:[.42+.12*R(),.41+.12*R(),.39+.12*R()],albT:shape.veil*lerp(.7,1.25,R()),capTo:1,capAt:.1,ring:true,x:C.x,y:C.y,z:C.z,vx:0,vy:0,vz:0});
+  add({k:KIND.SOOT,born:lerp(.25,2.6,Math.pow(R(),.8)),life:(75+50*R()),size:(5+3*R())*S,grow:(9+5*R())*S,growTau:1.5,heat:.35*R(),cool:.6,
+   drag:2,buoy:1,dens:.7+.25*R(),alb:SOOT.slice(),albEnd:[.56+.08*R(),.56+.08*R(),.55+.08*R()],albT:shape.veil*lerp(.7,1.25,R()),capTo:1,capAt:.1,ring:true,x:C.x,y:C.y,z:C.z,vx:0,vy:0,vz:0});
  }
  // Dust stem drawn up under the cap.
  {
@@ -238,7 +240,7 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  const nDeb=Math.round((170+90*rubble)*q);
  const debCol=hit.surface==='tree'||env.ground==='forest'?[.16,.11,.07]:dustC.map(v=>v*.55);
  for(let i=0;i<nDeb;i++){
-  const d=hemi(),el=lerp(.12,1,Math.pow(R(),.7)),sp=lerp(16,72,Math.pow(R(),1.4))*Math.sqrt(S);
+  const d=hemi(),el=lerp(.12,1,Math.pow(R(),.7)),sp=lerp(30,115,Math.pow(R(),1.4))*Math.sqrt(S);
   const h=[d[0],0,d[2]],hl=Math.hypot(h[0],h[2])||1;
   const up=hit.surface==='wall'?[N[0]*.7+d[0]*.5,el,N[2]*.7+d[2]*.5]:[h[0]/hl*(1-el*.6),el+.15,h[2]/hl*(1-el*.6)];
   const big=R()<.08,sz=big?lerp(.4,1,R()):R()<.6?lerp(.04,.14,R()):lerp(.14,.35,R());
@@ -313,7 +315,7 @@ function stepOnce(st,dt){
  if(st.wall&&cap.y<st.wall.top+1)pushOut(env,cap,.75);
  cap.r=S*(10+30*(1-Math.exp(-t/6))+.3*t);
  const om=shape.roll*.94*Math.exp(-t/10),fireR=S*(4+9*(1-Math.exp(-t/.45)));
- const relax=smooth(8,38,t),ax=Math.cos(shape.axis),az=Math.sin(shape.axis);
+ const relax=smooth(3,16,t),ax=Math.cos(shape.axis),az=Math.sin(shape.axis);
  let heatSum=0;
  for(const p of st.parts){
   if(p.born!==undefined){if(t<p.born)continue;
@@ -326,10 +328,12 @@ function stepOnce(st,dt){
   const gh=p.y-groundAt(p.x,p.z),wf=windFactor(gh);
   // Cooling, puff growth, drag towards the (height-scaled) wind.
   if(p.heat>0){p.initialHeat??=p.heat;p.heat=p.initialHeat*Math.exp(-Math.pow(p.age/p.cool,1.7));heatSum+=p.heat*(p.k===KIND.FIRE?1:.3);}
-  p.size+= (p.grow-p.size)*(1-Math.exp(-dt/p.growTau));p.grow+=dt*S*(p.k===KIND.SURGE?.3:p.k===KIND.STEM?.25:p.k===KIND.FIRE||p.k===KIND.SOOT?1.1:p.k===KIND.SMOKE?.35:.15)*Math.exp(-p.age/45);
+  p.size+= (p.grow-p.size)*(1-Math.exp(-dt/p.growTau));p.grow+=dt*S*(p.k===KIND.SURGE?.3:p.k===KIND.STEM?.25:p.k===KIND.FIRE||p.k===KIND.SOOT?1.1+1.2*relax:p.k===KIND.SMOKE?.35:.15)*Math.exp(-p.age/45);
   const dr=(1-Math.exp(-p.drag*dt))*(1-p.cap);
   p.vx+=(w[0]*wf-p.vx)*dr*(p.k===KIND.FIRE&&p.age<1?.15:1);p.vz+=(w[2]*wf-p.vz)*dr*(p.k===KIND.FIRE&&p.age<1?.15:1);if(p.k!==KIND.STEM)p.vy-=p.vy*dr;
-  if(p.k===KIND.FIRE&&p.age<1){p.vx*=Math.exp(-3.2*dt);p.vz*=Math.exp(-3.2*dt);}
+  // The blast wave's own momentum dies within a fraction of a second.
+  if(p.k===KIND.FIRE&&p.age<.4){const b=Math.exp(-12*dt);p.vx*=b;p.vy*=b;p.vz*=b;}
+  else if(p.k===KIND.FIRE&&p.age<1){p.vx*=Math.exp(-3.2*dt);p.vz*=Math.exp(-3.2*dt);}
   p.vy+=(p.buoy*(.3+p.heat))*dt;
   // Joining the cap: move with it and roll in its vortex ring.
   if(p.capTo>0&&p.age>(p.capAt??0))p.cap=Math.min(p.capTo,p.cap+dt/1.2);
@@ -341,14 +345,17 @@ function stepOnce(st,dt){
    // poloidal roll: up through the middle, out over the top, down the outside, in along the bottom
    let vr=om*hy,vv=-om*pr*.7;
    // keep the cloud together around the ring core
-   const pull=Math.max(0,dist-cap.r*.45)*.6;vr-=pr/dist*pull;vv-=hy/dist*pull*.7;
+   const pull=Math.max(0,dist-cap.r*.45)*.6*(1-relax);vr-=pr/dist*pull;vv-=hy/dist*pull*.7;
    // As the roll dies the upper and lower layers drift apart. Release
    // the circular constraint so the old cloud frays into wind-stretched strands.
    const shear=relax*clamp(hy/150,-.12,.12),drift=cw+shear;
    const lean=shape.lean*Math.exp(-t/18);
-   const tvx=ux*vr*(1-relax)+w[0]*drift+ax*lean*3+relax*.26*Math.sin(p.rot),
-    tvz=uz*vr*(1-relax)+w[2]*drift+az*lean*3+relax*.26*Math.cos(p.rot),
-    tvy=vv*(1-relax)+vy*(1+side*lean)-relax*hy*.009;
+   // Once the roll has died the cloud no longer holds together: it spreads out from its centre and each
+   // parcel wanders off on its own, thinning like a smoke ring rather than staying a lump.
+   const spread=relax*Math.min(4,.05*Math.hypot(rh,hy)+.6),wx=Math.sin(p.rot*1.7+p.var),wz=Math.cos(p.rot*1.3+p.var*.7);
+   const tvx=ux*vr*(1-relax)+w[0]*drift+ax*lean*3+relax*1.1*wx+ux*spread,
+    tvz=uz*vr*(1-relax)+w[2]*drift+az*lean*3+relax*1.1*wz+uz*spread,
+    tvy=vv*(1-relax)+vy*(1+side*lean)+relax*hy*.03;
    const k=1-Math.exp(-dt*2.2*p.cap);p.vx+=(tvx-p.vx)*k;p.vy+=(tvy-p.vy)*k;p.vz+=(tvz-p.vz)*k;
   }
   if(p.k===KIND.STEM){
@@ -416,13 +423,13 @@ function stepOnce(st,dt){
   const smokeRate=f.age<f.dur?(.6+3*power):1.2*Math.exp(-(f.age-f.dur)/50);
   f.sacc+=dt*smokeRate*(st.parts.length>3200?.3:1);
   while(f.sacc>=1){f.sacc-=1;const pale=smooth(.35,1.05,life);
-   const c=lerp(.05,.5,pale)*lerp(.9,1.1,R());
+   const c=lerp(.14,.55,pale)*lerp(.9,1.1,R());
    st.parts.push({k:KIND.SMOKE,x:f.x+(R()-.5)*f.r,y:f.y+1.5,z:f.z+(R()-.5)*f.r,vx:0,vy:3+3*R(),vz:0,size:(2+1.5*R())*Math.sqrt(f.r/2),grow:(8+6*R())*Math.sqrt(f.r/3),growTau:6,
     life:lerp(28,60,R()),age:0,dens:lerp(.55,.32,pale),heat:.25*power,cool:2,cap:0,capTo:0,drag:.7,buoy:1.3*(1-pale*.5),rot:R()*6,spin:(R()-.5)*.4,var:Math.floor(R()*16),
     alb:[c,c*.98,c*.95],albEnd:[c+.18,c+.18,c+.17],albT:40,hug:0,warm:1});}
  }
  // Light of the blast: a flash, then the fireball, then the fires.
- const flash=Math.exp(-t/.07)*6;
+ const flash=Math.exp(-t/.05)*8;
  const ember=st.fires[0],settle=smooth(1.5,4,t);
  st.light.i=flash+Math.min(4,heatSum/18)+fireI*.9;
  st.light.x=lerp(C.x,ember?.x??C.x,settle);
@@ -434,12 +441,23 @@ function stepOnce(st,dt){
 
 // Fixed event-time ticks keep emission order independent of redraw cadence.
 // Limit catch-up work after a hidden tab or a late join.
+// The state before the last tick, so a renderer can draw any time in between (see interpolate).
+function remember(st){
+ for(const p of st.parts){p.px=p.x;p.py=p.y;p.pz=p.z;p.ps=p.size;}
+ for(const d of st.debris){d.px=d.x;d.py=d.y;d.pz=d.z;}
+ for(const s of st.sparks){s.px=s.x;s.py=s.y;s.pz=s.z;}
+ st.capPrev={x:st.cap.x,y:st.cap.y,z:st.cap.z};st.prevT=st.t;
+}
+// Fraction of the last tick to draw at render time `age` (one tick behind, always between two states).
+// Spread over the next tick's length, so a change of tick rate never holds the picture still.
+const tickDt=t=>t<4-1e-6?1/60:t<20-1e-6?1/30:t<90-1e-6?.1:.25;
+export function tickBlend(st,age){return st.lastDt?Math.max(0,Math.min(1,(age-st.t)/tickDt(st.t))):1;}
 export function advance(st,target,limit=4000){
  let steps=0;
  while(steps<limit){
   const t=st.t,dt=t<4-1e-6?1/60:t<20-1e-6?1/30:t<90-1e-6?.1:.25;
   if(t+dt>target+1e-6)break;
-  stepOnce(st,dt);
+  remember(st);stepOnce(st,dt);st.lastDt=dt;
   steps++;
  }
  st.lastSteps=steps;

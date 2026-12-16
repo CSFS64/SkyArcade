@@ -12,7 +12,7 @@
 // whose baked temperature gives the turbulent fire; each hot puff hands over smoothly to the ray-marched volume
 // as it cools, so the rising plume and everything after it is the continuous medium.
 import * as THREE from '/vendor/three.module.js';
-import {createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall} from './crash-sim.mjs';
+import {createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall,tickBlend} from './crash-sim.mjs';
 
 const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
 const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34,MAX_PARTS=3000,MAX_LIGHTS=4;
@@ -140,7 +140,7 @@ void main(){
 const MARCH_VERT=`varying vec3 vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const MARCH_FRAG=`
 uniform sampler2D dens;uniform sampler2D lightVol;uniform highp sampler3D noise3;uniform sampler2D hf;
-uniform vec3 volMin;uniform vec3 volSize;uniform vec3 camPos;uniform vec3 seedOff;uniform float kExt;uniform float steps;
+uniform vec3 volMin;uniform vec3 volSize;uniform vec3 camPos;uniform vec3 seedOff;uniform float kExt;uniform float steps;uniform float stepLen;uniform float jitterPhase;
 uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;uniform vec3 dustColor;
 uniform vec4 fire;uniform vec3 fogColor;uniform float fogDensity;uniform float thermalOn;uniform float thermalAir;uniform float plumeAge;uniform vec3 drift;uniform float fold;
 uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform sampler2D sceneZ;
@@ -170,8 +170,13 @@ void main(){
   if(e<f&&f>0.0)t1=min(t1,max(e,0.0));
  }
  if(t1<=t0)discard;
- float n=clamp(ceil((t1-t0)/.35),8.0,steps),dt=(t1-t0)/n;
- float jit=.5+.46*(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5);
+ // Samples sit at fixed distances from the eye (multiples of a per-volume step that only changes in
+ // rare quantised jumps): a box that grows or moves every frame must not shift them, or the medium shimmers.
+ float dt=stepLen,k0=floor(t0/dt);
+ float lodBase=log2(max(1e-3,stepLen*32./fold));
+ float lodW=max(0.,lodBase+log2(.018)),lodF=max(0.,lodBase+log2(.048)),lodN=max(0.,lodBase+log2(.126));
+ // Interleaved gradient noise; in first person it also advances each frame so TAA averages the steps out.
+ float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+jitterPhase);
  float Tr=1.0,tFirst=-1.0,thermal=0.0;vec3 col=vec3(0.0);
  float c=dot(rd,sunDir),phase=mix(1.0,hgPhase(c,.55),.45);
  vec3 skyAmb=haze*(.22+.55*day)+vec3(.004,.005,.008);
@@ -180,9 +185,8 @@ void main(){
  float evolving=log(1.+plumeAge)*.071;
  // Scale local distances only. Scaling the (potentially kilometre-sized)
  // random seed with a growing plume scrolls the noise through it every frame.
- for(int i=0;i<64;i++){
-  if(float(i)>=n)break;
-  float t=t0+(float(i)+jit)*dt;vec3 p=ro+rd*t;
+ for(int i=0;i<96;i++){
+  float t=(k0+float(i)+jit)*dt;if(t>t1)break;if(t<t0)continue;vec3 p=ro+rd*t;
   vec3 u=(p-volMin)/volSize;vec3 v=u*${GRID}.0;
   float g=texture2D(hf,u.xz).r*volSize.y+volMin.y;
   if(p.y<g)break;
@@ -196,18 +200,20 @@ void main(){
   // Fold the coordinates of the medium itself. A shared moving noise
   // field joins the lobes, including at their edges and inside the cloud.
   vec3 q=(p-drift)/fold+seedOff;
-  vec4 w=texture(noise3,q*.018+vec3(evolving,-evolving,.0));
+  // Detail finer than the step is filtered away (mip level from step length), or it sparkles as the
+  // medium moves through the fixed samples.
+  vec4 w=textureLod(noise3,q*.018+vec3(evolving,-evolving,.0),lodW);
   vec3 warp=(w.rag-vec3(.5,.5,.56))*vec3(5.8,5.1,4.2);
-  vec4 f=texture(noise3,(q+warp)*.048+vec3(.0,-evolving*1.8,evolving));
+  vec4 f=textureLod(noise3,(q+warp)*.048+vec3(.0,-evolving*1.8,evolving),lodF);
   warp+=(f.agr-vec3(.5,.56,.5))*1.85;
   vec3 uvw=u+warp*fold/volSize;
   if(any(lessThan(uvw,vec3(.0)))||any(greaterThan(uvw,vec3(1.))))continue;
   v=uvw*${GRID}.0;
   vec4 s=volAt(dens,v);
   if(s.r<.00015)continue;
-  vec4 fine=texture(noise3,(q+warp)*.126-vec3(.0,evolving*3.,.0));
+  vec4 fine=textureLod(noise3,(q+warp)*.126-vec3(.0,evolving*3.,.0),lodN);
   float detail=.42*w.r+.35*f.g+.23*mix(.54,fine.b,nearDetail);
-  float breakup=smoothstep(.36,.64,detail);
+  float breakup=smoothstep(.3,.7,detail);
   float heat=s.g/s.r,dust=s.b/s.r,pale=clamp(s.a/s.r,0.,1.);
   float opacity=mix(.042,1.92,breakup)*smoothstep(.16,.84,s.r*7.+detail*mix(.69,1.78,pale));
   float d=min(s.r,3.)*opacity*smoothstep(.0,.65,p.y-g);
@@ -231,7 +237,7 @@ void main(){
   }
   vec4 L=volAt(lightVol,v);
   float sunT=L.r*(.75+.25*exp(-d*.6))+.22*pow(L.r,.3);
-  vec3 alb=mix(mix(vec3(.066,.059,.056),vec3(.56,.57,.58),pale),dustColor,dust);
+  vec3 alb=mix(mix(vec3(.14,.135,.13),vec3(.62,.62,.62),pale),dustColor,dust);
   vec3 lit=sunColor*sunDirect*1.22*sunT*phase+skyAmb*(.44+.56*L.g)+haze*.07;
   lit+=pale*day*vec3(.28,.28,.28);
   lit*=.73+.59*breakup;
@@ -366,7 +372,8 @@ function debrisGeometries(){
 export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}){
  const loader=new THREE.TextureLoader();
  const noise=loader.load('/assets/surfaces/fx-noise.png');noise.colorSpace=THREE.NoColorSpace;noise.wrapS=noise.wrapT=THREE.RepeatWrapping;
- const tex3=(data,n)=>{const t=new THREE.Data3DTexture(data,n,n,n);t.format=THREE.RGBAFormat;t.type=THREE.UnsignedByteType;t.minFilter=t.magFilter=THREE.LinearFilter;
+ const tex3=(data,n)=>{const t=new THREE.Data3DTexture(data,n,n,n);t.format=THREE.RGBAFormat;t.type=THREE.UnsignedByteType;t.magFilter=THREE.LinearFilter;
+  t.minFilter=n>1?THREE.LinearMipmapLinearFilter:THREE.LinearFilter;t.generateMipmaps=n>1;
   t.wrapS=t.wrapT=t.wrapR=THREE.RepeatWrapping;t.unpackAlignment=1;t.needsUpdate=true;return t;};
  const noise3={value:tex3(new Uint8Array([128,128,128,128]),1)};
  fetch('/assets/surfaces/fx-noise3d.bin').then(r=>r.ok?r.arrayBuffer():Promise.reject(Error('HTTP '+r.status))).then(buf=>{noise3.value=tex3(new Uint8Array(buf),64);})
@@ -374,7 +381,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const thermalOn=light.thermalOn||{value:0},thermalAir=light.thermalAir||{value:.12};
  const loadData=url=>{const t=loader.load(url);t.colorSpace=THREE.NoColorSpace;t.anisotropy=4;return t;};
  const smokeA=loadData('/assets/surfaces/fx-smoke6a.png'),smokeB=loadData('/assets/surfaces/fx-smoke6b.png'),flameTex=loadData('/assets/surfaces/fx-flames.png');
- const fogColor={value:new THREE.Color()},fogDensity={value:0},camPos={value:new THREE.Vector3()},camRight={value:new THREE.Vector3()},time={value:0};
+ const fogColor={value:new THREE.Color()},fogDensity={value:0},camPos={value:new THREE.Vector3()},camRight={value:new THREE.Vector3()},time={value:0},jitterPhase={value:0};let frameNo=0;
  const premul={transparent:true,depthWrite:false,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor};
  const sunU={sunDir:light.direction,sunColor:light.sunColor,sunDirect:light.direct,day:light.day,haze:light.haze};
  // Blast billboards
@@ -433,7 +440,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const densRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts),lightRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts);
   const hfData=new Uint16Array(HF*HF),hfTex=new THREE.DataTexture(hfData,HF,HF,THREE.RedFormat,THREE.HalfFloatType);hfTex.minFilter=hfTex.magFilter=THREE.LinearFilter;hfTex.needsUpdate=true;
   const u={dens:{value:densRT.texture},lightVol:{value:lightRT.texture},noise3,hf:{value:hfTex},volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)},
-   camPos,plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
+   camPos,plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},stepLen:{value:1},jitterPhase,...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
    fogColor,fogDensity,thermalOn,thermalAir,occA:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},occB:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},
    sceneZ,clipPlanes,facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
   const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul});
@@ -541,40 +548,45 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  // Splat one group of particles into a volume and light it.
  const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),bounds=new THREE.Box3();
  function fillVolume(vol,ev,parts,plume){
-  const st=ev.st,fold=plume?Math.min(8,.75+.48*(Math.sqrt(st.t+1)-1)):.82;
+  const st=ev.st,fold=plume?Math.min(8,.75+.48*(Math.sqrt(st.t-st._dtAge+1)-1)):.82;
   bounds.makeEmpty();
   const lo=bounds.min,hi=bounds.max;
   for(const p of parts){
-   const r=p.size*.62+fold*2.8;
-   lo.x=Math.min(lo.x,p.x-r);lo.y=Math.min(lo.y,p.y-r);lo.z=Math.min(lo.z,p.z-r);
-   hi.x=Math.max(hi.x,p.x+r);hi.y=Math.max(hi.y,p.y+r);hi.z=Math.max(hi.z,p.z+r);
+   const r=p.size*.62+fold*2.8,x=ex(p,st),y=ey(p,st),z=ez(p,st);
+   lo.x=Math.min(lo.x,x-r);lo.y=Math.min(lo.y,y-r);lo.z=Math.min(lo.z,z-r);
+   hi.x=Math.max(hi.x,x+r);hi.y=Math.max(hi.y,y+r);hi.z=Math.max(hi.z,z+r);
   }
   if(!frustum.intersectsBox(bounds))return false;
-  if(vol.owner===ev&&vol.plume===plume&&vol.tick===st.t&&vol.thermal===thermalOn.value)return vol.count>0;
   const u=vol.u;
   const wall=st.wall;
   if(wall){
    u.facade.value.set(wall.nx,wall.nz,wall.half,wall.top);
    u.wallCentre.value.set(wall.cx,wall.cz,wall.depth*.5);
   }else u.facade.value.set(0,0,0,0);
-  u.fold.value=fold;u.plumeAge.value=st.t;
-  if(plume)u.drift.value.set(st.cap.x,st.cap.y,st.cap.z);
+  u.fold.value=fold;u.plumeAge.value=st.t-st._dtAge;
+  const cp=st.capPrev??st.cap,ca=st._a;
+  if(plume)u.drift.value.set(cp.x+(st.cap.x-cp.x)*ca,cp.y+(st.cap.y-cp.y)*ca,cp.z+(st.cap.z-cp.z)*ca);
   else u.drift.value.set(st.C.x+st.lowDrift.x,st.C.y,st.C.z+st.lowDrift.z);
   // Move the volume continuously with its contents. Stepwise changes in
   // box size re-phase every integration sample along every view ray.
+  // The grid itself stays put between frames: voxel size quantised to quarter octaves with hysteresis,
+  // origin snapped to whole voxels. Re-sampling the splats on a sliding grid every frame shimmers.
+  vol.vox??={owner:null,x:0,y:0,z:0};if(vol.vox.owner!==ev||vol.vox.plume!==plume){vol.vox={owner:ev,plume,x:0,y:0,z:0};}
   for(const axis of ['x','y','z']){
-   const extent=Math.max(16,(hi[axis]-lo[axis])*1.035);
+   const need=Math.max(16,(hi[axis]-lo[axis])*1.035)/(GRID-2);
+   let vs=vol.vox[axis];
+   if(!vs||need>vs||need<vs*.55)vs=vol.vox[axis]=2**(Math.ceil(Math.log2(need)*4)/4)*(need>vs?1.12:1);
    const centre=(lo[axis]+hi[axis])*.5;
-   vol.min[axis]=centre-extent*.5;
-   vol.size[axis]=extent;
+   vol.min[axis]=Math.floor((centre-vs*GRID/2)/vs)*vs;
+   vol.size[axis]=vs*GRID;
   }
   let n=0;
   for(const p of parts){
    if(n>=MAX_SPLAT)break;
-   const dens=opticalWeight(p)*(1-blastShare(p));if(dens<.0001)continue;
+   const q=atAge(p,st),dens=opticalWeight(q)*(1-blastShare(q));if(dens<.0001)continue;
    const dust=p.k===KIND.STEM||p.k===KIND.SURGE||p.k===KIND.SPRAY||p.k===KIND.STEAM?1:0;
    const pale=dust?0:Math.max(0,Math.min(1,(lum(p.cur||p.alb)-.05)/.4));
-   pA.setXYZW(n,p.x,p.y,p.z,p.size);pB.setXYZW(n,dens,p.heat,dust,pale);n++;
+   pA.setXYZW(n,ex(p,st),ey(p,st),ez(p,st),q.size);pB.setXYZW(n,dens,p.heat,dust,pale);n++;
   }
   vol.count=n;
   if(!n)return false;
@@ -613,12 +625,17 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   if(parts.length<8){for(const p of parts){p._sh=1;p._ao=1;}return;}
   let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
   for(const p of parts){if(p.k===KIND.FLAME||p.k===KIND.TRAIL||p.born>p._t)continue;x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);z0=Math.min(z0,p.z);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);z1=Math.max(z1,p.z);}
-  const n=14,cs=Math.max(4,(x1-x0)/n,(y1-y0)/n,(z1-z0)/n)*1.0001,grid=new Float32Array(n*n*n);
+  // World-anchored cells (power-of-two size, snapped origin), so a puff does not jump between cells as the
+  // cloud's bounds change from frame to frame.
+  const n=16,cs=2**Math.ceil(Math.log2(Math.max(4,(x1-x0)/(n-1),(y1-y0)/(n-1),(z1-z0)/(n-1)))),grid=new Float32Array(n*n*n);
+  x0=Math.floor(x0/cs)*cs;y0=Math.floor(y0/cs)*cs;z0=Math.floor(z0/cs)*cs;
   const idx=(x,y,z)=>{const i=Math.floor((x-x0)/cs),j=Math.floor((y-y0)/cs),k=Math.floor((z-z0)/cs);return i<0||j<0||k<0||i>=n||j>=n||k>=n?-1:(i*n+j)*n+k;};
   for(const p of parts){if(p.k===KIND.FLAME||p.born>p._t)continue;const c=idx(p.x,p.y,p.z);if(c>=0)grid[c]+=p.dens*Math.min(2,(p.size/cs)**2)*.35;}
   for(const p of parts){
    let tau=0;for(let s=1;s<=n;s++){const c=idx(p.x+sun.x*cs*s,p.y+sun.y*cs*s,p.z+sun.z*cs*s);if(c<0)break;tau+=grid[c];}
-   const c=idx(p.x,p.y,p.z);p._sh=Math.exp(-tau*.9);p._ao=c>=0?Math.exp(-grid[c]*.25):1;
+   const c=idx(p.x,p.y,p.z),sh=Math.exp(-tau*.9),ao=c>=0?Math.exp(-grid[c]*.25):1;
+   // and eased over a few frames
+   p._sh=p._sh===undefined?sh:p._sh+(sh-p._sh)*.2;p._ao=p._ao===undefined?ao:p._ao+(ao-p._ao)*.2;
   }
  }
  function nearestWallCached(p,st){
@@ -638,18 +655,18 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   }
   lightList.sort((a,b)=>b.v.i/(1+b.d*.01)-a.v.i/(1+a.d*.01));
   for(let i=0;i<MAX_LIGHTS;i++){const l=lightList[i]?.v;if(l)lights[i].set(l.x,l.y,l.z,l.i);else lights[i].set(0,0,0,0);}
-  for(const p of order)p._depth=(p.x-cam.x)*fwd.x+(p.y-cam.y)*fwd.y+(p.z-cam.z)*fwd.z;
+  for(const p of order){p._rx=ex(p,p._st);p._ry=ey(p,p._st);p._rz=ez(p,p._st);p._depth=(p._rx-cam.x)*fwd.x+(p._ry-cam.y)*fwd.y+(p._rz-cam.z)*fwd.z;}
   order.sort((a,b)=>b._depth-a._depth);
   let n=0;
   for(const p of order){
    if(p._depth<-p.size)continue;
-   const fade=(1-smoothstep(p.life*.55,p.life,p.age))*Math.min(1,p.age/.15+.15);
-   const dens=p.dens*fade*blastShare(p);if(dens<.01)continue;
+   const q=atAge(p,p._st),fade=(1-smoothstep(q.life*.55,q.life,q.age))*Math.min(1,q.age/.15+.15);
+   const dens=q.dens*fade*blastShare(q);if(dens<.01)continue;
    const c=p.cur||p.alb;
    // Flipbook frame: boils quickly while young and hot, then slowly; a random start and mirror per puff.
    const frame=(p.var*4+((p.rot*10)|0)+2*p.age+60*(1-Math.exp(-p.age/6)))%64,mirror=p.var&1?-1:1;
    const warm=.35*Math.exp(-p.age/18)+.6*p.heat;
-   aPos.setXYZ(n,p.x,p.y,p.z);aA.setXYZW(n,p.size*mirror,p.rot,Math.min(1,dens),p.heat);aB.setXYZW(n,c[0],c[1],c[2],frame);
+   aPos.setXYZ(n,p._rx,p._ry,p._rz);aA.setXYZW(n,q.size*mirror,p.rot,Math.min(1,dens),p.heat);aB.setXYZW(n,c[0],c[1],c[2],frame);
    aC.setXYZW(n,p._st.groundAt(p.x,p.z),p._sh??1,warm,p._ao??1);
    const wall=p.size>3&&p._st.env.boxes.length?nearestWallCached(p,p._st):null;
    if(wall)aW.setXYZW(n,wall[0],wall[1],wall[2],1);else aW.setXYZW(n,0,0,0,0);
@@ -658,12 +675,17 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   geo.instanceCount=n;for(const a of [aPos,aA,aB,aC,aW]){a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true;}
   blast.visible=n>0;
  }
+ const ready=ev=>ev.ready;
+ // Draw one tick behind, blending the last two simulation states: continuous motion at any frame rate.
+ const lerpTick=(o,k,pk,st)=>o[pk]===undefined?o[k]:o[pk]+(o[k]-o[pk])*st._a;
+ const ex=(o,st)=>lerpTick(o,'x','px',st),ey=(o,st)=>lerpTick(o,'y','py',st),ez=(o,st)=>lerpTick(o,'z','pz',st),es=(o,st)=>lerpTick(o,'size','ps',st);
+ const atAge=(p,st)=>{const age=Math.max(0,p.age-st._dtAge);return age===p.age?p:{...p,age,size:es(p,st)};};
  function update(camera,nowMs=performance.now()){
   camera.updateMatrixWorld();const e=camera.matrixWorld.elements;
   fwd.set(-e[8],-e[9],-e[10]).normalize();camRight.value.set(e[0],e[1],e[2]).normalize();camUp.value.set(e[4],e[5],e[6]).normalize();camPos.value.copy(camera.position);
   depthReady=false;
   if(!events.size&&depthCopy){depthCopy.dispose();depthCopy=null;sceneZ.value=null;}
-  time.value=nowMs/1000;
+  time.value=nowMs/1000;if(walk)jitterPhase.value=(++frameNo*.6180339887)%1;
   const fog=scene.fog;if(fog){fogColor.value.copy(fog.color);fogDensity.value=fog.density??0;}
   const thermal=thermalOn.value>.5;
   frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
@@ -677,15 +699,18 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    const catchingUp=age-st.t>.4;
    advance(st,age,catchingUp?Math.max(0,budget):32);
    if(catchingUp)budget-=st.lastSteps;
+   // The simulation runs on fixed ticks (60 down to 4 per second as the cloud slows); draw everything at the
+   // actual time by carrying each parcel along its velocity for the remainder, or the cloud moves in jumps.
+   st._a=tickBlend(st,age);st._dtAge=(1-st._a)*(st.lastDt||0);
    if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
    if(!ev.ready)continue;
    ev.surf.glow.visible=!thermal&&dist<2500;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
    for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
    const arrive=age-dist/340;if(arrive>0&&arrive<2.5)shakeAmp=Math.max(shakeAmp,Math.exp(-arrive/.35)*Math.min(1,60/(dist+20)));
    live.push({ev,dist});
-   for(const p of st.parts)if(p.k===KIND.FLAME&&nf<MAX_FLAMES&&p.age<p.life){const i=nf++;fPos.setXYZ(i,p.x,p.y-p.size*.3,p.z);
+   for(const p of st.parts)if(p.k===KIND.FLAME&&nf<MAX_FLAMES&&p.age<p.life){const i=nf++;fPos.setXYZ(i,ex(p,st),ey(p,st)-p.size*.3,ez(p,st));
     fA.setXYZW(i,p.size*1.15,p.heat,Math.min(1,p.age/.1)*(1-smoothstep(p.life*.6,p.life,p.age)),((p.var*2+p.rot*5)+p.age*26)%32);}
-   for(const s of st.sparks)if(s.age>0&&s.heat>0&&ns<MAX_SPARKS){const i=ns++;sPos.setXYZ(i,s.x,s.y,s.z);sV.setXYZW(i,s.vx,s.vy,s.vz,s.heat);}
+   for(const s of st.sparks)if(s.age>0&&s.heat>0&&ns<MAX_SPARKS){const i=ns++;sPos.setXYZ(i,ex(s,st),ey(s,st),ez(s,st));sV.setXYZW(i,s.vx,s.vy,s.vz,s.heat);}
   }
   // Volumes for the nearest explosions (blast cloud, and the smoke of its fires).
   live.sort((a,b)=>a.dist-b.dist);
@@ -706,7 +731,11 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    const m=.6,inside=cam.x>vol.min.x-m&&cam.x<vol.min.x+vol.size.x+m&&cam.y>vol.min.y-m&&cam.y<vol.min.y+vol.size.y+m&&cam.z>vol.min.z-m&&cam.z<vol.min.z+vol.size.z+m;
    const side=inside?THREE.BackSide:THREE.FrontSide;if(vol.mat.side!==side){vol.mat.side=side;vol.mat.depthTest=!inside;vol.mat.needsUpdate=true;}
    const d=Math.hypot(vol.mesh.position.x-cam.x,vol.mesh.position.y-cam.y,vol.mesh.position.z-cam.z);
-   vol.u.steps.value=d>2500?24:d>900?40:56;vol.mesh.visible=true;
+   // Step: about diagonal/steps, quantised to quarter octaves with hysteresis (changes rarely).
+   const want=Math.max(.35,Math.hypot(vol.size.x,vol.size.y,vol.size.z)/(d>2500?28:d>900?48:84)*1.05);
+   const q=2**(Math.ceil(Math.log2(want)*4)/4);
+   if(!vol.stepLen||want>vol.stepLen||want<vol.stepLen*.62)vol.stepLen=q;
+   vol.u.stepLen.value=vol.stepLen;vol.u.steps.value=64;vol.mesh.visible=true;
   });
   fGeo.instanceCount=nf;for(const a of [fPos,fA]){a.clearUpdateRanges();a.addUpdateRange(0,nf*a.itemSize);a.needsUpdate=true;}
   sGeo.instanceCount=ns;for(const a of [sPos,sV]){a.clearUpdateRanges();a.addUpdateRange(0,ns*a.itemSize);a.needsUpdate=true;}
@@ -731,7 +760,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   // Debris
   const counts=[0,0,0];
   for(const {ev} of live)for(const d of ev.st.debris){if(d.age<=0||ev.st.water&&d.y<0)continue;const k=d.shape%3,dm=debrisMeshes[k];const i=counts[k];if(i>=MAX_DEBRIS)continue;counts[k]++;
-   dummy.position.set(d.x,d.y,d.z);dummy.rotation.set(d.rx,d.ry,d.rz);dummy.scale.setScalar(d.size);dummy.updateMatrix();
+   dummy.position.set(ex(d,ev.st),ey(d,ev.st),ez(d,ev.st));dummy.rotation.set(d.rx,d.ry,d.rz);dummy.scale.setScalar(d.size);dummy.updateMatrix();
    dm.m.setMatrixAt(i,dummy.matrix);col.setRGB(d.col[0],d.col[1],d.col[2]);dm.m.setColorAt(i,col);dm.h.array[i]=d.burn?d.heat:d.heat*.4;}
   debrisMeshes.forEach(({m,h},k)=>{m.count=counts[k];m.visible=counts[k]>0;m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;h.needsUpdate=true;});
   flames.visible=nf>0;sparks.visible=ns>0;trails.visible=ti>0;

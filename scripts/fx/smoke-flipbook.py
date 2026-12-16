@@ -1,6 +1,6 @@
 """Smoke and fire sprites for the crash explosion, rendered offline from 3D volumes (public/crash-fx.mjs).
 
-fx-smoke6a.png, fx-smoke6b.png  (8 x 8 frames, 128 px): a cauliflower puff — a body covered in lobes covered in
+fx-smoke6a.png, fx-smoke6b.png  (8 x 8 frames, 192 px): a cauliflower puff — a body covered in lobes covered in
   smaller lobes, eroded by noise — slowly turning over (the sequence loops). Six-way lighting, the way film
   and game explosion textures are lit: how much light reaches the visible smoke from each of six directions.
     a: R right (+x)  G left (-x)  B top (+y)  A bottom (-y)
@@ -47,7 +47,7 @@ def noise_at(z, y, x, scale, off):
 
 
 # ---------------------------------------------------------------- smoke puff
-N = 88
+N = 112
 ax = np.linspace(-1, 1, N)
 Z, Y, X = np.meshgrid(ax, ax, ax, indexing='ij')   # z towards the viewer, y up, x right
 dz = 2 / N
@@ -118,7 +118,7 @@ def render_puff(t):
     return out
 
 
-FRAMES, GRID, PX = 64, 8, 128
+FRAMES, GRID, PX = 64, 8, 192
 A = np.zeros((GRID * PX, GRID * PX, 4)); B = np.zeros_like(A)
 for f in range(FRAMES):
     img = render_puff(f / FRAMES)
