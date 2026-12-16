@@ -1,8 +1,8 @@
 // Server-only, independent of camera LOD, frustum culling and client load order.
 import {Vector3,Matrix4,Box3,LatheGeometry,Vector2} from 'three';
-import {hasTile,elevation} from './public/world-pack.mjs';
+import {hasTile,elevation,vegetation} from './public/world-pack.mjs';
 import {forestLists} from './public/scene-build.mjs';
-import {nearGroundHeight,footingHeights,villageForTile} from './public/countryside-layout.mjs';
+import {nearGroundHeight,footingHeights,villageForTile,surfaceAt,fieldAt} from './public/countryside-layout.mjs';
 import {visualFamily,selectVisual,visualSkirt} from './public/village-visual.mjs';
 import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
@@ -142,6 +142,42 @@ export async function makeSceneryContact(world){
   traffic(world,sweep,cars,assets);
   return sweep.hit();
  }
+ // What stands around a crash: building blocks as oriented boxes [cx,y0,cz,hx,height,hz,yaw] (one per footprint
+ // rectangle, same placement and height as the rendered art), trees [x,y,z,height,species], and the ground
+ // the explosion throws up. Everything the client needs to shape the blast; computed once per crash.
+ contact.environment=(p,R=75)=>{
+  const s=world.tileSize,boxes=[],trees=[],r2=R*R;
+  const area={x0:p.x-R,x1:p.x+R,z0:p.z-R,z1:p.z+R};
+  let village=null;
+  for(let x=Math.floor(area.x0/s);x<=Math.floor(area.x1/s);x++)for(let z=Math.floor(area.z0/s);z<=Math.floor(area.z1/s);z++){
+   if(!hasTile(world,x,z))continue;const key=x+','+z;
+   if(!world.tiles?.[key]?.vegetation){const lists=forestLists(world,{x,z,lod:0},null,area);
+    for(let k=0;k<lists.length;k++)for(const t of lists[k]){const dx=t.x-p.x,dz=t.z-p.z;if(dx*dx+dz*dz<r2)trees.push([+t.x.toFixed(2),+t.y.toFixed(2),+t.z.toFixed(2),+(t.height??10+t.r*9).toFixed(2),k]);}}
+   const v=villageForTile(world,x,z);if(!v)continue;
+   const family=visualFamily(world.seed,x,z);
+   for(const h of v.homes){
+    if(Math.hypot(h.x-p.x,h.z-p.z)>R+60)continue;
+    const spec=selectVisual(family,h,world.seed,true);
+    const a=assets.buildings.get(spec?'kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound):'sk-'+h.assetId);if(!a)continue;
+    const scale=a.scale??1,w=Math.max(a.size.x,a.size.z)*scale,d=Math.min(a.size.x,a.size.z)*scale;
+    const foot=footingHeights(world,h.x,h.z,w,d,h.angle,0),y=spec?.wing?foot.center-.10:foot.high-.07;
+    const top=(a.localBox?a.localBox.max.y:a.size.y)*scale,c=Math.cos(h.angle),sn=Math.sin(h.angle);
+    for(const [rx,rz,rw,rd] of (h.rects?.length?h.rects:[[0,0,w,d]])){
+     const cx=h.x+c*rx+sn*rz,cz=h.z-sn*rx+c*rz,ext=Math.hypot(rw,rd)/2;
+     if(Math.hypot(cx-p.x,cz-p.z)>R+ext)continue;
+     boxes.push([+cx.toFixed(2),+y.toFixed(2),+cz.toFixed(2),+(rw/2).toFixed(2),+top.toFixed(2),+(rd/2).toFixed(2),+h.angle.toFixed(4)]);
+    }
+   }
+  }
+  const tx=Math.floor(p.x/s),tz=Math.floor(p.z/s);village=hasTile(world,tx,tz)?villageForTile(world,tx,tz):null;
+  const g=elevation(world,p.x,p.z);let ground='grass';
+  if(g<.3)ground='water';
+  else{
+   const forest=vegetation(world,p.x,p.z),f=surfaceAt(world,p.x,p.z,fieldAt(world,p.x,p.z),g,forest,village);
+   ground=f.road>.4?'road':f.court>.25||f.yard>.65&&village?.type==='town'?'paved':forest>.6?'forest':f.yard>.4?'yard':f.kind===2?'plough':f.kind===1?'stubble':'grass';
+  }
+  return {boxes,trees,ground};
+ };
  contact.warm=p=>{
   const x=Math.floor(p.x/world.tileSize),z=Math.floor(p.z/world.tileSize);
   const v=villageForTile(world,x,z);

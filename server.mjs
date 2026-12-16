@@ -5,6 +5,7 @@ import { CivilianFDM } from './fdm.mjs';
 import { createWeather } from './weather.mjs';
 import {contactWorker} from './contact-worker.mjs';
 import {gameEnd,gameEndMessage,spawnAfterGroundContact,isCrash} from './game-end.mjs';
+import {makeCrashEvents,groundImpact} from './crash-events.mjs';
 import {parseMediaRange} from './menu-media-http.mjs';
 import { normalizePresentation } from './public/video-preview.mjs';
 import { elevation, contains } from './public/world-pack.mjs';
@@ -70,6 +71,7 @@ console.log('Spawn mode: '+spawnMode);
 if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').run(devSpawn.x,devSpawn.y,devSpawn.z);console.log(`Test spawn: ${devSpawn.label} -> x=${devSpawn.x.toFixed(0)} z=${devSpawn.z.toFixed(0)}`);}
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
 const contacts=world.generator==='fictional-rolling-v1'?contactWorker(world):null;
+const crashes=makeCrashEvents({environment:contacts?p=>contacts.environment(p):null});
 const ambient=makeSharedAmbient(world,VEHICLE_ART.filter(a=>existsSync(resolve(root,'public/assets/models/vehicles',a.id+'.glb'))).map(a=>a.id));
 const playerById=db.prepare('SELECT * FROM players WHERE id=?');
 const updateToken=db.prepare('UPDATE players SET token=? WHERE id=?');
@@ -118,6 +120,8 @@ routes['/ground-areas.mjs']=['public/ground-areas.mjs','text/javascript; charset
 routes['/kit-footprints.mjs']=['public/kit-footprints.mjs','text/javascript; charset=utf-8'];
 routes['/walk-output.mjs']=['public/walk-output.mjs','text/javascript; charset=utf-8'];
 routes['/walk-sky.mjs']=['public/walk-sky.mjs','text/javascript; charset=utf-8'];
+routes['/crash-fx.mjs']=['public/crash-fx.mjs','text/javascript; charset=utf-8'];
+routes['/crash-sim.mjs']=['public/crash-sim.mjs','text/javascript; charset=utf-8'];
 // --visit: the first-person walk opens at / (the flight menu moves to /fly). Both run in the same
 // authoritative world: walkers and aircraft see each other.
 if(visitMode){
@@ -153,7 +157,7 @@ function tickFlights(){
   const controls=now-entry.inputAt>250?{aileron:0,elevator:0,rudder:0,throttle:entry.controls.throttle}:entry.controls;
   const weather=currentWeather();entry.busy=true;
   fdm.call({op:'step',id,controls,ticks,weather}).then(async raw=>{
-   if(stopping||flights.get(id)!==entry)return;const v=toPose(raw);
+   if(stopping||flights.get(id)!==entry)return;const v=toPose(raw);const prev=entry.state;
    const ground=elevation(world,v.x,v.z);
    let reason=gameEnd(v,contains(world,v.x,v.z),ground);
    if(contacts&&(!reason||reason==='ground_contact')){
@@ -170,7 +174,14 @@ function tickFlights(){
      }
     }
    }
-   if(reason){endFlight(id,entry,gameEndMessage[reason],reason);return}
+   if(reason){
+    if(isCrash(reason)&&prev){
+     // Impact velocity from the last step; the point is the contact (scenery) or the ground crossing.
+     const dt=Math.max(1,ticks)/120,vel={vx:(v.x-prev.x)/dt,vy:(v.y-prev.y)/dt,vz:(v.z-prev.z)/dt};
+     const p=entry.contactKind?entry.state:groundImpact(prev,v,(x,z)=>elevation(world,x,z));
+     crashes.record({x:p.x,y:p.y,z:p.z,...vel,kind:entry.contactKind||'terrain'}).catch(e=>console.warn('Crash record:',e.message));
+    }
+    endFlight(id,entry,gameEndMessage[reason],reason);return}
    entry.state=v;entry.weather=weather;recordTrail(entry.trail,v,performance.now());storePose(entry.player,v);
    try{missions.observe(id,v);}catch(e){console.warn('Mission settlement:',e.message);}
   }).catch(e=>{if(!stopping)endFlight(id,entry,e.message)}).finally(()=>{entry.busy=false});
@@ -211,6 +222,23 @@ const server=createServer(async(req,res)=>{try{
   const info=groundStation.info();if(!info.enabled)return json(res,503,{error:'ground station unavailable'});
   const code=groundStation.issue(p.id);return code?json(res,200,{...info,code}):json(res,429,{error:'pairing capacity'});
  }
+ // Visit mode only: set off a crash explosion where the walker is looking (B key), to see how the blast
+ // reacts to its surroundings without flying into them. The look ray is swept through the same scenery
+ // index as aircraft contact.
+ if(visitMode&&req.method==='POST'&&path==='/api/visit/boom'){
+  const b=await readBody(req),v=visitors.get(b?.id),now=performance.now();
+  if(!v)return json(res,404,{error:'Unknown visitor'});
+  if(now-(v.boomAt??-Infinity)<2500)return json(res,429,{error:'Too soon'});
+  const e=[b.x,b.y,b.z,b.dx,b.dy,b.dz];if(!e.every(Number.isFinite)||!contacts)return json(res,400,{error:'Invalid look ray'});
+  const n=Math.hypot(b.dx,b.dy,b.dz)||1,d={x:b.dx/n,y:b.dy/n,z:b.dz/n};
+  if(Math.hypot(b.x-v.x,b.z-v.z)>20)return json(res,400,{error:'Eye away from visitor'});
+  v.boomAt=now;
+  const from={x:b.x+d.x*4,y:b.y+d.y*4,z:b.z+d.z*4,qx:0,qy:0,qz:0,qw:1},to={x:b.x+d.x*420,y:b.y+d.y*420,z:b.z+d.z*420,qx:0,qy:0,qz:0,qw:1};
+  let hit=null;try{hit=await contacts.step(from,to,[]);}catch(err){return json(res,503,{error:err.message});}
+  if(!hit)return json(res,200,{hit:false});
+  const p=hit.state,speed=55,ev=await crashes.record({x:p.x,y:p.y,z:p.z,vx:d.x*speed,vy:Math.min(-8,d.y*speed),vz:d.z*speed,kind:hit.kind});
+  return json(res,200,{hit:true,kind:hit.kind,distance:Math.round(Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z)),seq:ev?.seq??null});
+ }
  if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
   const b=await readBody(req),now=performance.now();
   if(typeof b?.id!=='string'||!(/^[a-f0-9]{32}$/).test(b.id)||!Number.isFinite(b.x)||!Number.isFinite(b.z)||!contains(world,b.x,b.z))return json(res,400,{error:'Invalid visitor position'});
@@ -222,7 +250,7 @@ const server=createServer(async(req,res)=>{try{
   const yaw=Number.isFinite(b.yaw)?b.yaw:0,speed=Number.isFinite(b.speed)?Math.max(0,Math.min(8,b.speed)):0;
   if(!old)visitors.set(b.id,{pub:randomBytes(4).toString('hex'),color:colorList[randomBytes(1)[0]%colorList.length],x:b.x,y,z:b.z,yaw,speed,at:now});
   else if(now-old.at>=100)Object.assign(old,{x:b.x,y,z:b.z,yaw,speed,at:now});
-  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id)});
+  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id),weather:currentWeather(),...crashes.since(b.crashSeq)});
  }
  if(req.method==='GET'&&path==='/api/missions')return json(res,200,{round:missions.snapshot(),presentation:missionPresentation()});
  if(req.method==='GET'&&path==='/api/leaderboard'){const p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));return json(res,200,missions.leaderboard(p?.id));}
@@ -255,7 +283,7 @@ const server=createServer(async(req,res)=>{try{
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){if(b.token)return json(res,401,{error:'会话已失效，请重新登录'});p=newPlayer(String(b.name||'Pilot').trim().slice(0,24)||'Pilot');}
   if(randomMode&&!flights.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
-  mark(p);groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather()});
+  mark(p);groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather(),...crashes.since(-1)});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
   let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
@@ -273,14 +301,14 @@ const server=createServer(async(req,res)=>{try{
    if(entry.held){entry.held=false;entry.last=now;}
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
    if(now>=(entry.groundRefreshAt??0)){groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=now+60000;}
-   return json(res,200,{state:entry.state,peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1)});
+   return json(res,200,{state:entry.state,peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashes.since(b.crashSeq)});
   }
   return json(res,404,{error:'unknown civilian route'});
  }
  if(path==='/api/state' &&['GET','POST'].includes(req.method)){
   let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});
   if(req.method==='POST'){if(flights.has(p.id))return json(res,409,{error:'Civilian simulation owns position'});const b=await readBody(req);if(!valid(b))return json(res,400,{error:'invalid avatar state'});db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?').run(b.x,b.y,b.z,b.qx,b.qy,b.qz,b.qw,p.id);p=lookup.get(p.token);}
-  const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),walkers:walkersPublic(),world,weather:currentWeather()});
+  const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),walkers:walkersPublic(),world,weather:currentWeather(),...crashes.since(Number(new URL(req.url,'http://local').searchParams.get('crashSeq')??-1))});
  }
  if(req.method==='POST'&&path==='/api/leave'){let p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));if(!p)return json(res,401,{error:'invalid session'});live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}groundStation.leaveBrowser(req,res,p.id);return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});}
  if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){

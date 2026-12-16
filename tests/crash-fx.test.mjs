@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createExplosion,advance,KIND,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
+import {makeCrashEvents,groundImpact} from '../crash-events.mjs';
+
+const flat=()=>100;
+const field={seed:7,x:0,y:100,z:0,vx:30,vy:-40,vz:0,kind:'terrain',env:{boxes:[],trees:[],ground:'plough'}};
+// A 20 x 30 x 30 m block east of the origin; the aircraft hits its west wall 8 m up.
+const block=[[20,100,0,10,30,15,0]];
+const wallHit={seed:9,x:10,y:108,z:0,vx:40,vy:-20,vz:0,kind:'building',env:{boxes:block,trees:[],ground:'paved'}};
+
+test('same crash record gives the same explosion',()=>{
+ const a=advance(createExplosion(field,{groundAt:flat}),6),b=advance(createExplosion(field,{groundAt:flat}),6);
+ assert.equal(a.parts.length,b.parts.length);
+ assert.deepEqual(a.parts.slice(0,20).map(p=>[p.x,p.y,p.z,p.size]),b.parts.slice(0,20).map(p=>[p.x,p.y,p.z,p.size]));
+ const c=advance(createExplosion({...field,seed:8},{groundAt:flat}),6);
+ assert.notDeepEqual(c.parts.slice(0,5).map(p=>p.x),a.parts.slice(0,5).map(p=>p.x));
+});
+
+test('fireball rises into a cap that drifts with the wind and outlives the fire',()=>{
+ const st=createExplosion(field,{groundAt:flat,windAt:()=>[4,0,0]});
+ advance(st,1);const fire1=st.parts.filter(p=>p.k===KIND.FIRE);
+ assert.ok(fire1.some(p=>p.heat>.5),'hot at 1 s');
+ advance(st,4);assert.ok(st.parts.filter(p=>p.k===KIND.FIRE).every(p=>p.heat<.5),'soot by 4 s');
+ advance(st,60);
+ assert.ok(st.cap.y-100>120,'cap high after a minute');
+ assert.ok(st.cap.x>60,'cap carried downwind');
+ const cap=st.parts.filter(p=>p.k===KIND.FIRE||p.k===KIND.SOOT);
+ assert.ok(cap.length>100,'cap still there');
+ assert.ok(cap.reduce((a,p)=>a+(p.cur?.[0]??0),0)/cap.length>.1,'soot pales as it ages');
+});
+
+test('impact surfaces: wall, roof, ground and water',()=>{
+ const env=prepareEnvironment(wallHit.env);
+ const w=classifyImpact(wallHit,env,flat);assert.equal(w.surface,'wall');assert.ok(w.n[0]<-.99,'west wall faces -x');
+ assert.equal(classifyImpact({...wallHit,x:20,y:130.5},env,flat).surface,'roof');
+ assert.equal(classifyImpact({...field},prepareEnvironment(field.env),flat).surface,'ground');
+ assert.equal(classifyImpact({...field,y:0},prepareEnvironment({ground:'water'}),()=>-3).surface,'water');
+});
+
+test('walls stop the blast: no gas inside the building, surge thrown back from the wall',()=>{
+ const st=createExplosion(wallHit,{groundAt:flat});
+ const box=st.env.boxes[0],inside=p=>!(p.born>st.t)&&Math.abs(p.x-box.cx)<box.hx-.5&&Math.abs(p.z-box.cz)<box.hz-.5&&p.y<box.y1-.5;
+ for(const t of [.5,1.5,3]){advance(st,t);assert.equal(st.parts.filter(inside).length,0,'inside at '+t);}
+ const surge=st.parts.filter(p=>p.k===KIND.SURGE);
+ assert.ok(surge.filter(p=>p.x<10).length>surge.length*.9,'surge stays on the open side');
+ assert.ok(st.debris.filter(d=>d.age>0).every(d=>!inside(d)),'debris bounces off');
+ // A wall hit leaves a fire at the foot of the wall and a burning patch on it.
+ assert.ok(st.fires.length>=2&&st.fires.some(f=>f.y>104));
+});
+
+test('ground under the blast picks the dust colour; rubble near buildings whitens it',()=>{
+ const brown=createExplosion(field,{groundAt:flat}),town=createExplosion({...field,env:{boxes:[[0,100,14,12,15,4,0],[0,100,-14,12,15,4,0]],trees:[],ground:'plough'}},{groundAt:flat});
+ assert.ok(town.dustC[0]>brown.dustC[0]+.08);
+ assert.ok(brown.dustC[0]>brown.dustC[2]+.08,'ploughed soil is brown');
+});
+
+test('environment helpers',()=>{
+ const env=prepareEnvironment({boxes:[[0,0,0,5,10,5,Math.PI/4]]});
+ assert.ok(Math.abs(rayBoxes(env,-20,2,0,1,0,100)-(20-5*Math.SQRT2))<.01);
+ const p={x:1,y:2,z:0};const n=pushOut(env,p,.5);assert.ok(n);assert.ok(Math.hypot(p.x,p.z)>4);
+});
+
+test('crash events: impact point, ages and sequence',async()=>{
+ const g=groundImpact({x:0,y:110,z:0},{x:10,y:90,z:0},()=>100);assert.equal(g.x,5);assert.equal(g.y,100);
+ let now=1000;const ev=makeCrashEvents({now:()=>now,environment:async p=>({boxes:[],trees:[],ground:'grass',p})});
+ await ev.record({x:1,y:2,z:3,vx:0,vy:-30,vz:0});now+=2500;
+ const all=ev.since(-1);assert.equal(all.crashes.length,1);assert.equal(all.crashes[0].age,2500);assert.equal(all.crashSeq,1);
+ assert.equal(ev.since(1).crashes.length,0);
+ assert.equal(ev.since(99).crashes.length,1,'restarted server: client gets the list again');
+ now+=13*60*1000;assert.equal(ev.since(-1).crashes.length,0,'expires');
+ assert.equal(await ev.record({x:NaN,y:0,z:0}),null);
+});

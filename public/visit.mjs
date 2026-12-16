@@ -5,6 +5,8 @@ import {makeWalkOutput} from './walk-output.mjs';
 import {makeWalkSky} from './walk-sky.mjs';
 import {makeWalkGrass} from './walk-grass.mjs';
 import {updateWind} from './wind.mjs';
+import {makeCrashFx} from './crash-fx.mjs';
+import {nearGroundHeight} from './countryside-layout.mjs';
 import {SCENE_PROFILE} from './village-visual.mjs';
 // First-person scenery profile: weathered facades, rooms behind windows, real buildings in the first LOD ring.
 SCENE_PROFILE.walk=true;
@@ -15,6 +17,8 @@ import {marketArrival,settlementArrival,chooseSettlement,walkGround,blocksReside
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
+let crashFx=null,crashSeq=-1,boomBusy=false; // shared crash explosions; B sets one off where you look
+function acceptCrashes(p){if(!crashFx||!p)return;if(p.weather)crashFx.setWind(p.weather);if(Array.isArray(p.crashes))crashFx.sync(p.crashes);if(Number.isSafeInteger(p.crashSeq))crashSeq=p.crashSeq;}
 // Native resolution; dynamic resolution (60–100%) keeps the frame rate, TAA hides the scaling.
 let renderScale=1,frameAvg=1/60,lastScaleCheck=0;
 const detail=$('detail');
@@ -50,7 +54,9 @@ let eyeY;
 function pose(dt=0){
  // Smooth only the eye over individual treads. The feet stay on the physical step.
  eyeY=dt&&player.grounded&&Math.abs(eyeY-player.y)<.45?player.y+(eyeY-player.y)*Math.exp(-dt*16):player.y;
- camera.position.set(player.x,eyeY+EYE_HEIGHT,player.z);camera.rotation.set(pitch,yaw,0,'YXZ');}
+ camera.position.set(player.x,eyeY+EYE_HEIGHT,player.z);camera.rotation.set(pitch,yaw,0,'YXZ');
+ // A nearby blast shakes the ground under the walker (arrives with its sound).
+ const k=crashFx?.shake??0;if(k>.002){const t=performance.now()/1000;camera.position.y+=Math.sin(t*61)*.05*k;camera.rotation.x+=Math.sin(t*47+1)*.012*k;camera.rotation.z+=Math.sin(t*53+2)*.01*k;}}
 function place(s){site=s;player={x:s.x,y:s.y,z:s.z,vy:0,grounded:true};yaw=s.yaw;pitch=s.pitch??0;pose();output?.resetHistory?.();lighting.invalidateShadows();$('place').textContent=(settlementLabels[s.type]||s.type)+' · '+s.homes+' 栋建筑 · '+s.key;}
 const ground=(x,z)=>walkGround(world,x,z),blocked=(x,z)=>blocksResident(world,x,z)||scenery.blocksWalk(x,z,BODY_RADIUS);
 function clearArrival(){
@@ -61,8 +67,14 @@ function clearArrival(){
   if(!blocked(x,z)&&ground(x,z)>.15){place({...site,x,z,y:ground(x,z)});return;}
  }
 }
+// B: set off a crash explosion where you are looking (the server sweeps the look ray through the scenery).
+async function boom(){if(boomBusy||!player)return;boomBusy=true;
+ try{const d=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
+  const r=await api('/api/visit/boom',{id:visitorId,x:camera.position.x,y:camera.position.y,z:camera.position.z,dx:d.x,dy:d.y,dz:d.z});
+  if(r.hit)void traffic();
+ }catch(e){console.warn('Boom:',e.message);}finally{boomBusy=false;}}
 async function traffic(){if(!ready||!player||trafficBusy||document.hidden)return;trafficBusy=true;
- try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq});scenery.acceptAmbient(p.ambient);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
+ try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq,crashSeq});scenery.acceptAmbient(p.ambient);acceptCrashes(p);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
 }
 function lock(){if(!ready||loading)return;try{const p=canvas.requestPointerLock();p?.catch?.(()=>setPanel('居民参观','鼠标锁定失败，请点击重试。',false));}catch{setPanel('居民参观','浏览器不支持鼠标锁定。',false);}}
 $('resume').onclick=lock;canvas.onclick=lock;
@@ -70,6 +82,7 @@ document.addEventListener('pointerlockchange',()=>{keys.clear();jump=false;if(lo
 document.addEventListener('mousemove',e=>{if(!locked()||loading)return;yaw-=e.movementX*.002;pitch=Math.max(-1.52,Math.min(1.52,pitch-e.movementY*.002));});
 document.addEventListener('keydown',e=>{
  if(e.code==='KeyR'&&!e.repeat&&ready&&!loading){e.preventDefault();void next();return;}
+ if(e.code==='KeyB'&&!e.repeat&&ready&&!loading&&locked()){e.preventDefault();void boom();return;}
  if(!locked()||loading)return;if(['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight','Space'].includes(e.code)){e.preventDefault();keys.add(e.code);if(e.code==='Space'&&!e.repeat)jump=true;}
 });
 document.addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>{keys.clear();jump=false;});
@@ -98,7 +111,7 @@ function loop(now){
  if(lastDraw)frameAvg+=(Math.min(.25,(now-lastDraw)/1000)-frameAvg)*.05;
  lastDraw=now;
  if(now-lastScaleCheck>2000){lastScaleCheck=now;const next=frameAvg>1/45?Math.max(.6,renderScale-.1):frameAvg<1/57?Math.min(1,renderScale+.05):renderScale;if(Math.abs(next-renderScale)>.001){renderScale=next;tuneDetail();resize();}}
- const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);output.setSun?.(lighting.shared.direction.value,lighting.shared.direct.value);updateWind(now/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
+ const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);output.setSun?.(lighting.shared.direction.value,lighting.shared.direct.value);updateWind(now/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);crashFx?.update(camera,now);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
  if(now-lastHud>=1000){$('worldTime').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2';$('perf').textContent=Math.round(frames*1000/(now-lastHud))+' FPS · '+Math.round(frameMs)+' ms · '+Math.round(renderScale*100)+'% · '+(scenery.stats().pending??0)+' 场景任务';lastHud=now;frames=0;}
 }
 try{
@@ -112,7 +125,7 @@ try{
  scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize)*.60);/* walking scale: lighter aerial haze */camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.15,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
  lighting.setCoverageSamples(output.samples??0);
  aircraft=remoteSet(scene,makeAircraftAvatar);walkers=remoteSet(scene,makeWalkerAvatar);
- place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;clearArrival();try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}
+ place(site);scenery=decorate(scene,renderer,null,world,lighting.shared,undefined,site);await scenery.ready;try{crashFx=makeCrashFx(scene,{light:lighting.shared,groundAt:(x,z)=>nearGroundHeight(world,x,z),walk:true});}catch(e){console.warn('Crash effects unavailable:',e.message);}clearArrival();try{walkSky=await makeWalkSky(scene);}catch(e){console.warn('Photographed sky unavailable, keeping the procedural sky:',e.message);}
   try{walkGrass=makeWalkGrass(scene,world);}catch(e){console.warn('Grass field unavailable:',e.message);}lighting.register();
  ready=true;last=lastHud=performance.now();requestAnimationFrame(loop);setInterval(()=>syncClock().catch(console.warn),5000);setInterval(traffic,250);void traffic();addEventListener('resize',resize);document.addEventListener('fullscreenchange',()=>{resize();requestAnimationFrame(resize);});
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();ready=false;if(locked())document.exitPointerLock();setPanel('图形上下文丢失','请刷新页面重新进入。',true);});
