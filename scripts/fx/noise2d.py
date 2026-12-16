@@ -1,10 +1,5 @@
-"""Sprites for the crash explosion (public/crash-fx.mjs).
+"""Tileable 2D noise for the crash explosion (public/crash-fx.mjs): smoke-trail breakup and flicker.
 
-public/assets/surfaces/fx-smoke.png: 4 x 4 billowing puffs, 256 px each, built like the cauliflower tops of
-the reference smoke clouds: big lobes covered by smaller lobes covered by smaller ones again.
-  R, G  surface normal x, y (0.5 = facing the viewer), for lighting the puff by the sun and the fire
-  B     thickness (height of the lobe surface): where fire shows first and where the puff shades itself
-  A     density, with ragged, wispy edges
 public/assets/surfaces/fx-noise.png: tileable value noise, four octaves in R, G, B, A (flow distortion, flicker).
 
   python3 scripts/fx/smoke-atlas.py
@@ -69,41 +64,7 @@ def blur(a, k=2):
     return out
 
 
-def billow(rng, base, octaves=5):
-    # Puffy noise: sums of |2n-1| inverted, so each octave adds rounded bulges, like cauliflower smoke.
-    s, amp, tot = 0, 1, 0
-    for o in range(octaves):
-        n = tile_noise(N, base * 2 ** o, rng)
-        s = s + (1 - np.abs(2 * n - 1)) ** 1.1 * amp; tot += amp; amp *= .42
-    return s / tot
-
-
-atlas = np.zeros((N * GRID, N * GRID, 4), np.float32)
-for v in range(GRID * GRID):
-    # Lobed outline: radius modulated by a few low harmonics plus domain-warped noise.
-    ang = np.arctan2(Y, X); r = np.sqrt(X * X + Y * Y)
-    lobes = sum(rng.uniform(.015, .05) / (k - 1) ** .5 * np.cos(k * ang + rng.uniform(0, 6.3)) for k in range(2, 7))
-    warp = (fbm(N, rng, 3, 3) - .5) * .3
-    R = rng.uniform(.62, .74) + lobes
-    core = np.clip(1 - ((r + warp) / R) ** 2, 0, 1)
-    b = billow(rng, 3, 4)
-    th = core ** .7 * (.45 + .75 * b)
-    dens = np.clip((th - .16) * 1.9, 0, 1)
-    dens = dens * dens * (3 - 2 * dens)
-    dens *= np.clip((1 - r) / .15, 0, 1)
-    Hs = blur(th * (core > 0), 10) * .75 + blur(th * (core > 0), 2) * .25
-    dome = blur(np.sqrt(core), 6)
-    gy, gx = np.gradient(dome * 110 + Hs * 30)
-    nz = np.ones_like(gx)
-    L = np.sqrt(gx * gx + gy * gy + nz * nz)
-    nx, ny = -gx / L, gy / L  # image y runs down; uv v runs up
-    i, j = v // GRID, v % GRID
-    tile = atlas[i * N:(i + 1) * N, j * N:(j + 1) * N]
-    tile[..., 0] = .5 + .5 * nx; tile[..., 1] = .5 + .5 * ny
-    tile[..., 2] = np.clip(Hs / max(Hs.max(), 1e-6), 0, 1); tile[..., 3] = dens
-
-Image.fromarray((np.clip(atlas, 0, 1) * 255 + .5).astype(np.uint8), 'RGBA').save(OUT / 'fx-smoke.png')
 noise = np.stack([fbm(256, rng, 4 * 2 ** k, 4) for k in range(4)], -1)
 noise = (noise - noise.min((0, 1))) / (noise.max((0, 1)) - noise.min((0, 1)))
 Image.fromarray((noise * 255 + .5).astype(np.uint8), 'RGBA').save(OUT / 'fx-noise.png')
-print('wrote', OUT / 'fx-smoke.png', OUT / 'fx-noise.png')
+print('wrote', OUT / 'fx-noise.png')

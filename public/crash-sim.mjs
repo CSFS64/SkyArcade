@@ -141,10 +141,10 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  }
  // Dust stem drawn up under the cap.
  if(!water||true){
-  const nStem=Math.round(150*q*(water?.7:clamp(dustAmount,.4,1.3)));
+  const nStem=Math.round(230*q*(water?.7:clamp(dustAmount,.4,1.3)));
   const sx=hit.surface==='wall'?C.x+N[0]*5:P.x,sz=hit.surface==='wall'?C.z+N[2]*5:P.z;
   for(let i=0;i<nStem;i++){const a=R()*6.283,r=(2+12*Math.sqrt(R()))*S;
-   add({k:KIND.STEM,born:lerp(.35,26,Math.pow(R(),1.8)),x:sx+Math.cos(a)*r,z:sz+Math.sin(a)*r,y:0,vx:0,vy:0,vz:0,size:(5+3*R())*S,grow:(10+7*R())*S,growTau:3,
+   add({k:KIND.STEM,born:lerp(.3,22,Math.pow(R(),1.35)),x:sx+Math.cos(a)*r,z:sz+Math.sin(a)*r,y:0,vx:0,vy:0,vz:0,size:(5+3*R())*S,grow:(10+7*R())*S,growTau:3,
     life:lerp(45,95,R()),drag:1.2,buoy:0,dens:(water?.45:.5)*(.7+.3*R()),alb:water?[.78,.8,.82]:dustC.map(v=>v*lerp(.9,1.1,R())),albEnd:null,stem:true});}
  }
  // Shock front: the dust it lifts marks a ring racing outwards (~230 m/s at first, slowing within a second),
