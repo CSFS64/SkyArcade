@@ -19,7 +19,13 @@ const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=120
 const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34,MAX_PARTS=3000,MAX_LIGHTS=4;
 // Blast puffs are billboards until this age (s), then fade into the volume over the window.
 const HANDOVER=[2.4,6.5];
-const blastShare=p=>CAP_KINDS.has(p.k)?1-smoothstep(HANDOVER[0],HANDOVER[1],p.age):0;
+// Keep a thin skin of billowing detail on close plumes while the coarser
+// volume takes over. Both passes use complementary weights, also in LWIR.
+function blastShare(p,near){
+ if(!CAP_KINDS.has(p.k))return 0;
+ const volume=smoothstep(HANDOVER[0],HANDOVER[1],p.age);
+ return 1-volume+volume*near*.22*(1-smoothstep(5,13,p.age));
+}
 // Keep the rising plume at full grid resolution as it separates from the
 // much wider, shallow apron of dust. The second grid also holds residual fires.
 const PLUME=new Set([KIND.FIRE,KIND.SOOT,KIND.STEM]);
@@ -77,26 +83,31 @@ void main(){
  gl_FragColor=vec4(sun,sky,glow*.18,1.0);
 }`;
 const SMOKE_VERT=`
-attribute vec3 iPos;attribute vec4 iA;attribute vec4 iB;attribute vec4 iC;attribute vec4 iWall;
+attribute vec3 iPos;attribute vec4 iA;attribute vec4 iB;attribute vec4 iC;attribute vec4 iWall;attribute vec2 iExtent;attribute vec4 iCloud;
 uniform vec3 camRight;uniform vec3 camUp;uniform vec3 camPos;
-varying vec2 vUv;varying vec3 vWorld;varying vec4 vA;varying vec4 vB;varying vec4 vC;varying vec4 vWall;varying vec3 vSX;varying vec3 vSY;varying float vNear;varying float vMirror;
+varying vec2 vUv;varying vec3 vWorld;varying vec4 vA;varying vec4 vB;varying vec4 vC;varying vec4 vWall;varying vec2 vExtent;varying vec3 vSX;varying vec3 vSY;varying float vNear;varying float vMirror;varying vec3 vCloud;
 void main(){
  float cr=cos(iA.y),sr=sin(iA.y),size=abs(iA.x);
  vSX=camRight*cr+camUp*sr;vSY=-camRight*sr+camUp*cr;
  vec3 w=iPos+(vSX*position.x+vSY*position.y)*size;
- vWorld=w;vUv=uv;vA=vec4(size,iA.yzw);vB=iB;vC=iC;vWall=iWall;vMirror=iA.x<0.0?1.0:0.0;
+ // Local coordinates keep the detail attached to the drifting cloud.
+ vCloud=(w-iCloud.xyz)*iCloud.w;
+ vWorld=w;vUv=uv;vA=vec4(size,iA.yzw);vB=iB;vC=iC;vWall=iWall;vExtent=iExtent;vMirror=iA.x<0.0?1.0:0.0;
  float d=length(iPos-camPos);vNear=mix(.3,1.0,smoothstep(size*.12,size*.7,d));
  gl_Position=projectionMatrix*viewMatrix*vec4(w,1.0);
 }`;
 const SMOKE_FRAG=`
-uniform sampler2D tA;uniform sampler2D tB;uniform float time;
+uniform sampler2D tA;uniform sampler2D tB;uniform highp sampler3D noise3;
 uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;
 uniform vec3 camRight;uniform vec3 camUp;uniform vec3 camPos;
 uniform vec4 fxLights[${MAX_LIGHTS}];
 uniform vec3 fogColor;uniform float fogDensity;
 uniform float thermalOn;uniform float thermalAir;
-varying vec2 vUv;varying vec3 vWorld;varying vec4 vA;varying vec4 vB;varying vec4 vC;varying vec4 vWall;varying vec3 vSX;varying vec3 vSY;varying float vNear;varying float vMirror;
-vec3 fireColor(float h){return vec3(1.0,.12+.75*smoothstep(.12,.95,h),.02+.6*smoothstep(.55,1.0,h))*(.35+4.2*h*h);}
+varying vec2 vUv;varying vec3 vWorld;varying vec4 vA;varying vec4 vB;varying vec4 vC;varying vec4 vWall;varying vec2 vExtent;varying vec3 vSX;varying vec3 vSY;varying float vNear;varying float vMirror;varying vec3 vCloud;
+vec3 fireColor(float h){
+ // Let only the hot folds reach white. The cooler fringe still transmits soot.
+ return vec3(1.,.065+.68*smoothstep(.29,1.,h),.009+.4*smoothstep(.71,1.,h))*(.19+3.65*h*h);
+}
 vec2 tileUV(float f,vec2 uv){return (vec2(mod(f,8.0),7.0-floor(f/8.0))+uv)/8.0;}
 // Six-way lighting: light arriving from direction d (world), in the sprite's frame.
 float six(vec3 d,vec3 toCam,vec4 a,vec4 b){
@@ -106,17 +117,36 @@ float six(vec3 d,vec3 toCam,vec4 a,vec4 b){
 }
 void main(){
  float f0=floor(vB.w),fr=vB.w-f0,f1=mod(f0+1.0,64.0);
- vec2 uv=clamp(vUv,.006,.994);if(vMirror>.5)uv.x=1.0-uv.x;
+ // Two filtered octaves shared across intersecting puffs. Warp the UVs
+ // before fetching both atlas frames so all six light channels line up.
+ vec4 billow=texture(noise3,vCloud*.048);
+ vec4 curl=texture(noise3,(vCloud+2.5*(billow.agr-vec3(.5,.46,.53)))*.162);
+ float fold=(billow.r-.53)*.78+(curl.g-.46)*.36;
+ vec2 edge=min(vUv,1.-vUv);
+ float rim=smoothstep(.0,.105,min(edge.x,edge.y));
+ vec2 uv=vUv+rim*((billow.ga-vec2(.46,.5))*.17+(curl.br-vec2(.46,.53))*.065);
+ uv=clamp(uv,.006,.994);if(vMirror>.5)uv.x=1.0-uv.x;
  vec4 a=mix(texture2D(tA,tileUV(f0,uv)),texture2D(tA,tileUV(f1,uv)),fr);
  vec4 b=mix(texture2D(tB,tileUV(f0,uv)),texture2D(tB,tileUV(f1,uv)),fr);
- float al=b.b*vA.z*vNear;
+ float al=b.b*vA.z*vNear*rim*clamp(.82+fold*1.45,.27,1.);
  // Soft against the ground and the nearest wall.
  al*=smoothstep(0.0,vA.x*.2+.3,vWorld.y-vC.x);
- if(vWall.w>.5)al*=smoothstep(0.0,vA.x*.25+.3,dot(vWorld.xz,vWall.xy)-vWall.z);
+ if(vWall.w>0.){
+  // A facade ends at its corners and eaves. Release the soft intersection
+  // there so rising smoke can roll over the roof without a vertical slice.
+  float side=abs(dot(vWorld.xz,vec2(-vWall.y,vWall.x))-vExtent.x)-vWall.w;
+  float outside=max(side,vWorld.y-vExtent.y);
+  float face=dot(vWorld.xz,vWall.xy)-vWall.z;
+  al*=smoothstep(0.,min(1.6,vA.x*.14)+.15,max(face,outside));
+ }
  if(al<.004)discard;
- float heat=vA.w,h=clamp(heat*(b.a*1.6-.1),0.0,1.0),hot=heat>0.0?smoothstep(.12,.45,h):0.0;
+ // One envelope under the rolling outer layer, rather than a hot
+ // circular centre on every sprite. Use the same folds for both sensors.
+ float core=1.-smoothstep(4.,16.,length(vCloud));
+ float heat=vA.w,h=clamp(heat*(.18+core*.51+b.a*.74+fold*1.34),0.,1.);
+ float hot=smoothstep(.19,.54,h);
  if(thermalOn>.5){
-  float T=thermalAir+vC.z*.4+hot*heat*1.3; /* same scale as the volume's LWIR excess */
+  float T=thermalAir+vC.z*.4+hot*(.44*heat+.86*h); /* same scale as the volume's LWIR excess */
   float at=al*clamp(.42+.58*max(hot,clamp(vC.z*3.0,0.0,1.0)),0.0,1.0);
   gl_FragColor=vec4(vec3(T)*at,at);return;
  }
@@ -127,9 +157,9 @@ void main(){
  for(int i=0;i<${MAX_LIGHTS};i++){
   vec4 L=fxLights[i];if(L.w<=0.0)continue;
   vec3 d=L.xyz-vWorld;float r2=dot(d,d);
-  lit+=vec3(1.0,.45,.13)*L.w*110.0/(r2+60.0)*(.25+six(d*inversesqrt(r2),toCam,a,b));
+  lit+=vec3(1.0,.45,.13)*L.w*78.0/(r2+60.0)*(.18+six(d*inversesqrt(max(r2,.001)),toCam,a,b));
  }
- vec3 col=vB.rgb*lit;
+ vec3 col=vB.rgb*lit*clamp(.88+1.6*fold,.52,1.38);
  col=col*(1.0-hot*.95)+fireColor(h)*hot*1.15;
  float depth=length(vWorld-camPos);float f=1.0-exp(-fogDensity*fogDensity*depth*depth);
  col=mix(col,fogColor,f);
@@ -229,7 +259,10 @@ void main(){
   if(s.r<.00015)continue;
   vec4 fine=textureLod(noise3,(q+warp)*.126-vec3(.0,evolving*3.,.0),lodN);
   float detail=.42*w.r+.35*f.g+.23*mix(.54,fine.b,nearDetail);
-  float breakup=smoothstep(.3,.7,detail);
+  // Recover relief lost as the march widens its filter. Use the
+  // already band-limited samples, never unfiltered high frequencies.
+  float relief=nearDetail*(1.-smoothstep(10.,40.,plumeAge));
+  float breakup=smoothstep(.3,.7,detail+relief*((f.a-.5)*.36+(fine.r-.53)*.48));
   float heat=s.g/s.r,dust=s.b/s.r,pale=clamp(s.a/s.r,0.,1.);
   float opacity=mix(.042,1.92,breakup)*smoothstep(.16,.84,s.r*7.+detail*mix(.69,1.78,pale));
   // Fade residual density at the padded physical and warped grid boundaries.
@@ -259,7 +292,9 @@ void main(){
   vec3 alb=mix(mix(vec3(.14,.135,.13),vec3(.62,.62,.62),pale),dustColor,dust);
   vec3 lit=sunColor*sunDirect*1.22*sunT*phase+skyAmb*(.44+.56*L.g)+haze*.07;
   lit+=pale*day*vec3(.28,.28,.28);
-  lit*=.73+.59*breakup;
+  // Scalloped sun-facing folds and diffuse skylight in the recesses.
+  float crease=(breakup-.5)*(.59+relief*.56);
+  lit*=1.025+crease+relief*.34*(w.g-.46);
   vec3 glow=vec3(1.,.25,.054)*(min(L.b,1.3)*1.2+fire.w*16./(dot(fire.xyz-p,fire.xyz-p)+40.));
   vec3 emis=vec3(1.,.03+.49*smoothstep(.52,1.19,ht),.007+.34*smoothstep(.9,1.32,ht))
     *(smoothstep(.11,.65,ht)*(.63+1.18*ht*ht)+2.2*exp(-plumeAge*6.)*heat*heat);
@@ -356,6 +391,8 @@ void main(){
 const GLOW_VERT=`varying vec3 vWorld;varying vec3 vN;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;vN=normal;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const GLOW_FRAG=`
 uniform vec4 light;uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform float albedo;
+uniform sampler2D sceneZ;uniform float depthValid;
+uniform vec4 depthViewport;uniform mat4 depthInverseProjection;
 varying vec3 vWorld;varying vec3 vN;
 float shadowed(vec3 p,vec3 l){
  for(int i=0;i<${MAX_OCC};i++){
@@ -372,6 +409,19 @@ void main(){
  vec3 d=light.xyz-vWorld;float r2=dot(d,d);float ndl=max(0.0,dot(normalize(vN),d*inversesqrt(r2)));
  float e=light.w*63.0/(r2+60.0)*ndl*albedo;
  if(e<.002)discard;
+ // The coarse light receivers can extend beyond the actual roof mesh.
+ // Reject sky and feather the light onto nearby opaque surfaces only.
+ if(depthValid>.5){
+  ivec2 pixel=ivec2(gl_FragCoord.xy);
+  if(any(lessThan(pixel,ivec2(0)))||any(greaterThanEqual(pixel,textureSize(sceneZ,0))))discard;
+  float z=texelFetch(sceneZ,pixel,0).r;
+  if(z>=1.)discard;
+  vec2 ndc=(gl_FragCoord.xy-depthViewport.xy)/depthViewport.zw*2.-1.;
+  vec4 hit=depthInverseProjection*vec4(ndc,z*2.-1.,1.);
+  if(abs(hit.w)<1e-7)discard;
+  float gap=length(hit.xyz/hit.w-(viewMatrix*vec4(vWorld,1.)).xyz);
+  e*=1.-smoothstep(.5,2.5,gap);
+ }
  e*=1.0-shadowed(vWorld+vN*.2,light.xyz);
  gl_FragColor=vec4(vec3(1.0,.45,.13)*e,1.0);
  #include <colorspace_fragment>
@@ -405,12 +455,13 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const sunU={sunDir:light.direction,sunColor:light.sunColor,sunDirect:light.direct,day:light.day,haze:light.haze};
  // Blast billboards
  const lights=Array.from({length:MAX_LIGHTS},()=>new THREE.Vector4()),camUp={value:new THREE.Vector3()};
- const smokeU={camRight,camUp,camPos,thermalOn,thermalAir,tA:{value:smokeA},tB:{value:smokeB},time,...sunU,fxLights:{value:lights},fogColor,fogDensity};
+ const smokeU={camRight,camUp,camPos,thermalOn,thermalAir,tA:{value:smokeA},tB:{value:smokeB},noise3,...sunU,fxLights:{value:lights},fogColor,fogDensity};
  const smokeMat=new THREE.ShaderMaterial({uniforms:smokeU,vertexShader:SMOKE_VERT,fragmentShader:SMOKE_FRAG,...premul});
  const bq=new THREE.PlaneGeometry(1,1),geo=new THREE.InstancedBufferGeometry();
  geo.index=bq.index;geo.setAttribute('position',bq.attributes.position);geo.setAttribute('uv',bq.attributes.uv);
  const attr=(name,size,n)=>{const a=new THREE.InstancedBufferAttribute(new Float32Array(n*size),size);a.setUsage(THREE.DynamicDrawUsage);geo.setAttribute(name,a);return a;};
  const aPos=attr('iPos',3,MAX_PARTS),aA=attr('iA',4,MAX_PARTS),aB=attr('iB',4,MAX_PARTS),aC=attr('iC',4,MAX_PARTS),aW=attr('iWall',4,MAX_PARTS);
+ const aExtent=attr('iExtent',2,MAX_PARTS),aCloud=attr('iCloud',4,MAX_PARTS);
  geo.instanceCount=0;
  const blast=new THREE.Mesh(geo,smokeMat);blast.frustumCulled=false;blast.renderOrder=31;blast.name='crash-blast';blast.visible=false;scene.add(blast);
  // Offscreen passes: splat and light, each a single draw into a 512² half-float atlas.
@@ -435,18 +486,24 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   return new THREE.WebGLRenderTarget(w,h,{format:THREE.RedFormat,depthBuffer:true,stencilBuffer:false,depthTexture:z});
  },{restoreViewport:(r,v)=>r.state.viewport(new THREE.Vector4(...v))});
  const passCameraPos=new THREE.Vector3();
- function prepareVolumeDraw(r,_scene,camera,_geo,mat){
+ const depthUniforms=()=>({sceneZ:{value:null},depthValid:{value:0},depthViewport:{value:new THREE.Vector4()},depthInverseProjection:{value:new THREE.Matrix4()}});
+ function bindSceneDepth(r,_scene,camera,_geo,mat){
   const snapshot=depthCapture.capture(r,camera),u=mat.uniforms;
   u.sceneZ.value=snapshot.texture;u.depthValid.value=snapshot.valid?1:0;
   u.depthViewport.value.fromArray(snapshot.viewport);
   u.depthInverseProjection.value.copy(camera.projectionMatrix).invert();
+  mat.uniformsNeedUpdate=true;
+  return snapshot;
+ }
+ function prepareVolumeDraw(r,scene,camera,geo,mat){
+  const snapshot=bindSceneDepth(r,scene,camera,geo,mat),u=mat.uniforms;
   // Exit faces with shader depth clipping work both inside and outside.
   // Retain hardware depth fallback when a snapshot cannot be copied.
   const c=passCameraPos.setFromMatrixPosition(camera.matrixWorld),lo=u.volMin.value,s=u.volSize.value;
   const inside=c.x>=lo.x&&c.x<=lo.x+s.x&&c.y>=lo.y&&c.y<=lo.y+s.y&&c.z>=lo.z&&c.z<=lo.z+s.z;
   const back=snapshot.valid||inside,side=back?THREE.BackSide:THREE.FrontSide;
   if(mat.side!==side){mat.side=side;mat.needsUpdate=true;}
-  mat.depthTest=!back;mat.uniformsNeedUpdate=true;
+  mat.depthTest=!back;
  }
  const boxGeo=new THREE.BoxGeometry(1,1,1);
  function makeVolume(){
@@ -455,7 +512,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const u={dens:{value:densRT.texture},lightVol:{value:lightRT.texture},noise3,hf:{value:hfTex},volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)},
    plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},stepLen:{value:1},jitterPhase,...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
    fogColor,fogDensity,thermalOn,thermalAir,occA:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},occB:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},
-   sceneZ:{value:null},depthValid:{value:0},depthViewport:{value:new THREE.Vector4()},depthInverseProjection:{value:new THREE.Matrix4()},facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
+   ...depthUniforms(),facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
   const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul,side:THREE.BackSide,depthTest:false});
   const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.onBeforeRender=prepareVolumeDraw;mesh.visible=false;scene.add(mesh);
   return {densRT,lightRT,hfData,hfTex,u,mat,mesh,vs:null,min:new THREE.Vector3(),size:new THREE.Vector3(),owner:null,count:0};
@@ -483,12 +540,24 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  // Debris: lit like the scene (and patched for LWIR by the lighting); burning pieces glow faintly at the core.
  const crashThermal=thermalOn,crashAir=thermalAir;
  const debrisMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.92,metalness:0});
- debrisMat.onBeforeCompile=sh=>{sh.uniforms.crashThermal=crashThermal;sh.uniforms.crashAir=crashAir;
-  sh.vertexShader='attribute float iHeat;varying float vCrashHeat;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vCrashHeat=iHeat;');
-  sh.fragmentShader='uniform float crashThermal;uniform float crashAir;varying float vCrashHeat;\n'+sh.fragmentShader
+ debrisMat.onBeforeCompile=sh=>{sh.uniforms.crashThermal=crashThermal;sh.uniforms.crashAir=crashAir;sh.uniforms.fragmentNoise=noise3;
+  sh.vertexShader='attribute float iHeat;varying float vCrashHeat;varying vec3 vChip;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vCrashHeat=iHeat;vChip=position+fract(float(gl_InstanceID)*vec3(.137,.351,.673));');
+  sh.fragmentShader='uniform float crashThermal;uniform float crashAir;varying float vCrashHeat;varying vec3 vChip;uniform highp sampler3D fragmentNoise;\n'+sh.fragmentShader
+   .replace('#include <color_fragment>',`#include <color_fragment>
+    // Mipped, object-space grain stays on the tumbling surface, including
+    // across the UV seam. Reuse the plume texture in the existing draw.
+    vec4 grain=texture(fragmentNoise,vChip*.93);
+    vec4 grit=texture(fragmentNoise,vChip*3.4);
+    float chipDetail=1.-smoothstep(8.,28.,length(vViewPosition));
+    float flecks=(grain.r-.53)*1.25+(grain.a-.5)*.85+(grit.b-.46)*1.65;
+    diffuseColor.rgb*=mix(1.,clamp(.76+flecks,.22,1.5),chipDetail);`)
+   .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+    vec3 slope=cross(dFdx(vViewPosition),normal)*dFdy(flecks)
+              -cross(dFdy(vViewPosition),normal)*dFdx(flecks);
+    normal=normalize(normal+chipDetail*.31*slope/max(length(slope),.007));`)
    .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance+=vec3(1.0,.3,.05)*pow(vCrashHeat,3.0)*1.2;')
    .replace('#include <opaque_fragment>','#include <opaque_fragment>\n if(crashThermal>.5)gl_FragColor.rgb=max(gl_FragColor.rgb,vec3(crashAir+vCrashHeat*4.5));');};
- debrisMat.customProgramCacheKey=()=>'crash-debris-v2';
+ debrisMat.customProgramCacheKey=()=>'crash-debris-v3';
  const debrisMeshes=debrisGeometries().map((g,i)=>{const h=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS),1);h.setUsage(THREE.DynamicDrawUsage);g.setAttribute('iHeat',h);
   const m=new THREE.InstancedMesh(g,debrisMat,MAX_DEBRIS);m.count=0;m.frustumCulled=false;m.name='crash-debris-'+i;m.castShadow=true;
   m.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS*3),3);m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return {m,h};});
@@ -539,8 +608,8 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const occA=Array.from({length:MAX_OCC},(_,i)=>{const o=occ[i]?.b;return o?new THREE.Vector4(o.cx,o.cz,o.hx,o.hz):new THREE.Vector4(0,0,0,0);});
   // occB.xy rotate into the box frame as in crash-sim: local = (c·dx − s·dz, s·dx + c·dz).
   const occB=Array.from({length:MAX_OCC},(_,i)=>{const o=occ[i]?.b;return o?new THREE.Vector4(o.c,o.s,o.y0,o.y1):new THREE.Vector4();});
-  const glowMat=new THREE.ShaderMaterial({...glowBase,uniforms:{light:{value:new THREE.Vector4()},occA:{value:occA},occB:{value:occB},albedo:{value:.3}}});
-  const glow=new THREE.Mesh(g,glowMat);glow.renderOrder=6;glow.frustumCulled=false;glow.name='crash-glow';scene.add(glow);out.push(glow);
+  const glowMat=new THREE.ShaderMaterial({...glowBase,uniforms:{...depthUniforms(),light:{value:new THREE.Vector4()},occA:{value:occA},occB:{value:occB},albedo:{value:.3}}});
+  const glow=new THREE.Mesh(g,glowMat);glow.onBeforeRender=bindSceneDepth;glow.renderOrder=6;glow.frustumCulled=false;glow.name='crash-glow';scene.add(glow);out.push(glow);
   return {meshes:out,glow};
  }
 
@@ -577,8 +646,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    u.wallCentre.value.set(wall.cx,wall.cz,wall.depth*.5);
   }else u.facade.value.set(0,0,0,0);
   u.fold.value=fold;u.plumeAge.value=st.t-st._dtAge;
-  const cp=st.capPrev??st.cap,ca=st._a;
-  if(plume)u.drift.value.set(cp.x+(st.cap.x-cp.x)*ca,cp.y+(st.cap.y-cp.y)*ca,cp.z+(st.cap.z-cp.z)*ca);
+  if(plume)u.drift.value.copy(st.renderCap);
   else u.drift.value.set(st.C.x+st.lowDrift.x,st.C.y,st.C.z+st.lowDrift.z);
   // Move the volume continuously with its contents. Stepwise changes in
   // box size re-phase every integration sample along every view ray.
@@ -592,7 +660,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   let n=0;
   for(const p of parts){
    if(n>=MAX_SPLAT)break;
-   const q=atAge(p,st),dens=opticalWeight(q)*(1-blastShare(q));if(dens<.0001)continue;
+   const q=atAge(p,st),dens=opticalWeight(q)*(1-blastShare(q,st.nearDetail));if(dens<.0001)continue;
    const dust=p.k===KIND.STEM||p.k===KIND.SURGE||p.k===KIND.SPRAY||p.k===KIND.STEAM?1:0;
    const pale=dust?0:Math.max(0,Math.min(1,(lum(p.cur||p.alb)-.05)/.4));
    pA.setXYZW(n,ex(p,st),ey(p,st),ez(p,st),q.size);pB.setXYZW(n,dens,p.heat,dust,pale);n++;
@@ -647,18 +715,13 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    p._sh=p._sh===undefined?sh:p._sh+(sh-p._sh)*.2;p._ao=p._ao===undefined?ao:p._ao+(ao-p._ao)*.2;
   }
  }
- function nearestWallCached(p,st){
-  // Walls only move with the particle; refresh every few frames.
-  p._wf=(p._wf??0)-1;if(p._wf>0)return p._wall;p._wf=6;
-  p._wall=nearestWall(st.env,p,p.size*.6);return p._wall;
- }
- const order=[];
+ const order=[],puffCentre=new THREE.Vector3();
  function updateBlast(live,cam){
   order.length=0;const lightList=[],sun=light.direction.value;
   for(const {ev,dist} of live){const st=ev.st;lightList.push({d:dist,v:st.light});
    const parts=st.parts.filter(p=>p.k!==KIND.FLAME&&!(p.born>st.t)&&p.age<p.life);
    for(const p of parts)p._t=st.t;
-   const share=parts.filter(p=>blastShare(p)>.002);if(!share.length)continue;
+   const share=parts.filter(p=>blastShare(p,st.nearDetail)>.002);if(!share.length)continue;
    shading(parts,sun);
    for(const p of share){if(order.length>=MAX_PARTS)break;p._st=st;order.push(p);}
   }
@@ -669,19 +732,27 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   let n=0;
   for(const p of order){
    if(p._depth<-p.size)continue;
-   const q=atAge(p,p._st),fade=(1-smoothstep(q.life*.55,q.life,q.age))*Math.min(1,q.age/.15+.15);
-   const dens=q.dens*fade*blastShare(q);if(dens<.01)continue;
+   const st=p._st,q=atAge(p,st),fade=(1-smoothstep(q.life*.55,q.life,q.age))*Math.min(1,q.age/.15+.15);
+   const dens=q.dens*fade*blastShare(q,st.nearDetail);if(dens<.01)continue;
    const c=p.cur||p.alb;
    // Flipbook frame: boils quickly while young and hot, then slowly; a random start and mirror per puff.
-   const frame=(p.var*4+((p.rot*10)|0)+2*p.age+60*(1-Math.exp(-p.age/6)))%64,mirror=p.var&1?-1:1;
-   const warm=.35*Math.exp(-p.age/18)+.6*p.heat;
-   aPos.setXYZ(n,p._rx,p._ry,p._rz);aA.setXYZW(n,q.size*mirror,p.rot,Math.min(1,dens),p.heat);aB.setXYZW(n,c[0],c[1],c[2],frame);
+   const centre=st.renderCap;
+   aCloud.setXYZW(n,centre.x,centre.y,centre.z,1/st.S);
+   const rot=lerpTick(p,'rot','prevRot',st);
+   const frame=(64+p.var*4+rot*10+2*q.age+60*(1-Math.exp(-q.age/6)))%64,mirror=p.var&1?-1:1;
+   const heat=lerpTick(p,'heat','prevHeat',st),warm=.35*Math.exp(-q.age/18)+.6*heat;
+   aPos.setXYZ(n,p._rx,p._ry,p._rz);
+   aA.setXYZW(n,q.size*mirror,rot,Math.min(1,dens),heat);
+   aB.setXYZW(n,c[0],c[1],c[2],frame);
    aC.setXYZW(n,p._st.groundAt(p.x,p.z),p._sh??1,warm,p._ao??1);
-   const wall=p.size>3&&p._st.env.boxes.length?nearestWallCached(p,p._st):null;
-   if(wall)aW.setXYZW(n,wall[0],wall[1],wall[2],1);else aW.setXYZW(n,0,0,0,0);
+   const wall=st.env.boxes.length?nearestWall(st.env,puffCentre.set(p._rx,p._ry,p._rz),q.size*.8):null;
+   if(wall){
+    aW.setXYZW(n,wall[0],wall[1],wall[2],wall[3]);
+    aExtent.setXY(n,wall[4],wall[5]);
+   }else aW.setXYZW(n,0,0,0,0);
    n++;
   }
-  geo.instanceCount=n;for(const a of [aPos,aA,aB,aC,aW]){a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true;}
+  geo.instanceCount=n;for(const a of [aPos,aA,aB,aC,aW,aExtent,aCloud]){a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true;}
   blast.visible=n>0;
  }
  const ready=ev=>ev.ready;
@@ -713,9 +784,13 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    st._a=tickBlend(st,age);st._dtAge=(1-st._a)*(st.lastDt||0);
    if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
    if(!ev.ready)continue;
-   ev.surf.glow.visible=!thermal&&dist<2500;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
+   ev.surf.glow.visible=!thermal&&dist<2500&&st.light.i>.005;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
    for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
    const arrive=age-dist/340;if(arrive>0&&arrive<2.5)shakeAmp=Math.max(shakeAmp,Math.exp(-arrive/.35)*Math.min(1,60/(dist+20)));
+   // Use the same interpolated moving origin for the puffs and the volume.
+   st.renderCap??=new THREE.Vector3();
+   st.renderCap.lerpVectors(st.capPrev??st.cap,st.cap,st._a);
+   st.nearDetail=1-smoothstep(140,480,Math.hypot(st.cap.x-cam.x,st.cap.y-cam.y,st.cap.z-cam.z));
    live.push({ev,dist});
    for(const p of st.parts)if(p.k===KIND.FLAME&&nf<MAX_FLAMES&&p.age<p.life){const i=nf++;fPos.setXYZ(i,ex(p,st),ey(p,st)-p.size*.3,ez(p,st));
     fA.setXYZW(i,p.size*1.15,p.heat,Math.min(1,p.age/.1)*(1-smoothstep(p.life*.6,p.life,p.age)),((p.var*2+p.rot*5)+p.age*26)%32);}

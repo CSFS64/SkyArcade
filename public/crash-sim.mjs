@@ -77,15 +77,19 @@ export function pushOut(env,p,r){
  }
  return n;
 }
-// Nearest vertical wall within `range` of p: [nx,nz,d] with the plane nx*x+nz*z=d facing p, or null.
+// Nearest finite facade. The first three values define the outward plane,
+// followed by half-span, centre along the tangent (-nz,nx), and roof height.
 export function nearestWall(env,p,range){
  let best=null,bd=range;
  for(const b of env.boxes){
-  if(p.y>b.y1+range*.5||p.y<b.y0-range)continue;
-  const [lx,lz]=toLocal(b,p.x,p.z),ox=Math.abs(lx)-b.hx,oz=Math.abs(lz)-b.hz;
-  if(ox>bd||oz>bd)continue;
-  if(ox>=oz&&ox>-1&&Math.abs(lz)<b.hz+range*.5&&ox<bd){bd=Math.max(ox,0);const [nx,nz]=toWorldDir(b,Math.sign(lx)||1,0);best=[nx,nz,nx*(b.cx+nx*b.hx)+nz*(b.cz+nz*b.hx)];}
-  else if(oz>ox&&oz>-1&&Math.abs(lx)<b.hx+range*.5&&oz<bd){bd=Math.max(oz,0);const [nx,nz]=toWorldDir(b,0,Math.sign(lz)||1);best=[nx,nz,nx*(b.cx+nx*b.hz)+nz*(b.cz+nz*b.hz)];}
+  if(p.y>b.y1+range||p.y<b.y0-range)continue;
+  const dx=p.x-b.cx,dz=p.z-b.cz,lx=b.c*dx-b.s*dz,lz=b.s*dx+b.c*dz;
+  const ox=Math.abs(lx)-b.hx,oz=Math.abs(lz)-b.hz,dist=Math.max(ox,oz);
+  if(dist<=-1||dist>=bd)continue;
+  const alongX=ox>=oz;
+  const [nx,nz]=alongX?toWorldDir(b,Math.sign(lx)||1,0):toWorldDir(b,0,Math.sign(lz)||1);
+  bd=Math.max(dist,0);
+  best=[nx,nz,nx*b.cx+nz*b.cz+(alongX?b.hx:b.hz),alongX?b.hz:b.hx,nx*b.cz-nz*b.cx,b.y1];
  }
  return best;
 }
@@ -443,7 +447,10 @@ function stepOnce(st,dt){
 // Limit catch-up work after a hidden tab or a late join.
 // The state before the last tick, so a renderer can draw any time in between (see interpolate).
 function remember(st){
- for(const p of st.parts){p.px=p.x;p.py=p.y;p.pz=p.z;p.ps=p.size;}
+ for(const p of st.parts){
+  p.px=p.x;p.py=p.y;p.pz=p.z;p.ps=p.size;
+  if(CAP_KINDS.has(p.k)){p.prevRot=p.rot;p.prevHeat=p.heat;}
+ }
  for(const d of st.debris){d.px=d.x;d.py=d.y;d.pz=d.z;}
  for(const s of st.sparks){s.px=s.x;s.py=s.y;s.pz=s.z;}
  st.capPrev={x:st.cap.x,y:st.cap.y,z:st.cap.z};st.prevT=st.t;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {tickBlend,createExplosion,advance,KIND,opticalWeight,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
+import {tickBlend,createExplosion,advance,KIND,opticalWeight,classifyImpact,prepareEnvironment,pushOut,rayBoxes,nearestWall} from '../public/crash-sim.mjs';
 import {makeCrashEvents,groundImpact} from '../crash-events.mjs';
 
 const flat=()=>100;
@@ -185,4 +185,35 @@ test('drawing between ticks: the blend runs over the next tick and never holds s
   const a=[0,.3,.6,.9].map(f=>tickBlend(st,t0+f*(t0<4?1/60:t0<20?1/30:t0<90?.1:.25)));
   assert.ok(a.every((v,i)=>i===0||v>a[i-1]),'increases through the interval at '+t);
  }
+});
+
+test('smoke clipping planes end at the corners and eaves of rotated facades',()=>{
+ for(const yaw of [0,.63,Math.PI/2]){
+  const env=prepareEnvironment({boxes:[[14,100,-22,10,30,15,yaw]]});
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  const world=(x,z,y=125)=>({x:14+c*x+s*z,z:-22-s*x+c*z,y});
+  for(const sign of [-1,1]){
+   for(const [p,corner,length] of [[world(11*sign,0),world(10*sign,15),15],
+                                  [world(0,16*sign),world(10,15*sign),10]]){
+    const [nx,nz,d,half,centre,top]=nearestWall(env,p,4);
+    assert.ok(Math.abs(nx*p.x+nz*p.z-d-1)<1e-8);
+    assert.equal(half,length);
+    assert.ok(Math.abs(Math.abs(-nz*corner.x+nx*corner.z-centre)-half)<1e-8);
+    assert.equal(top,130);
+   }
+  }
+  assert.equal(nearestWall(env,world(11,0,135),4),null);
+  assert.equal(nearestWall(env,world(11,20),4),null);
+ }
+});
+
+test('a puff retains both shading endpoints between simulation ticks',()=>{
+ const st=advance(createExplosion(field,{groundAt:flat}),.45);
+ const p=st.parts.find(p=>p.k===KIND.FIRE&&p.heat>0);
+ const rot=p.rot,heat=p.heat;
+ advance(st,.45+1/60);
+ assert.equal(p.prevRot,rot);
+ assert.equal(p.prevHeat,heat);
+ assert.ok(p.heat<heat);
+ assert.notEqual(p.rot,rot);
 });
