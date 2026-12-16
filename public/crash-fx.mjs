@@ -1,17 +1,80 @@
 // Crash explosions in the shared world (simulation: crash-sim.mjs, records: server crash-events.mjs).
-// Smoke, dust and fireball are sorted billboards textured with a flipbook rendered offline from a real 3D
-// smoke volume (scripts/fx/smoke-flipbook.py): cauliflower lobes on lobes, six-way lit, slowly turning over,
-// so each puff shades like a volume (sun, sky, fire from below, light through thin edges) instead of a ball.
-// Hot puffs burn with the turbulent temperature baked in the same flipbook. Puffs shade each other through a
-// coarse density grid and fade softly into the ground and walls. Flames at the wreck use their own flame
-// flipbook; debris pieces leave continuous smoke ribbons; sparks are streaks; fire light falls on ground and
-// facades (shadowed by buildings); scorch darkens ground and walls. In LWIR everything writes temperature.
+// Smoke, dust and fire are drawn as one continuous participating medium, not as puffs: every frame the
+// simulation's particles are splatted into a 64³ density volume (flattened into a 2D atlas, one draw), a
+// second pass works out how much sunlight and sky light reaches each voxel and how much fire glows near
+// it, and the volume is ray-marched with tiling 3D noise eroding its edges into billows and curls. Fire is
+// emission from the medium's temperature, broken up by turbulent noise. Buildings, trees and the ground end
+// the rays, so the smoke sits behind and around them correctly. Debris trails are continuous ribbons;
+// flames at the wreck are small procedural billboards; sparks are streaks. In LWIR all of it writes
+// temperature instead of colour.
+// The blast itself (the first seconds: fireball, soot rolling in, the cap forming) is drawn as sorted
+// billboards with an offline-rendered, six-way-lit smoke flipbook (fx-smoke6a/b.png, scripts/fx/smoke-flipbook.py)
+// whose baked temperature gives the turbulent fire; each hot puff hands over smoothly to the ray-marched volume
+// as it cools, so the rising plume and everything after it is the continuous medium.
 import * as THREE from '/vendor/three.module.js';
-import {createExplosion,advance,KIND,LIFETIME_S,nearestWall} from './crash-sim.mjs';
+import {createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall} from './crash-sim.mjs';
 
-const MAX_PARTS=6500,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_LIGHTS=4,MAX_OCC=8,MAX_FLAMES=1200,MAX_TRAIL_PTS=9000;
-const VISIBLE_RANGE=9000;
+const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
+const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34,MAX_PARTS=3000,MAX_LIGHTS=4;
+// Blast puffs are billboards until this age (s), then fade into the volume over the window.
+const HANDOVER=[2.4,6.5];
+const blastShare=p=>CAP_KINDS.has(p.k)?1-smoothstep(HANDOVER[0],HANDOVER[1],p.age):0;
+// Keep the rising plume at full grid resolution as it separates from the
+// much wider, shallow apron of dust. The second grid also holds residual fires.
+const PLUME=new Set([KIND.FIRE,KIND.SOOT,KIND.STEM]);
 
+// Flattened 3D sampling: voxel coordinates v in [0,64]^3 (voxel i centred at i+.5), trilinear between slices.
+const VOL_GLSL=`
+vec4 volAt(sampler2D t,vec3 v){
+ float z=clamp(v.z-.5,0.0,${GRID-1}.0),z0=floor(z),f=z-z0,z1=min(z0+1.0,${GRID-1}.0);
+ vec2 xy=clamp(v.xy,.5,${GRID}.0-.5);
+ vec2 a=(vec2(mod(z0,${TILES}.0),floor(z0/${TILES}.0))*${GRID}.0+xy)/${ATLAS}.0;
+ vec2 b=(vec2(mod(z1,${TILES}.0),floor(z1/${TILES}.0))*${GRID}.0+xy)/${ATLAS}.0;
+ return mix(texture2D(t,a),texture2D(t,b),f);
+}`;
+const SPLAT_VERT=`
+attribute vec4 pA;attribute vec4 pB;
+uniform vec3 volMin;uniform vec3 volSize;
+varying vec4 vB;varying vec3 vVox;varying vec3 vC;varying vec3 vScale;varying float vR;
+void main(){
+ int k=gl_InstanceID-(gl_InstanceID/${K_SLICES})*${K_SLICES};
+ vec3 c=(pA.xyz-volMin)/volSize*${GRID}.0;
+ float r=pA.w*.62;vec3 rv=r/volSize*${GRID}.0;
+ float slice=max(floor(c.z-rv.z),0.0)+float(k);
+ vec2 lo=clamp(c.xy-rv.xy,0.0,${GRID}.0),hi=clamp(c.xy+rv.xy,0.0,${GRID}.0);
+ if(pA.w<=0.0||slice>c.z+rv.z||slice>${GRID-1}.0||hi.x<=lo.x||hi.y<=lo.y){gl_Position=vec4(2.0,2.0,2.0,1.0);return;}
+ vec2 q=mix(lo,hi,position.xy+.5);
+ vec2 tile=vec2(mod(slice,${TILES}.0),floor(slice/${TILES}.0));
+ gl_Position=vec4((tile*${GRID}.0+q)/${ATLAS}.0*2.0-1.0,0.0,1.0);
+ vVox=vec3(q,slice+.5);vC=c;vB=pB;vScale=volSize/${GRID}.0;vR=r;
+}`;
+const SPLAT_FRAG=`
+varying vec4 vB;varying vec3 vVox;varying vec3 vC;varying vec3 vScale;varying float vR;
+void main(){
+ vec3 d=(vVox-vC)*vScale;float r2=dot(d,d)/(vR*vR);
+ if(r2>=1.0)discard;
+ float m=vB.x*exp(-r2*4.2)*(1.0-r2*r2*.3);
+ gl_FragColor=vec4(m,m*vB.y,m*vB.z,m*vB.w);
+}`;
+const LIGHT_FRAG=`
+uniform sampler2D dens;uniform vec3 volSize;uniform vec3 sunDir;uniform float kExt;
+${VOL_GLSL}
+void main(){
+ vec2 px=gl_FragCoord.xy;vec2 tile=floor(px/${GRID}.0);
+ vec3 v=vec3(mod(px,${GRID}.0),tile.y*${TILES}.0+tile.x+.5);
+ vec3 vs=volSize/${GRID}.0;
+ float len=max(vs.x,max(vs.y,vs.z))*1.4;vec3 dv=sunDir*len/vs;
+ float tau=0.0;vec3 p=v;
+ for(int i=0;i<18;i++){p+=dv;if(any(lessThan(p,vec3(0.0)))||any(greaterThan(p,vec3(${GRID}.0))))break;tau+=volAt(dens,p).r*len;}
+ float sun=exp(-tau*kExt*.8);
+ tau=0.0;p=v;float up=vs.y*2.0;
+ for(int i=0;i<10;i++){p.y+=2.0;if(p.y>${GRID}.0)break;tau+=volAt(dens,p).r*up;}
+ float sky=exp(-tau*kExt*.55);
+ float glow=volAt(dens,v).g*.5;
+ glow+=volAt(dens,v+vec3(3.0,0.0,0.0)).g+volAt(dens,v-vec3(3.0,0.0,0.0)).g+volAt(dens,v+vec3(0.0,0.0,3.0)).g+volAt(dens,v-vec3(0.0,0.0,3.0)).g;
+ glow+=(volAt(dens,v-vec3(0.0,3.0,0.0)).g+volAt(dens,v-vec3(0.0,6.0,0.0)).g)*1.3;
+ gl_FragColor=vec4(sun,sky,glow*.18,1.0);
+}`;
 const SMOKE_VERT=`
 attribute vec3 iPos;attribute vec4 iA;attribute vec4 iB;attribute vec4 iC;attribute vec4 iWall;
 uniform vec3 camRight;uniform vec3 camUp;uniform vec3 camPos;
@@ -52,7 +115,7 @@ void main(){
  if(al<.004)discard;
  float heat=vA.w,h=clamp(heat*(b.a*1.6-.1),0.0,1.0),hot=heat>0.0?smoothstep(.12,.45,h):0.0;
  if(thermalOn>.5){
-  float T=thermalAir+vC.z+hot*heat*6.5;
+  float T=thermalAir+vC.z*.4+hot*heat*1.3; /* same scale as the volume's LWIR excess */
   float at=al*clamp(.42+.58*max(hot,clamp(vC.z*3.0,0.0,1.0)),0.0,1.0);
   gl_FragColor=vec4(vec3(T)*at,at);return;
  }
@@ -74,28 +137,121 @@ void main(){
  #include <colorspace_fragment>
  gl_FragColor=vec4(gl_FragColor.rgb*al,al);
 }`;
-const SPARK_VERT=`
-attribute vec3 iPos;attribute vec4 iV;
-uniform vec3 camPos;varying float vHeat;varying vec2 vUv;
+const MARCH_VERT=`varying vec3 vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
+const MARCH_FRAG=`
+uniform sampler2D dens;uniform sampler2D lightVol;uniform highp sampler3D noise3;uniform sampler2D hf;
+uniform vec3 volMin;uniform vec3 volSize;uniform vec3 camPos;uniform vec3 seedOff;uniform float kExt;uniform float steps;
+uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;uniform vec3 dustColor;
+uniform vec4 fire;uniform vec3 fogColor;uniform float fogDensity;uniform float thermalOn;uniform float thermalAir;uniform float plumeAge;uniform vec3 drift;uniform float fold;
+uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform sampler2D sceneZ;
+uniform vec2 clipPlanes;
+uniform vec4 facade; // outward normal xz, half width and roof level
+uniform vec3 wallCentre; // xz, half depth
+varying vec3 vWorld;
+${VOL_GLSL}
+float hgPhase(float c,float g){float g2=g*g;return (1.0-g2)/pow(1.0+g2-2.0*g*c,1.5);}
 void main(){
- vec3 v=iV.xyz;float sp=length(v)+1e-3;vec3 dir=v/sp;
- vec3 toCam=normalize(camPos-iPos);vec3 side=normalize(cross(dir,toCam));
- float len=.3+sp*.035,wid=.09+.05*iV.w;
- vec3 w=iPos+dir*position.y*len+side*position.x*wid;
- vHeat=iV.w;vUv=uv;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.0);
-}`;
-const SPARK_FRAG=`
-uniform float thermalOn;uniform float thermalAir;varying float vHeat;varying vec2 vUv;
-void main(){
- float a=(1.0-abs(vUv.x*2.0-1.0))*smoothstep(0.0,.35,vUv.y)*vHeat;
- if(a<.01)discard;
- if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+7.0*vHeat)*a*.8,a*.8);return;}
- vec3 c=vec3(1.0,.55+.4*vHeat,.18+.5*vHeat*vHeat)*(2.0+5.0*vHeat);
- gl_FragColor=vec4(c,1.0);
+ vec3 ro=camPos,rd=normalize(vWorld-camPos);
+ vec3 inv=1.0/(rd+vec3(1e-7));vec3 ta=(volMin-ro)*inv,tb=(volMin+volSize-ro)*inv;
+ vec3 tn=min(ta,tb),tx=max(ta,tb);
+ float t0=max(max(tn.x,tn.y),max(tn.z,0.0)),t1=min(min(tx.x,tx.y),tx.z);
+ // Stop at the actual visible leaf, windowsill or roof, including when
+ // the camera is inside the volume. Direct-to-canvas has no readable depth.
+ if(clipPlanes.x>0.){
+  float z=texelFetch(sceneZ,ivec2(gl_FragCoord.xy),0).r;
+  float viewZ=clipPlanes.x*clipPlanes.y/mix(clipPlanes.y,clipPlanes.x,z);
+  t1=min(t1,viewZ/max(.0001,-(mat3(viewMatrix)*rd).z));
+ }else for(int i=0;i<${MAX_OCC};i++){
+  vec4 A=occA[i],B=occB[i];if(A.z<=0.0)continue;
+  vec2 o=ro.xz-A.xy;vec2 lo=vec2(B.x*o.x-B.y*o.y,B.y*o.x+B.x*o.y),ld=vec2(B.x*rd.x-B.y*rd.z,B.y*rd.x+B.x*rd.z);
+  vec3 l0=vec3(lo.x,ro.y,lo.y),l1=vec3(ld.x,rd.y,ld.y),bi=1.0/(l1+vec3(1e-7));
+  vec3 a3=(vec3(-A.z,B.z,-A.w)-l0)*bi,b3=(vec3(A.z,B.w,A.w)-l0)*bi;
+  vec3 n3=min(a3,b3),x3=max(a3,b3);float e=max(max(n3.x,n3.y),n3.z),f=min(min(x3.x,x3.y),x3.z);
+  if(e<f&&f>0.0)t1=min(t1,max(e,0.0));
+ }
+ if(t1<=t0)discard;
+ float n=clamp(ceil((t1-t0)/.35),8.0,steps),dt=(t1-t0)/n;
+ float jit=.5+.46*(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5);
+ float Tr=1.0,tFirst=-1.0,thermal=0.0;vec3 col=vec3(0.0);
+ float c=dot(rd,sunDir),phase=mix(1.0,hgPhase(c,.55),.45);
+ vec3 skyAmb=haze*(.22+.55*day)+vec3(.004,.005,.008);
+ float nearDetail=1.-smoothstep(200.,740.,t0);
+
+ float evolving=log(1.+plumeAge)*.071;
+ // Scale local distances only. Scaling the (potentially kilometre-sized)
+ // random seed with a growing plume scrolls the noise through it every frame.
+ for(int i=0;i<64;i++){
+  if(float(i)>=n)break;
+  float t=t0+(float(i)+jit)*dt;vec3 p=ro+rd*t;
+  vec3 u=(p-volMin)/volSize;vec3 v=u*${GRID}.0;
+  float g=texture2D(hf,u.xz).r*volSize.y+volMin.y;
+  if(p.y<g)break;
+  // Kernels and noise can extend past their parcel centres. Keep the
+  // occupied footprint clear even when viewing past a corner or the roof.
+  if(facade.z>0.&&p.y<facade.w){
+   vec2 delta=p.xz-wallCentre.xy;
+   if(abs(dot(delta,facade.xy))<wallCentre.z &&
+      abs(dot(delta,vec2(-facade.y,facade.x)))<facade.z)continue;
+  }
+  // Fold the coordinates of the medium itself. A shared moving noise
+  // field joins the lobes, including at their edges and inside the cloud.
+  vec3 q=(p-drift)/fold+seedOff;
+  vec4 w=texture(noise3,q*.018+vec3(evolving,-evolving,.0));
+  vec3 warp=(w.rag-vec3(.5,.5,.56))*vec3(5.8,5.1,4.2);
+  vec4 f=texture(noise3,(q+warp)*.048+vec3(.0,-evolving*1.8,evolving));
+  warp+=(f.agr-vec3(.5,.56,.5))*1.85;
+  vec3 uvw=u+warp*fold/volSize;
+  if(any(lessThan(uvw,vec3(.0)))||any(greaterThan(uvw,vec3(1.))))continue;
+  v=uvw*${GRID}.0;
+  vec4 s=volAt(dens,v);
+  if(s.r<.00015)continue;
+  vec4 fine=texture(noise3,(q+warp)*.126-vec3(.0,evolving*3.,.0));
+  float detail=.42*w.r+.35*f.g+.23*mix(.54,fine.b,nearDetail);
+  float breakup=smoothstep(.36,.64,detail);
+  float heat=s.g/s.r,dust=s.b/s.r,pale=clamp(s.a/s.r,0.,1.);
+  float opacity=mix(.042,1.92,breakup)*smoothstep(.16,.84,s.r*7.+detail*mix(.69,1.78,pale));
+  float d=min(s.r,3.)*opacity*smoothstep(.0,.65,p.y-g);
+  // Thin soot strands transmit sky between them. There is no constant
+  // density cut-off which could make an entire fading cloud disappear.
+  float sig=d*kExt,a=1.-exp(-sig*dt);
+  if(tFirst<0.&&a>.008)tFirst=t;
+  float flicker=.47*f.a+.33*fine.a+.2*w.a;
+  float ht=heat*clamp(.93+1.62*(flicker-.5),.24,1.32);
+  if(thermalOn>.5){
+   // Apparent contrast through suspended dust. Let the sensor's own AGC
+   // and palette operate on this signal, including distant, sub-pixel wisps.
+   float warm=(.009+.24*exp(-plumeAge*.36))*(1.-dust)*(1.-pale);
+   float hot=smoothstep(.06,1.15,ht)*(.49+.92*flicker);
+   float excess=hot+warm*(.45+breakup)+dust*.032*exp(-plumeAge*.20);
+   float coverage=a*mix(.46,1.,smoothstep(.0,.3,heat));
+   thermal+=Tr*coverage*(thermalAir+excess);
+   Tr*=1.-coverage;
+   if(Tr<.01)break;
+   continue;
+  }
+  vec4 L=volAt(lightVol,v);
+  float sunT=L.r*(.75+.25*exp(-d*.6))+.22*pow(L.r,.3);
+  vec3 alb=mix(mix(vec3(.066,.059,.056),vec3(.56,.57,.58),pale),dustColor,dust);
+  vec3 lit=sunColor*sunDirect*1.22*sunT*phase+skyAmb*(.44+.56*L.g)+haze*.07;
+  lit+=pale*day*vec3(.28,.28,.28);
+  lit*=.73+.59*breakup;
+  vec3 glow=vec3(1.,.25,.054)*(min(L.b,1.3)*1.2+fire.w*16./(dot(fire.xyz-p,fire.xyz-p)+40.));
+  vec3 emis=vec3(1.,.03+.49*smoothstep(.52,1.19,ht),.007+.34*smoothstep(.9,1.32,ht))
+    *(smoothstep(.11,.65,ht)*(.63+1.18*ht*ht)+2.2*exp(-plumeAge*6.)*heat*heat);
+  col+=Tr*a*(alb*(lit+glow)+emis);
+  Tr*=1.0-a;
+  if(Tr<.01)break;
+ }
+ float alpha=1.0-Tr;if(alpha<.003)discard;
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermal),alpha);return;}
+ float fd=tFirst>0.0?tFirst:t0;float f=1.0-exp(-fogDensity*fogDensity*fd*fd);
+ col=col*(1.0-f)+fogColor*alpha*f;
+ gl_FragColor=vec4(col/max(alpha,1e-4),1.0);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
- gl_FragColor=vec4(gl_FragColor.rgb*a,a*.55);
+ gl_FragColor=vec4(gl_FragColor.rgb*alpha,alpha);
 }`;
+// Flames at the wreck: rising tongues of procedural noise, hot core, sooty tips.
 const FLAME_VERT=`
 attribute vec3 iPos;attribute vec4 iA;
 uniform vec3 camRight;uniform vec3 camPos;
@@ -115,13 +271,36 @@ void main(){
  vec4 s=mix(texture2D(flameTex,t0),texture2D(flameTex,t1),fr);
  float a=s.g*vA.z;if(a<.01)discard;
  float tm=s.b*vA.y;
- if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+6.5*tm+.5)*a,a);return;}
- vec3 c=vec3(1.0,.18+.72*tm,.03+.55*tm*tm)*s.r*(1.2+3.2*tm)/max(s.g,.05);
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+.7*tm+.25)*a,a);return;}
+ vec3 c=vec3(1.0,.18+.72*tm,.03+.55*tm*tm)*s.r*(.8+2.2*tm)/max(s.g,.05);
  c=mix(vec3(.03,.025,.02),c,smoothstep(.05,.35,tm));
  gl_FragColor=vec4(c,1.0);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  gl_FragColor=vec4(gl_FragColor.rgb*a,a);
+}`;
+// Debris smoke trails: continuous ribbons that widen, pale and thin out; hot near a burning piece.
+const SPARK_VERT=`
+attribute vec3 iPos;attribute vec4 iV;
+uniform vec3 camPos;varying float vHeat;varying vec2 vUv;
+void main(){
+ vec3 v=iV.xyz;float sp=length(v)+1e-3;vec3 dir=v/sp;
+ vec3 toCam=normalize(camPos-iPos);vec3 side=normalize(cross(dir,toCam));
+ float len=.25+sp*.03,wid=.05+.03*iV.w;
+ vec3 w=iPos+dir*position.y*len+side*position.x*wid;
+ vHeat=iV.w;vUv=uv;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.0);
+}`;
+const SPARK_FRAG=`
+uniform float thermalOn;uniform float thermalAir;varying float vHeat;varying vec2 vUv;
+void main(){
+ float a=(1.0-abs(vUv.x*2.0-1.0))*smoothstep(0.0,.35,vUv.y)*vHeat;
+ if(a<.01)discard;
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+7.0*vHeat)*a*.8,a*.8);return;}
+ vec3 c=vec3(1.0,.5+.4*vHeat,.15+.45*vHeat*vHeat)*(1.5+4.0*vHeat);
+ gl_FragColor=vec4(c,1.0);
+ #include <tonemapping_fragment>
+ #include <colorspace_fragment>
+ gl_FragColor=vec4(gl_FragColor.rgb*a,a*.5);
 }`;
 // Debris smoke trails: continuous ribbons that widen, pale and thin out; hot near a burning piece.
 const TRAIL_VERT=`
@@ -135,13 +314,13 @@ void main(){
  float age=vT.x,side=vT.y,along=vT.z,heat=vT.w;
  float n=texture2D(noiseTex,vec2(along*.35,side*.25+age*.3)).r*.65+texture2D(noiseTex,vec2(along*1.1+.3,side*.6)).g*.35;
  float edge=1.0-smoothstep(.15+.35*n,1.0,abs(side));
- float a=edge*smoothstep(.25,.75,n+.25-age*.35)*(1.0-age)*(1.0-age)*.85;
+ float a=edge*smoothstep(.33,.83,n+.15-age*.35)*(1.0-age)*(1.0-age)*.37;
  if(a<.01)discard;
- if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+heat*4.0*(1.0-age)+.1)*a,a);return;}
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+heat*.28*(1.0-age)+.016)*a,a);return;}
  vec3 alb=mix(vec3(.06,.056,.052),vec3(.35,.34,.33),smoothstep(.1,.9,age));
  vec3 skyAmb=haze*(.22+.55*day);
  vec3 col=alb*(sunColor*sunDirect*1.2*(.55+.45*side*side)+skyAmb);
- col+=vec3(1.0,.35,.06)*heat*heat*smoothstep(.12,0.0,age)*6.0;
+ col+=vec3(1.0,.35,.06)*heat*heat*(1.-smoothstep(.0,.055,age))*.53;
  float d=length(vWorld-camPos);float f=1.0-exp(-fogDensity*fogDensity*d*d);col=mix(col,fogColor,f);
  gl_FragColor=vec4(col,1.0);
  #include <tonemapping_fragment>
@@ -166,7 +345,7 @@ float shadowed(vec3 p,vec3 l){
 }
 void main(){
  vec3 d=light.xyz-vWorld;float r2=dot(d,d);float ndl=max(0.0,dot(normalize(vN),d*inversesqrt(r2)));
- float e=light.w*90.0/(r2+60.0)*ndl*albedo;
+ float e=light.w*63.0/(r2+60.0)*ndl*albedo;
  if(e<.002)discard;
  e*=1.0-shadowed(vWorld+vN*.2,light.xyz);
  gl_FragColor=vec4(vec3(1.0,.45,.13)*e,1.0);
@@ -174,6 +353,7 @@ void main(){
 }`;
 const SCORCH_FRAG=`varying vec4 vColor;void main(){gl_FragColor=vec4(mix(vec3(1.0),vColor.rgb,vColor.a),1.0);}`;
 const SCORCH_VERT=`attribute vec4 color;varying vec4 vColor;void main(){vColor=color;gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0);}`;
+
 
 function debrisGeometries(){
  // Three kinds of fragment: a broken chunk, a flat shard, a splinter. Dented so no two faces line up.
@@ -183,45 +363,105 @@ function debrisGeometries(){
  return [dent(new THREE.IcosahedronGeometry(.5,1),1.1,.75,.95),dent(new THREE.IcosahedronGeometry(.5,0),1.3,.22,1),dent(new THREE.CylinderGeometry(.12,.08,1,5,1),1,1,1)];
 }
 
-export function makeCrashFx(scene,{renderer=null,light,groundAt,quality=1,walk=false}){
+export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}){
  const loader=new THREE.TextureLoader();
- const load=(url)=>{const t=loader.load(url);t.colorSpace=THREE.NoColorSpace;t.generateMipmaps=true;t.anisotropy=4;return t;};
- const smokeA=load('/assets/surfaces/fx-smoke6a.png'),smokeB=load('/assets/surfaces/fx-smoke6b.png'),flameTex=load('/assets/surfaces/fx-flames.png'),noise=load('/assets/surfaces/fx-noise.png');noise.wrapS=noise.wrapT=THREE.RepeatWrapping;
- const lights=Array.from({length:MAX_LIGHTS},()=>new THREE.Vector4());
- const common={camRight:{value:new THREE.Vector3()},camUp:{value:new THREE.Vector3()},camPos:{value:new THREE.Vector3()},
-  thermalOn:light.thermalOn||{value:0},thermalAir:light.thermalAir||{value:.12}};
- const smokeU={...common,tA:{value:smokeA},tB:{value:smokeB},time:{value:0},sunDir:light.direction,sunColor:light.sunColor,sunDirect:light.direct,day:light.day,haze:light.haze,
-  fxLights:{value:lights},fogColor:{value:new THREE.Color()},fogDensity:{value:0}};
+ const noise=loader.load('/assets/surfaces/fx-noise.png');noise.colorSpace=THREE.NoColorSpace;noise.wrapS=noise.wrapT=THREE.RepeatWrapping;
+ const tex3=(data,n)=>{const t=new THREE.Data3DTexture(data,n,n,n);t.format=THREE.RGBAFormat;t.type=THREE.UnsignedByteType;t.minFilter=t.magFilter=THREE.LinearFilter;
+  t.wrapS=t.wrapT=t.wrapR=THREE.RepeatWrapping;t.unpackAlignment=1;t.needsUpdate=true;return t;};
+ const noise3={value:tex3(new Uint8Array([128,128,128,128]),1)};
+ fetch('/assets/surfaces/fx-noise3d.bin').then(r=>r.ok?r.arrayBuffer():Promise.reject(Error('HTTP '+r.status))).then(buf=>{noise3.value=tex3(new Uint8Array(buf),64);})
+  .catch(e=>console.warn('Crash smoke detail noise:',e.message));
+ const thermalOn=light.thermalOn||{value:0},thermalAir=light.thermalAir||{value:.12};
+ const loadData=url=>{const t=loader.load(url);t.colorSpace=THREE.NoColorSpace;t.anisotropy=4;return t;};
+ const smokeA=loadData('/assets/surfaces/fx-smoke6a.png'),smokeB=loadData('/assets/surfaces/fx-smoke6b.png'),flameTex=loadData('/assets/surfaces/fx-flames.png');
+ const fogColor={value:new THREE.Color()},fogDensity={value:0},camPos={value:new THREE.Vector3()},camRight={value:new THREE.Vector3()},time={value:0};
  const premul={transparent:true,depthWrite:false,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneMinusSrcAlphaFactor};
+ const sunU={sunDir:light.direction,sunColor:light.sunColor,sunDirect:light.direct,day:light.day,haze:light.haze};
+ // Blast billboards
+ const lights=Array.from({length:MAX_LIGHTS},()=>new THREE.Vector4()),camUp={value:new THREE.Vector3()};
+ const smokeU={camRight,camUp,camPos,thermalOn,thermalAir,tA:{value:smokeA},tB:{value:smokeB},time,...sunU,fxLights:{value:lights},fogColor,fogDensity};
  const smokeMat=new THREE.ShaderMaterial({uniforms:smokeU,vertexShader:SMOKE_VERT,fragmentShader:SMOKE_FRAG,...premul});
- const quad=new THREE.PlaneGeometry(1,1),geo=new THREE.InstancedBufferGeometry();
- geo.index=quad.index;geo.setAttribute('position',quad.attributes.position);geo.setAttribute('uv',quad.attributes.uv);
+ const bq=new THREE.PlaneGeometry(1,1),geo=new THREE.InstancedBufferGeometry();
+ geo.index=bq.index;geo.setAttribute('position',bq.attributes.position);geo.setAttribute('uv',bq.attributes.uv);
  const attr=(name,size,n)=>{const a=new THREE.InstancedBufferAttribute(new Float32Array(n*size),size);a.setUsage(THREE.DynamicDrawUsage);geo.setAttribute(name,a);return a;};
  const aPos=attr('iPos',3,MAX_PARTS),aA=attr('iA',4,MAX_PARTS),aB=attr('iB',4,MAX_PARTS),aC=attr('iC',4,MAX_PARTS),aW=attr('iWall',4,MAX_PARTS);
  geo.instanceCount=0;
- const smoke=new THREE.Mesh(geo,smokeMat);smoke.frustumCulled=false;smoke.renderOrder=30;smoke.name='crash-smoke';scene.add(smoke);
- // Sparks
- const sGeo=new THREE.InstancedBufferGeometry();const sq=new THREE.PlaneGeometry(1,1).translate(0,-.5,0);
- sGeo.index=sq.index;sGeo.setAttribute('position',sq.attributes.position);sGeo.setAttribute('uv',sq.attributes.uv);
- const sPos=new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPARKS*3),3),sV=new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPARKS*4),4);
- sPos.setUsage(THREE.DynamicDrawUsage);sV.setUsage(THREE.DynamicDrawUsage);sGeo.setAttribute('iPos',sPos);sGeo.setAttribute('iV',sV);sGeo.instanceCount=0;
- const sparkMat=new THREE.ShaderMaterial({uniforms:common,vertexShader:SPARK_VERT,fragmentShader:SPARK_FRAG,...premul,side:THREE.DoubleSide});
- const sparks=new THREE.Mesh(sGeo,sparkMat);sparks.frustumCulled=false;sparks.renderOrder=31;sparks.name='crash-sparks';scene.add(sparks);
- // Flames at the wreck: upright billboards playing the flame flipbook.
+ const blast=new THREE.Mesh(geo,smokeMat);blast.frustumCulled=false;blast.renderOrder=31;blast.name='crash-blast';blast.visible=false;scene.add(blast);
+ // Offscreen passes: splat and light, each a single draw into a 512² half-float atlas.
+ const rtOpts={type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false,stencilBuffer:false,generateMipmaps:false};
+ const ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+ const splatGeo=new THREE.InstancedBufferGeometry(),pq=new THREE.PlaneGeometry(1,1);
+ splatGeo.index=pq.index;splatGeo.setAttribute('position',pq.attributes.position);
+ const pA=new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPLAT*4),4,false,K_SLICES),pB=new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPLAT*4),4,false,K_SLICES);
+ pA.setUsage(THREE.DynamicDrawUsage);pB.setUsage(THREE.DynamicDrawUsage);splatGeo.setAttribute('pA',pA);splatGeo.setAttribute('pB',pB);splatGeo.instanceCount=0;
+ const splatU={volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)}};
+ const splatMat=new THREE.ShaderMaterial({uniforms:splatU,vertexShader:SPLAT_VERT,fragmentShader:SPLAT_FRAG,blending:THREE.CustomBlending,blendEquation:THREE.AddEquation,
+  blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor,blendSrcAlpha:THREE.OneFactor,blendDstAlpha:THREE.OneFactor,depthTest:false,depthWrite:false,transparent:true});
+ const splatMesh=new THREE.Mesh(splatGeo,splatMat);splatMesh.frustumCulled=false;const splatScene=new THREE.Scene();splatScene.add(splatMesh);
+ const lightU={dens:{value:null},volSize:{value:new THREE.Vector3()},sunDir:light.direction,kExt:{value:K_EXT}};
+ const lightMat=new THREE.ShaderMaterial({uniforms:lightU,vertexShader:'void main(){gl_Position=vec4(position.xy*2.0,0.0,1.0);}',fragmentShader:LIGHT_FRAG,depthTest:false,depthWrite:false});
+ const lightScene=new THREE.Scene(),lightQuad=new THREE.Mesh(new THREE.PlaneGeometry(1,1),lightMat);lightQuad.frustumCulled=false;lightScene.add(lightQuad);
+ // The opaque scene is still bound during the transparent pass. Resolve
+ // its D24 depth once before the first volume. Never sample a texture while
+ // it is attached to the active framebuffer. No CPU pixel readback.
+ const sceneZ={value:null},clipPlanes={value:new THREE.Vector2()};
+ let depthCopy=null,depthReady=false;
+ function captureDepth(r,scene,camera){
+  if(depthReady)return;
+  depthReady=true;clipPlanes.value.set(0,0);
+  const src=r.getRenderTarget();
+  if(!src?.depthBuffer||src.stencilBuffer||!camera.isPerspectiveCamera)return;
+  const {width:w,height:h}=src,gl=r.getContext();
+  if(!depthCopy){
+   depthCopy=new THREE.WebGLRenderTarget(w,h,{format:THREE.RedFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});
+   sceneZ.value=depthCopy.depthTexture;
+  }
+  depthCopy.setSize(w,h);
+  const draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  r.setRenderTarget(depthCopy);
+  try{
+   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,draw);
+   gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.DEPTH_BUFFER_BIT,gl.NEAREST);
+  }finally{
+   r.setRenderTarget(src);
+   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);
+  }
+  clipPlanes.value.set(camera.near,camera.far);
+ }
+ const boxGeo=new THREE.BoxGeometry(1,1,1);
+ function makeVolume(){
+  const densRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts),lightRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts);
+  const hfData=new Uint16Array(HF*HF),hfTex=new THREE.DataTexture(hfData,HF,HF,THREE.RedFormat,THREE.HalfFloatType);hfTex.minFilter=hfTex.magFilter=THREE.LinearFilter;hfTex.needsUpdate=true;
+  const u={dens:{value:densRT.texture},lightVol:{value:lightRT.texture},noise3,hf:{value:hfTex},volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)},
+   camPos,plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
+   fogColor,fogDensity,thermalOn,thermalAir,occA:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},occB:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},
+   sceneZ,clipPlanes,facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
+  const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul});
+  const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.onBeforeRender=captureDepth;mesh.visible=false;scene.add(mesh);
+  return {densRT,lightRT,hfData,hfTex,u,mat,mesh,vs:null,min:new THREE.Vector3(),size:new THREE.Vector3(),owner:null,count:0};
+ }
+ const volumes=[];
+ // Flames
  const fGeo=new THREE.InstancedBufferGeometry(),fq=new THREE.PlaneGeometry(1,1);fGeo.index=fq.index;fGeo.setAttribute('position',fq.attributes.position);fGeo.setAttribute('uv',fq.attributes.uv);
  const fPos=new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLAMES*3),3),fA=new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLAMES*4),4);
  fPos.setUsage(THREE.DynamicDrawUsage);fA.setUsage(THREE.DynamicDrawUsage);fGeo.setAttribute('iPos',fPos);fGeo.setAttribute('iA',fA);fGeo.instanceCount=0;
- const flameMat=new THREE.ShaderMaterial({uniforms:{flameTex:{value:flameTex},camRight:common.camRight,camPos:common.camPos,thermalOn:common.thermalOn,thermalAir:common.thermalAir},vertexShader:FLAME_VERT,fragmentShader:FLAME_FRAG,...premul,side:THREE.DoubleSide});
- const flames=new THREE.Mesh(fGeo,flameMat);flames.frustumCulled=false;flames.renderOrder=31;flames.name='crash-flames';scene.add(flames);
- // Debris smoke ribbons
- const sunU={sunDir:light.direction,sunColor:light.sunColor,sunDirect:light.direct,day:light.day,haze:light.haze};
+ const flameMat=new THREE.ShaderMaterial({uniforms:{flameTex:{value:flameTex},camRight,camPos,thermalOn,thermalAir},vertexShader:FLAME_VERT,fragmentShader:FLAME_FRAG,...premul,side:THREE.DoubleSide});
+ const flames=new THREE.Mesh(fGeo,flameMat);flames.frustumCulled=false;flames.renderOrder=28;flames.name='crash-flames';scene.add(flames);
+ // Sparks
+ const sGeo=new THREE.InstancedBufferGeometry(),sq=new THREE.PlaneGeometry(1,1).translate(0,-.5,0);
+ sGeo.index=sq.index;sGeo.setAttribute('position',sq.attributes.position);sGeo.setAttribute('uv',sq.attributes.uv);
+ const sPos=new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPARKS*3),3),sV=new THREE.InstancedBufferAttribute(new Float32Array(MAX_SPARKS*4),4);
+ sPos.setUsage(THREE.DynamicDrawUsage);sV.setUsage(THREE.DynamicDrawUsage);sGeo.setAttribute('iPos',sPos);sGeo.setAttribute('iV',sV);sGeo.instanceCount=0;
+ const sparkMat=new THREE.ShaderMaterial({uniforms:{camPos,thermalOn,thermalAir},vertexShader:SPARK_VERT,fragmentShader:SPARK_FRAG,...premul,side:THREE.DoubleSide});
+ const sparks=new THREE.Mesh(sGeo,sparkMat);sparks.frustumCulled=false;sparks.renderOrder=32;sparks.name='crash-sparks';scene.add(sparks);
+ // Trails
  const tGeo=new THREE.BufferGeometry(),tPosA=new THREE.BufferAttribute(new Float32Array(MAX_TRAIL_PTS*2*3),3),tTA=new THREE.BufferAttribute(new Float32Array(MAX_TRAIL_PTS*2*4),4);
  tPosA.setUsage(THREE.DynamicDrawUsage);tTA.setUsage(THREE.DynamicDrawUsage);tGeo.setAttribute('position',tPosA);tGeo.setAttribute('aT',tTA);
  const tIdx=new Uint32Array(MAX_TRAIL_PTS*6);tGeo.setIndex(new THREE.BufferAttribute(tIdx,1));tGeo.index.setUsage(THREE.DynamicDrawUsage);tGeo.setDrawRange(0,0);
- const trailMat=new THREE.ShaderMaterial({uniforms:{noiseTex:{value:noise},...sunU,fogColor:smokeU.fogColor,fogDensity:smokeU.fogDensity,camPos:common.camPos,thermalOn:common.thermalOn,thermalAir:common.thermalAir},vertexShader:TRAIL_VERT,fragmentShader:TRAIL_FRAG,...premul,side:THREE.DoubleSide});
+ const trailMat=new THREE.ShaderMaterial({uniforms:{noiseTex:{value:noise},...sunU,fogColor,fogDensity,camPos,thermalOn,thermalAir},vertexShader:TRAIL_VERT,fragmentShader:TRAIL_FRAG,...premul,side:THREE.DoubleSide});
  const trails=new THREE.Mesh(tGeo,trailMat);trails.frustumCulled=false;trails.renderOrder=29;trails.name='crash-trails';scene.add(trails);
  // Debris: lit like the scene (and patched for LWIR by the lighting); burning pieces glow faintly at the core.
- const crashThermal=common.thermalOn,crashAir=common.thermalAir;
+ const crashThermal=thermalOn,crashAir=thermalAir;
  const debrisMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.92,metalness:0});
  debrisMat.onBeforeCompile=sh=>{sh.uniforms.crashThermal=crashThermal;sh.uniforms.crashAir=crashAir;
   sh.vertexShader='attribute float iHeat;varying float vCrashHeat;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vCrashHeat=iHeat;');
@@ -232,9 +472,9 @@ export function makeCrashFx(scene,{renderer=null,light,groundAt,quality=1,walk=f
  const debrisMeshes=debrisGeometries().map((g,i)=>{const h=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS),1);h.setUsage(THREE.DynamicDrawUsage);g.setAttribute('iHeat',h);
   const m=new THREE.InstancedMesh(g,debrisMat,MAX_DEBRIS);m.count=0;m.frustumCulled=false;m.name='crash-debris-'+i;m.castShadow=true;
   m.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS*3),3);m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return {m,h};});
- const scorchMat=new THREE.ShaderMaterial({vertexShader:SCORCH_VERT,fragmentShader:SCORCH_FRAG,transparent:true,depthWrite:false,blending:THREE.CustomBlending,
+ const scorchMat=new THREE.ShaderMaterial({vertexShader:SCORCH_VERT,fragmentShader:SCORCH_FRAG,side:THREE.DoubleSide,forceSinglePass:true,transparent:true,depthWrite:false,blending:THREE.CustomBlending,
   blendSrc:THREE.ZeroFactor,blendDst:THREE.SrcColorFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-6});
- const glowBase={toneMapped:false,vertexShader:GLOW_VERT,fragmentShader:GLOW_FRAG,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-8};
+ const glowBase={toneMapped:false,side:THREE.DoubleSide,forceSinglePass:true,vertexShader:GLOW_VERT,fragmentShader:GLOW_FRAG,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-8};
 
  const events=new Map();let wind=[0,0,0];
  const dummy=new THREE.Object3D(),col=new THREE.Color();
@@ -283,6 +523,8 @@ export function makeCrashFx(scene,{renderer=null,light,groundAt,quality=1,walk=f
   const glow=new THREE.Mesh(g,glowMat);glow.renderOrder=6;glow.frustumCulled=false;glow.name='crash-glow';scene.add(glow);out.push(glow);
   return {meshes:out,glow};
  }
+
+ function dispose(ev){for(const m of ev.surf?.meshes||[]){scene.remove(m);m.geometry.dispose();if(m.material!==scorchMat)m.material.dispose();}for(const v of volumes)if(v.owner===ev)v.owner=null;}
  function sync(list){
   if(!Array.isArray(list))return;
   const now=performance.now();
@@ -291,12 +533,81 @@ export function makeCrashFx(scene,{renderer=null,light,groundAt,quality=1,walk=f
    let st;try{st=createExplosion(ev,{groundAt,quality,windAt:()=>wind});}catch(e){console.warn('Crash explosion:',e.message);continue;}
    events.set(ev.id,{st,start:now-ev.age,surf:null,ready:false});
   }
-  // Keep the newest few: each one is simulated every frame.
-  while(events.size>8){const [id,old]=events.entries().next().value;for(const m of old.surf?.meshes||[]){scene.remove(m);m.geometry.dispose();if(m.material!==scorchMat)m.material.dispose();}events.delete(id);}
+  while(events.size>8){const [id,old]=events.entries().next().value;dispose(old);events.delete(id);}
  }
  function setWind(w){if(w&&Number.isFinite(w.eastMs)&&Number.isFinite(w.northMs))wind=[w.eastMs,0,-w.northMs];}
- const right=new THREE.Vector3(),up=new THREE.Vector3(),fwd=new THREE.Vector3(),_tmp=new THREE.Vector3();
- const order=[];let shakeAmp=0;
+ const fwd=new THREE.Vector3(),tmp=new THREE.Vector3();let shakeAmp=0;
+ const lum=c=>c[0]*.3+c[1]*.55+c[2]*.15;
+ // Splat one group of particles into a volume and light it.
+ const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),bounds=new THREE.Box3();
+ function fillVolume(vol,ev,parts,plume){
+  const st=ev.st,fold=plume?Math.min(8,.75+.48*(Math.sqrt(st.t+1)-1)):.82;
+  bounds.makeEmpty();
+  const lo=bounds.min,hi=bounds.max;
+  for(const p of parts){
+   const r=p.size*.62+fold*2.8;
+   lo.x=Math.min(lo.x,p.x-r);lo.y=Math.min(lo.y,p.y-r);lo.z=Math.min(lo.z,p.z-r);
+   hi.x=Math.max(hi.x,p.x+r);hi.y=Math.max(hi.y,p.y+r);hi.z=Math.max(hi.z,p.z+r);
+  }
+  if(!frustum.intersectsBox(bounds))return false;
+  if(vol.owner===ev&&vol.plume===plume&&vol.tick===st.t&&vol.thermal===thermalOn.value)return vol.count>0;
+  const u=vol.u;
+  const wall=st.wall;
+  if(wall){
+   u.facade.value.set(wall.nx,wall.nz,wall.half,wall.top);
+   u.wallCentre.value.set(wall.cx,wall.cz,wall.depth*.5);
+  }else u.facade.value.set(0,0,0,0);
+  u.fold.value=fold;u.plumeAge.value=st.t;
+  if(plume)u.drift.value.set(st.cap.x,st.cap.y,st.cap.z);
+  else u.drift.value.set(st.C.x+st.lowDrift.x,st.C.y,st.C.z+st.lowDrift.z);
+  // Move the volume continuously with its contents. Stepwise changes in
+  // box size re-phase every integration sample along every view ray.
+  for(const axis of ['x','y','z']){
+   const extent=Math.max(16,(hi[axis]-lo[axis])*1.035);
+   const centre=(lo[axis]+hi[axis])*.5;
+   vol.min[axis]=centre-extent*.5;
+   vol.size[axis]=extent;
+  }
+  let n=0;
+  for(const p of parts){
+   if(n>=MAX_SPLAT)break;
+   const dens=opticalWeight(p)*(1-blastShare(p));if(dens<.0001)continue;
+   const dust=p.k===KIND.STEM||p.k===KIND.SURGE||p.k===KIND.SPRAY||p.k===KIND.STEAM?1:0;
+   const pale=dust?0:Math.max(0,Math.min(1,(lum(p.cur||p.alb)-.05)/.4));
+   pA.setXYZW(n,p.x,p.y,p.z,p.size);pB.setXYZW(n,dens,p.heat,dust,pale);n++;
+  }
+  vol.count=n;
+  if(!n)return false;
+  for(const a of [pA,pB]){a.clearUpdateRanges();a.addUpdateRange(0,n*4);a.needsUpdate=true;}
+  splatGeo.instanceCount=n*K_SLICES;splatU.volMin.value.copy(vol.min);splatU.volSize.value.copy(vol.size);
+  const prevTarget=renderer.getRenderTarget(),prevClear=renderer.getClearColor(new THREE.Color()),prevAlpha=renderer.getClearAlpha(),prevAuto=renderer.autoClear;
+  try{
+   renderer.autoClear=false;renderer.setClearColor(0x000000,0);
+   renderer.setRenderTarget(vol.densRT);renderer.clear(true,false,false);renderer.render(splatScene,ortho);
+   lightU.dens.value=vol.densRT.texture;lightU.volSize.value.copy(vol.size);
+   if(!thermalOn.value){renderer.setRenderTarget(vol.lightRT);renderer.render(lightScene,ortho);}
+  }finally{
+   renderer.setRenderTarget(prevTarget);renderer.setClearColor(prevClear,prevAlpha);renderer.autoClear=prevAuto;
+  }
+  // Height samples are invariant until the grid moves.
+  if(vol.owner!==ev||!u.volMin.value.equals(vol.min)||!u.volSize.value.equals(vol.size)){
+   for(let j=0;j<HF;j++)for(let i=0;i<HF;i++){
+    const x=vol.min.x+(i+.5)/HF*vol.size.x,z=vol.min.z+(j+.5)/HF*vol.size.z;
+    const ground=st.water?Math.max(0,st.groundAt(x,z)):st.groundAt(x,z);
+    vol.hfData[j*HF+i]=THREE.DataUtils.toHalfFloat(Math.max(-1,Math.min(2,(ground-vol.min.y)/vol.size.y)));
+   }
+   vol.hfTex.needsUpdate=true;
+  }
+  vol.owner=ev;vol.plume=plume;vol.tick=st.t;vol.thermal=thermalOn.value;
+  u.volMin.value.copy(vol.min);u.volSize.value.copy(vol.size);
+  u.dustColor.value.setRGB(...(st.water?[.76,.8,.82]:st.dustC));
+  u.fire.value.set(st.light.x,st.light.y,st.light.z,st.light.i);u.seedOff.value.set((st.ev.seed%997)*1.37,(st.ev.seed%389)*.71,(st.ev.seed%613)*1.13);
+  const c={x:vol.min.x+vol.size.x/2,z:vol.min.z+vol.size.z/2};
+  const occ=st.env.boxes.map(b=>({b,d:Math.hypot(b.cx-c.x,b.cz-c.z)})).sort((a,b)=>a.d-b.d);
+  for(let i=0;i<MAX_OCC;i++){const o=occ[i]?.b;if(o){u.occA.value[i].set(o.cx,o.cz,o.hx,o.hz);u.occB.value[i].set(o.c,o.s,o.y0,o.y1);}else u.occA.value[i].set(0,0,0,0);}
+  vol.mesh.position.set(vol.min.x+vol.size.x/2,vol.min.y+vol.size.y/2,vol.min.z+vol.size.z/2);vol.mesh.scale.copy(vol.size);vol.mesh.updateMatrixWorld();
+  return true;
+ }
  // Coarse density grid per explosion: how much smoke lies between a puff and the sun, and around it.
  function shading(parts,sun){
   if(parts.length<8){for(const p of parts){p._sh=1;p._ao=1;}return;}
@@ -310,72 +621,105 @@ export function makeCrashFx(scene,{renderer=null,light,groundAt,quality=1,walk=f
    const c=idx(p.x,p.y,p.z);p._sh=Math.exp(-tau*.9);p._ao=c>=0?Math.exp(-grid[c]*.25):1;
   }
  }
- function update(camera,nowMs=performance.now()){
-  camera.updateMatrixWorld();const e=camera.matrixWorld.elements;
-  right.set(e[0],e[1],e[2]).normalize();up.set(e[4],e[5],e[6]).normalize();fwd.set(-e[8],-e[9],-e[10]).normalize();
-  common.camRight.value.copy(right);common.camUp.value.copy(up);common.camPos.value.copy(camera.position);
-  smokeU.time.value=nowMs/1000;
-  const fog=scene.fog;if(fog){smokeU.fogColor.value.copy(fog.color);smokeU.fogDensity.value=fog.density??0;}
-  const thermal=(light.thermalOn?.value??0)>.5;
-  order.length=0;let ns=0,nd=0,nf=0;const lightList=[],live=[];shakeAmp=0;let budget=160;
-  const cam=camera.position,sun=light.direction.value;
-  for(const [id,ev] of events){
-   const age=(nowMs-ev.start)/1000,st=ev.st;
-   if(age>LIFETIME_S+20||st.done){for(const m of ev.surf?.meshes||[]){scene.remove(m);m.geometry.dispose();if(m.material!==scorchMat)m.material.dispose();}events.delete(id);continue;}
-   // Catch up within a step budget per frame; show it only once caught up (a late joiner sees it as it is now).
-   const steps0=st.t;advance(st,Math.min(age,st.t+(ev.ready?age:budget*(st.t<4?1/30:st.t<20?.08:st.t<90?.25:.6))));budget-=Math.max(1,(st.t-steps0)*12);
-   if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
-   if(!ev.ready)continue;
-   const dist=Math.hypot(st.C.x-cam.x,st.C.z-cam.z);
-   ev.surf.glow.visible=!thermal&&dist<2500;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
-   for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
-   lightList.push({d:dist,v:st.light});
-   // Ground shake for walkers: arrives with the sound of the blast.
-   const arrive=age-dist/340;if(arrive>0&&arrive<2.5)shakeAmp=Math.max(shakeAmp,Math.exp(-arrive/.35)*Math.min(1,60/(dist+20)));
-   if(dist>VISIBLE_RANGE)continue;
-   for(const p of st.parts)p._t=st.t;shading(st.parts,sun);
-   for(const p of st.parts){p._st=st;
-    if(p.k===KIND.FLAME){if(nf<MAX_FLAMES&&p.age<p.life){const i=nf++;fPos.setXYZ(i,p.x,p.y-p.size*.35,p.z);
-      fA.setXYZW(i,p.size*1.15,p.heat,Math.min(1,p.age/.1)*(1-smoothstep(p.life*.6,p.life,p.age)),((p.var*2+p.rot*5)+p.age*26)%32);}continue;}
-    if(ns<MAX_PARTS){order.push(p);ns++;}}
-   live.push(st);
-   for(const s of st.sparks)if(s.age>0&&s.heat>0&&nd<MAX_SPARKS){const i=nd++;sPos.setXYZ(i,s.x,s.y,s.z);sV.setXYZW(i,s.vx,s.vy,s.vz,s.heat);}
+ function nearestWallCached(p,st){
+  // Walls only move with the particle; refresh every few frames.
+  p._wf=(p._wf??0)-1;if(p._wf>0)return p._wall;p._wf=6;
+  p._wall=nearestWall(st.env,p,p.size*.6);return p._wall;
+ }
+ const order=[];
+ function updateBlast(live,cam){
+  order.length=0;const lightList=[],sun=light.direction.value;
+  for(const {ev,dist} of live){const st=ev.st;lightList.push({d:dist,v:st.light});
+   const parts=st.parts.filter(p=>p.k!==KIND.FLAME&&!(p.born>st.t)&&p.age<p.life);
+   for(const p of parts)p._t=st.t;
+   const share=parts.filter(p=>blastShare(p)>.002);if(!share.length)continue;
+   shading(parts,sun);
+   for(const p of share){if(order.length>=MAX_PARTS)break;p._st=st;order.push(p);}
   }
-  // Fire lights: the brightest nearby.
   lightList.sort((a,b)=>b.v.i/(1+b.d*.01)-a.v.i/(1+a.d*.01));
   for(let i=0;i<MAX_LIGHTS;i++){const l=lightList[i]?.v;if(l)lights[i].set(l.x,l.y,l.z,l.i);else lights[i].set(0,0,0,0);}
-  // Back to front.
   for(const p of order)p._depth=(p.x-cam.x)*fwd.x+(p.y-cam.y)*fwd.y+(p.z-cam.z)*fwd.z;
   order.sort((a,b)=>b._depth-a._depth);
   let n=0;
   for(const p of order){
-   if(p._depth<-p.size||(p.born!==undefined&&p.born>p._st.t))continue;
-   const fade=(1-smoothstep(p.life*.55,p.life,p.age))*Math.min(1,p.age/(p.k===KIND.FLAME?.08:.15)+.15);
-   let dens=p.dens*fade;if(p.k===KIND.FIRE||p.k===KIND.SOOT)dens*=1-.55*smoothstep(25,140,p.age);
-   if(dens<.01)continue;
+   if(p._depth<-p.size)continue;
+   const fade=(1-smoothstep(p.life*.55,p.life,p.age))*Math.min(1,p.age/.15+.15);
+   const dens=p.dens*fade*blastShare(p);if(dens<.01)continue;
    const c=p.cur||p.alb;
    // Flipbook frame: boils quickly while young and hot, then slowly; a random start and mirror per puff.
    const frame=(p.var*4+((p.rot*10)|0)+2*p.age+60*(1-Math.exp(-p.age/6)))%64,mirror=p.var&1?-1:1;
-   const warm=p.k===KIND.FIRE||p.k===KIND.SOOT||p.k===KIND.TRAIL?.35*Math.exp(-p.age/18)+.6*p.heat:p.k===KIND.SURGE||p.k===KIND.STEM?.3*Math.exp(-p.age/7):p.k===KIND.SMOKE?.25*Math.exp(-p.age/8):p.k===KIND.FLAME?.9*p.heat:0;
+   const warm=.35*Math.exp(-p.age/18)+.6*p.heat;
    aPos.setXYZ(n,p.x,p.y,p.z);aA.setXYZW(n,p.size*mirror,p.rot,Math.min(1,dens),p.heat);aB.setXYZW(n,c[0],c[1],c[2],frame);
    aC.setXYZW(n,p._st.groundAt(p.x,p.z),p._sh??1,warm,p._ao??1);
-   const wall=p.size>3&&p._st.env.boxes.length?nearestWallCached(p):null;
+   const wall=p.size>3&&p._st.env.boxes.length?nearestWallCached(p,p._st):null;
    if(wall)aW.setXYZW(n,wall[0],wall[1],wall[2],1);else aW.setXYZW(n,0,0,0,0);
    n++;
   }
   geo.instanceCount=n;for(const a of [aPos,aA,aB,aC,aW]){a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true;}
-  sGeo.instanceCount=nd;for(const a of [sPos,sV]){a.clearUpdateRanges();a.addUpdateRange(0,nd*a.itemSize);a.needsUpdate=true;}
+  blast.visible=n>0;
+ }
+ function update(camera,nowMs=performance.now()){
+  camera.updateMatrixWorld();const e=camera.matrixWorld.elements;
+  fwd.set(-e[8],-e[9],-e[10]).normalize();camRight.value.set(e[0],e[1],e[2]).normalize();camUp.value.set(e[4],e[5],e[6]).normalize();camPos.value.copy(camera.position);
+  depthReady=false;
+  if(!events.size&&depthCopy){depthCopy.dispose();depthCopy=null;sceneZ.value=null;}
+  time.value=nowMs/1000;
+  const fog=scene.fog;if(fog){fogColor.value.copy(fog.color);fogDensity.value=fog.density??0;}
+  const thermal=thermalOn.value>.5;
+  frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  let nf=0,ns=0,budget=18;shakeAmp=0;const cam=camera.position,live=[];
+  for(const [id,ev] of events){
+   const age=(nowMs-ev.start)/1000,st=ev.st;
+   if(age>LIFETIME_S+20||st.done){dispose(ev);events.delete(id);continue;}
+   // Catch up within a step budget per frame; show it only once caught up (a late joiner sees it as it is now).
+   const dist=Math.hypot(st.C.x-cam.x,st.C.z-cam.z);
+   if(dist>VISIBLE_RANGE){for(const m of ev.surf?.meshes||[])m.visible=false;continue;}
+   const catchingUp=age-st.t>.4;
+   advance(st,age,catchingUp?Math.max(0,budget):32);
+   if(catchingUp)budget-=st.lastSteps;
+   if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
+   if(!ev.ready)continue;
+   ev.surf.glow.visible=!thermal&&dist<2500;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
+   for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
+   const arrive=age-dist/340;if(arrive>0&&arrive<2.5)shakeAmp=Math.max(shakeAmp,Math.exp(-arrive/.35)*Math.min(1,60/(dist+20)));
+   live.push({ev,dist});
+   for(const p of st.parts)if(p.k===KIND.FLAME&&nf<MAX_FLAMES&&p.age<p.life){const i=nf++;fPos.setXYZ(i,p.x,p.y-p.size*.3,p.z);
+    fA.setXYZW(i,p.size*1.15,p.heat,Math.min(1,p.age/.1)*(1-smoothstep(p.life*.6,p.life,p.age)),((p.var*2+p.rot*5)+p.age*26)%32);}
+   for(const s of st.sparks)if(s.age>0&&s.heat>0&&ns<MAX_SPARKS){const i=ns++;sPos.setXYZ(i,s.x,s.y,s.z);sV.setXYZW(i,s.vx,s.vy,s.vz,s.heat);}
+  }
+  // Volumes for the nearest explosions (blast cloud, and the smoke of its fires).
+  live.sort((a,b)=>a.dist-b.dist);
+  updateBlast(live,cam);
+  const want=[];for(const {ev} of live.slice(0,MAX_VOL_EXPLOSIONS))for(let g=0;g<2;g++)want.push({ev,g});
+  while(volumes.length<want.length)volumes.push(makeVolume());
+  volumes.forEach(v=>{v.mesh.visible=false;});
+  want.forEach(({ev,g},i)=>{
+   const vol=volumes[i],st=ev.st;
+   const parts=st.parts.filter(p=>p.k!==KIND.FLAME&&PLUME.has(p.k)===(g===0)&&!(p.born>st.t)&&p.age<p.life);
+   if(parts.length<1)return;
+   if(!fillVolume(vol,ev,parts,g===0))return;
+   // World-space sort by the moving box centres can swap two overlapping
+   // layers on alternate frames. Keep the ground haze in front from below.
+   const above=cam.y>st.cap.y;
+   vol.mesh.renderOrder=30+((g===0)===above ? .25 : 0);
+   // Inside the volume only the back faces are visible.
+   const m=.6,inside=cam.x>vol.min.x-m&&cam.x<vol.min.x+vol.size.x+m&&cam.y>vol.min.y-m&&cam.y<vol.min.y+vol.size.y+m&&cam.z>vol.min.z-m&&cam.z<vol.min.z+vol.size.z+m;
+   const side=inside?THREE.BackSide:THREE.FrontSide;if(vol.mat.side!==side){vol.mat.side=side;vol.mat.depthTest=!inside;vol.mat.needsUpdate=true;}
+   const d=Math.hypot(vol.mesh.position.x-cam.x,vol.mesh.position.y-cam.y,vol.mesh.position.z-cam.z);
+   vol.u.steps.value=d>2500?24:d>900?40:56;vol.mesh.visible=true;
+  });
   fGeo.instanceCount=nf;for(const a of [fPos,fA]){a.clearUpdateRanges();a.addUpdateRange(0,nf*a.itemSize);a.needsUpdate=true;}
+  sGeo.instanceCount=ns;for(const a of [sPos,sV]){a.clearUpdateRanges();a.addUpdateRange(0,ns*a.itemSize);a.needsUpdate=true;}
   // Trails
   let tv=0,ti=0;const P=tPosA.array,T=tTA.array;
-  for(const st of live){
+  for(const {ev} of live){const st=ev.st;
    for(const d of st.debris){const h=d.hist;if(!h||h.length<2)continue;
-    const life=d.burn?5:3.5;if(tv/2+h.length>=MAX_TRAIL_PTS)break;
+    const life=d.burn?2.5:1.6;if(tv/2+h.length>=MAX_TRAIL_PTS)break;
     const first=tv/2;let along=0;
     for(let k=0;k<h.length;k++){const p=h[k],q=h[Math.min(h.length-1,k+1)],o=h[Math.max(0,k-1)];
      const dx=q.x-o.x,dy=q.y-o.y,dz=q.z-o.z,age=Math.min(1,(st.t-p.t)/life);
-     _tmp.set(cam.x-p.x,cam.y-p.y,cam.z-p.z);let sx=dy*_tmp.z-dz*_tmp.y,sy=dz*_tmp.x-dx*_tmp.z,sz=dx*_tmp.y-dy*_tmp.x;const l=Math.hypot(sx,sy,sz)||1;
-     const w=(.22+d.size*1.1+age*(2.4+d.size*3))*(k===h.length-1?.35:1);sx*=w/l;sy*=w/l;sz*=w/l;
+     tmp.set(cam.x-p.x,cam.y-p.y,cam.z-p.z);let sx=dy*tmp.z-dz*tmp.y,sy=dz*tmp.x-dx*tmp.z,sz=dx*tmp.y-dy*tmp.x;const l=Math.hypot(sx,sy,sz)||1;
+     const w=(.035+d.size*.19+age*(.6+d.size))*(k===h.length-1?.4:1);sx*=w/l;sy*=w/l;sz*=w/l;
      if(k>0)along+=Math.hypot(p.x-h[k-1].x,p.y-h[k-1].y,p.z-h[k-1].z);
      for(const sgn of [-1,1]){P[tv*3]=p.x+sx*sgn;P[tv*3+1]=p.y+sy*sgn;P[tv*3+2]=p.z+sz*sgn;T[tv*4]=age;T[tv*4+1]=sgn;T[tv*4+2]=along*.25+d.rx;T[tv*4+3]=p.h*(d.burn?1:.4);tv++;}
      if(k>0){const a=(first+k-1)*2,b=a+2;tIdx[ti++]=a;tIdx[ti++]=a+1;tIdx[ti++]=b;tIdx[ti++]=a+1;tIdx[ti++]=b+1;tIdx[ti++]=b;}
@@ -386,19 +730,13 @@ export function makeCrashFx(scene,{renderer=null,light,groundAt,quality=1,walk=f
   tGeo.index.clearUpdateRanges();tGeo.index.addUpdateRange(0,ti);tGeo.index.needsUpdate=true;
   // Debris
   const counts=[0,0,0];
-  for(const st of live)for(const d of st.debris){if(d.age<=0)continue;const k=d.shape%3,dm=debrisMeshes[k];const i=counts[k];if(i>=MAX_DEBRIS)continue;counts[k]++;
+  for(const {ev} of live)for(const d of ev.st.debris){if(d.age<=0||ev.st.water&&d.y<0)continue;const k=d.shape%3,dm=debrisMeshes[k];const i=counts[k];if(i>=MAX_DEBRIS)continue;counts[k]++;
    dummy.position.set(d.x,d.y,d.z);dummy.rotation.set(d.rx,d.ry,d.rz);dummy.scale.setScalar(d.size);dummy.updateMatrix();
    dm.m.setMatrixAt(i,dummy.matrix);col.setRGB(d.col[0],d.col[1],d.col[2]);dm.m.setColorAt(i,col);dm.h.array[i]=d.burn?d.heat:d.heat*.4;}
   debrisMeshes.forEach(({m,h},k)=>{m.count=counts[k];m.visible=counts[k]>0;m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;h.needsUpdate=true;});
-  smoke.visible=n>0;sparks.visible=nd>0;flames.visible=nf>0;trails.visible=ti>0;
- }
- function nearestWallCached(p){
-  // Walls only move with the particle; refresh every few frames.
-  p._wf=(p._wf??0)-1;if(p._wf>0)return p._wall;p._wf=6;
-  p._wall=wallPlane(p._st.env,p);return p._wall;
+  flames.visible=nf>0;sparks.visible=ns>0;trails.visible=ti>0;
  }
  return {sync,setWind,update,get shake(){return shakeAmp;},get count(){return events.size;},
-  debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface}))};
+  debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface,ready:e.ready}))};
 }
 const smoothstep=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};
-function wallPlane(env,p){return nearestWall(env,p,p.size*.6);}

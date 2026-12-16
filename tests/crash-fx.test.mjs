@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createExplosion,advance,KIND,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
+import {createExplosion,advance,KIND,opticalWeight,classifyImpact,prepareEnvironment,pushOut,rayBoxes} from '../public/crash-sim.mjs';
 import {makeCrashEvents,groundImpact} from '../crash-events.mjs';
 
 const flat=()=>100;
@@ -33,6 +33,8 @@ test('fireball rises into a cap that drifts with the wind and outlives the fire'
 test('impact surfaces: wall, roof, ground and water',()=>{
  const env=prepareEnvironment(wallHit.env);
  const w=classifyImpact(wallHit,env,flat);assert.equal(w.surface,'wall');assert.ok(w.n[0]<-.99,'west wall faces -x');
+ assert.equal(classifyImpact({...wallHit,y:100.8},env,flat).surface,'wall');
+ assert.equal(classifyImpact({...wallHit,y:100.8,kind:'terrain'},env,flat).surface,'ground');
  assert.equal(classifyImpact({...wallHit,x:20,y:130.5},env,flat).surface,'roof');
  assert.equal(classifyImpact({...field},prepareEnvironment(field.env),flat).surface,'ground');
  assert.equal(classifyImpact({...field,y:0},prepareEnvironment({ground:'water'}),()=>-3).surface,'water');
@@ -70,4 +72,97 @@ test('crash events: impact point, ages and sequence',async()=>{
  assert.equal(ev.since(99).crashes.length,1,'restarted server: client gets the list again');
  now+=13*60*1000;assert.equal(ev.since(-1).crashes.length,0,'expires');
  assert.equal(await ev.record({x:NaN,y:0,z:0}),null);
+});
+
+test('fixed clock gives identical plumes with uneven frame intervals and bounded catch-up',()=>{
+ const make=()=>createExplosion(field,{groundAt:flat,quality:.3,windAt:t=>[1+t*.01,0,-1]});
+ const normal=make(),late=make();
+ for(let t=0;t<5;t+=.043)advance(normal,t);
+ advance(normal,5);
+ for(let i=0;i<32&&late.t<4.999;i++){
+  advance(late,5,15);
+  assert.ok(late.lastSteps<=15);
+ }
+ assert.deepEqual(normal.cap,late.cap);
+ assert.deepEqual(normal.parts,late.parts);
+});
+
+test('roof dust originates on the elevated deck, even near its edge',()=>{
+ const st=createExplosion({...wallHit,x:29,y:130,z:13},{groundAt:flat});
+ assert.equal(st.hit.surface,'roof');
+ const airborne=st.parts.filter(p=>p.k===KIND.SURGE||p.k===KIND.STEM);
+ assert.ok(airborne.length>40);
+ for(const p of airborne){
+  assert.ok(Math.abs(p.x-20)<=10.0001&&Math.abs(p.z)<=15.0001);
+  if(p.k===KIND.SURGE)assert.ok(p.y>=130);
+ }
+ advance(st,1);
+ assert.ok(airborne.filter(p=>p.age>0).every(p=>p.y>=130));
+});
+
+test('sloping ground shapes the footprint and water leaves spray without wreck fires',()=>{
+ const hill=(x,z)=>100+x*.31;
+ const st=createExplosion(field,{groundAt:hill});
+ const dust=st.parts.filter(p=>p.k===KIND.SURGE);
+ assert.ok(dust.every(p=>Math.abs(p.y-hill(p.x,p.z)-.8)<.001));
+ const reach=sign=>Math.max(...dust.map(p=>sign*p.x));
+ assert.ok(reach(-1)>reach(1));
+ const lake=createExplosion({...field,y:0,env:{ground:'water'}},{groundAt:()=>-5,quality:.3});
+ advance(lake,.6);
+ assert.ok(lake.parts.some(p=>p.k===KIND.SPRAY&&p.y>1));
+ advance(lake,8);
+ assert.equal(lake.fires.length,0);
+ assert.ok(!lake.parts.some(p=>p.k===KIND.SPRAY||p.k===KIND.FLAME));
+});
+
+test('aloft soot turns pale, becomes optically thin and finally disperses',()=>{
+ const st=createExplosion(field,{groundAt:flat,quality:.3,windAt:()=>[2,0,-1]});
+ const opacity=t=>{
+  advance(st,t);
+  return st.parts.filter(p=>p.k===KIND.SOOT).reduce((sum,p)=>sum+opticalWeight(p),0);
+ };
+ const early=opacity(6),late=opacity(110);
+ assert.ok(late>0&&late<early*.1);
+ const pale=st.parts.filter(p=>p.k===KIND.SOOT&&p.cur[0]>.3);
+ assert.ok(pale.length>=25&&pale.some(p=>p.y>220));
+ assert.ok(opacity(175)<late);
+ assert.equal(opacity(320),0);
+});
+
+test('wind changes affect future motion only and the glow stays at the wreck',()=>{
+ let east=2;
+ const st=createExplosion(field,{groundAt:flat,windAt:()=>[east,0,0],quality:.25});
+ advance(st,60);
+ const travel=st.cap.x-st.C.x;
+ assert.ok(travel>60&&travel<2*60,'aloft drift stays below weather speed');
+ const before=st.lowDrift.x;
+ assert.ok(before>0&&before<travel*.6);
+ east=-2;
+ advance(st,60.1);
+ assert.ok(st.lowDrift.x>=before&&st.lowDrift.x-before<.2,'no texture jump on wind reversal');
+ advance(st,66);
+ assert.ok(st.lowDrift.x<before);
+ assert.equal(st.lowDrift.z,0);
+ assert.equal(st.light.x,st.fires[0].x);
+ assert.equal(st.light.z,st.fires[0].z);
+});
+
+test('smoke climbs a rotated facade, clears its eaves and leaves dust at both sides of the foot',()=>{
+ const angle=.73,c=Math.cos(angle),s=Math.sin(angle);
+ const env={boxes:[[20*c,100,-20*s,10,30,15,angle]],ground:'paved'};
+ const st=createExplosion({...wallHit,x:10*c,z:-10*s,vx:40*c,vz:-40*s,env},
+  {groundAt:flat,windAt:()=>[2*c,0,-2*s],quality:.55});
+ assert.equal(st.wall.half,15);
+ assert.equal(st.wall.depth,20);
+ const along=p=>p.x*s+p.z*c,across=p=>p.x*c-p.z*s;
+ advance(st,2);
+ const column=st.parts.filter(p=>p.k===KIND.STEM&&p.age>0);
+ assert.ok(column.some(p=>across(p)>5&&across(p)<10&&p.y>105&&p.vy>0));
+ const skirt=st.parts.filter(p=>p.k===KIND.SURGE&&p.age>0&&p.y<106);
+ for(const side of [1,-1])assert.ok(skirt.some(p=>side*along(p)>6));
+ advance(st,6);
+ const cap=st.parts.filter(p=>p.k===KIND.FIRE||p.k===KIND.SOOT);
+ assert.ok(cap.some(p=>p.y>130&&across(p)>10&&Math.abs(along(p))<15));
+ assert.ok(st.parts.every(p=>p.age===0||across(p)<=10.001||across(p)>=29.999||
+  Math.abs(along(p))>=14.999||p.y>=129.999));
 });
