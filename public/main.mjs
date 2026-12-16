@@ -102,9 +102,42 @@ $('openGroundStation').addEventListener('click',async()=>{
  }catch(e){win.close();writeText('message','地面站打开失败：'+e.message);}
 });
 function restore(p,instant=false){desiredPos.set(p.x,p.y,p.z);desiredRot.set(p.qx,p.qy,p.qz,p.qw).normalize();if(p.speed!==undefined){flight=p;throttle=p.power??throttle;}if(instant){pos.copy(desiredPos);rot.copy(desiredRot);cameraPose();}}
-const missionUI=makeMissionUI({api,getToken:()=>token,setToken:t=>{token=t;},isJoined:()=>joined,isFlying:()=>joined&&!paused&&!launching&&!needsRestart,onMode:mode=>writeText('menuStage',mode==='register'?'账号注册':'账号登录'),onLogout:()=>{joined=false;clearInterval(netTimer);location.reload();},onLogoutError:message=>writeText('message','退出登录失败：'+message)});
-async function begin(reset=false,hold=false){const r=await api('/api/civilian/begin',{reset,hold,name:$('name').value});restore(r.state,true);scenery.acceptAmbient(r.ambient);if(r.station)gameVideoQuality?.setStation(r.station);gameVideoQuality?.reset();videoPreview.resetQuality();if(joined&&endAt===null)videoPreview.restart();compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));needsRestart=false;clearEndScreen();$('join').disabled=!canEnterWorld(preflightResult);}
-async function join(){if(!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy())return false;const b=$('join');b.disabled=true;$('videoCheckRetry').disabled=true;try{const data=await api('/api/join',{token:token||undefined,name:$('name').value},false);token=data.token;local=data.player;acceptCrashes(data);try{localStorage.setItem('sky.session',token)}catch{}await begin(false,launchHold);joined=true;missionUI.renderAccount();setPause(false);writeText('net','已连接');clearInterval(netTimer);netTimer=setInterval(network,50);return true;}catch(e){writeText('message',e.status===401?'会话失效，请刷新并重新登录':'起飞失败，请重试');console.error(e);return false;}finally{b.disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}}
+const isolatedSession=new URLSearchParams(location.search).get('guest')==='1';
+function persistFlightToken(){try{if(isolatedSession)sessionStorage.setItem('sky.isolated.session',token);else localStorage.setItem('sky.session',token);}catch{}}
+const missionUI=makeMissionUI({api,isolated:isolatedSession,getToken:()=>token,setToken:t=>{token=t;},isJoined:()=>joined,isFlying:()=>joined&&!paused&&!launching&&!needsRestart,onMode:mode=>writeText('menuStage',mode==='register'?'账号注册':'账号登录'),onLogout:()=>{joined=false;clearInterval(netTimer);location.reload();},onLogoutError:message=>writeText('message','退出登录失败：'+message)});
+let currentTeam=null,teamBusy=false;
+function renderTeam(message){
+ const locked=teamBusy||launching||(joined&&!needsRestart),t=currentTeam;
+ $('teamStatus').textContent=message??(t?'队伍 '+t.code+' · '+t.count+'/'+t.limit+' 人 · 出生位 '+t.slot:'单人出生 · 共享世界');
+ if(t)$('teamCode').value=t.code;
+ $('teamCode').readOnly=!!t;$('teamCode').disabled=locked;
+ $('teamCreate').hidden=$('teamJoin').hidden=!!t;$('teamLeave').hidden=!t;
+ for(const id of ['teamCreate','teamJoin','teamLeave'])$(id).disabled=locked;
+ if(t)$('teamPanel').open=true;
+}
+async function refreshTeam(){
+ if(teamBusy)return;renderTeam();if(!token)return;
+ teamBusy=true;renderTeam();let error;
+ try{currentTeam=(await api('/api/team')).team;}
+ catch(e){error=e.message;}
+ finally{teamBusy=false;renderTeam(error);}
+}
+async function changeTeam(action){
+ if(teamBusy||launching||(joined&&!needsRestart))return;
+ teamBusy=true;renderTeam('正在更新队伍…');let error;
+ try{
+  if(!token){const r=await api('/api/join',{name:$('name').value,prepare:true},false);token=r.token;local=r.player;persistFlightToken();}
+  const r=await api('/api/team',{action,code:$('teamCode').value});currentTeam=r.team;
+  if(!currentTeam)$('teamCode').value='';
+ }catch(e){error=e.message;}
+ finally{teamBusy=false;renderTeam(error);}
+}
+$('teamCreate').onclick=()=>changeTeam('create');
+$('teamJoin').onclick=()=>changeTeam('join');
+$('teamLeave').onclick=()=>changeTeam('leave');
+$('teamPanel').addEventListener('toggle',()=>{if($('teamPanel').open)void refreshTeam();});
+async function begin(reset=false,hold=false){const r=await api('/api/civilian/begin',{reset,hold,name:$('name').value});currentTeam=r.team??null;restore(r.state,true);scenery.acceptAmbient(r.ambient);if(r.station)gameVideoQuality?.setStation(r.station);gameVideoQuality?.reset();videoPreview.resetQuality();if(joined&&endAt===null)videoPreview.restart();compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));needsRestart=false;clearEndScreen();$('join').disabled=!canEnterWorld(preflightResult);}
+async function join(){if(!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy())return false;const b=$('join');b.disabled=true;$('videoCheckRetry').disabled=true;try{const data=await api('/api/join',{token:token||undefined,name:$('name').value},false);token=data.token;local=data.player;acceptCrashes(data);persistFlightToken();await begin(false,launchHold);joined=true;missionUI.renderAccount();setPause(false);writeText('net','已连接');clearInterval(netTimer);netTimer=setInterval(network,50);return true;}catch(e){writeText('message',e.status===401?'会话失效，请刷新并重新登录':e.message||'起飞失败，请重试');console.error(e);return false;}finally{b.disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}}
 const prefKey='sky.controller.v2';
 let prefs=normalizeSettings();try{prefs=normalizeSettings(JSON.parse(localStorage.getItem(prefKey)||'{}'));}catch{}
 const dialog=$('controllerSettings');
@@ -254,7 +287,7 @@ function clearEndScreen(){
 }
 $('endRestart').onclick=()=>{if(endNoticeAt!==null&&!endMenu)openEndMenu()};
 function livePresentation(){return joined&&!needsRestart&&endAt===null&&!document.hidden;}
-function showMenuPage(page){const overlay=$('overlay');overlay.dataset.page=page;$('accountPage').hidden=page!=='account';$('videoPreflight').hidden=page!=='check';$('flightPreparation').hidden=page!=='flight';$('leaderboard').hidden=page!=='flight';if(page==='flight'){missionUI.renderAccount();void missionUI.refreshRank();}writeText('menuStage',page==='account'?'账号登录':page==='check'?'系统检测':'飞行准备');}
+function showMenuPage(page){const overlay=$('overlay');overlay.dataset.page=page;$('accountPage').hidden=page!=='account';$('videoPreflight').hidden=page!=='check';$('flightPreparation').hidden=page!=='flight';$('leaderboard').hidden=page!=='flight';if(page==='flight'){missionUI.renderAccount();void missionUI.refreshRank();void refreshTeam();}writeText('menuStage',page==='account'?'账号登录':page==='check'?'系统检测':'飞行准备');}
 const menuMotion=()=>!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 const uiWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const motionWait=ms=>uiWait(menuMotion()?ms:0);
@@ -363,7 +396,7 @@ async function waitForVideoFrame(){
  return false;
 }
 async function launchFlight(){
- if(launching||menuSwitching||!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy()||$('overlay').dataset.page!=='flight')return;
+ if(launching||menuSwitching||teamBusy||!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy()||$('overlay').dataset.page!=='flight')return;
  launching=true;launchStarted=false;const o=$('overlay'),loader=$('flightLoading'),button=$('join');
  const wantsFilm=!joined||needsRestart;
  button.disabled=true;o.inert=true;o.classList.remove('menu-enter');o.classList.add('menu-leaving');

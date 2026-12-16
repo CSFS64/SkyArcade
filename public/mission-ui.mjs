@@ -1,11 +1,11 @@
 // Account admission and mission UI run independently of flight control polling.
 // Display only: the server still sorts by the full numeric rank and score.
 export function formatRank(rank){return Number.isSafeInteger(rank)&&rank>0?(rank>999?'999+':String(rank).padStart(2,'0')):'—';}
-export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,onMode=()=>{},onLogout=()=>{},onLogoutError=()=>{}}){
+export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=false,onMode=()=>{},onLogout=()=>{},onLogoutError=()=>{}}){
  const $=id=>document.getElementById(id);
  let account=null,authBusy=false,lastRound=null,pendingNotice=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false;
  let resolveAdmission;const admission=new Promise(resolve=>{resolveAdmission=resolve;});
- const saveToken=t=>{setToken(t);try{if(t)localStorage.setItem('sky.session',t);else localStorage.removeItem('sky.session');}catch{}};
+ const saveToken=t=>{setToken(t);try{const storage=isolated?sessionStorage:localStorage,key=isolated?'sky.isolated.session':'sky.session';if(t)storage.setItem(key,t);else storage.removeItem(key);}catch{}};
  function renderAccount(message){
   const registered=!!account,locked=authBusy||!initialized||admitted||isJoined();
   $('name').readOnly=registered;if(registered)$('name').value=account.username;
@@ -19,7 +19,7 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,onMode=()
  function setMode(next){mode=next;onMode(mode);$('accountLogin').textContent=mode==='register'?'注册并登录':'登录';$('accountRegister').textContent=mode==='register'?'返回登录':'创建账号';$('accountPassword').autocomplete=mode==='register'?'new-password':'current-password';$('accountPassword').value='';$('accountHint').hidden=mode!=='register';renderAccount();}
  function admit(){if(admitted)return;admitted=true;renderAccount();resolveAdmission();}
  async function restore(){
-  let old;try{old=localStorage.getItem('sky.session');}catch{}
+  let old;try{old=isolated?sessionStorage.getItem('sky.isolated.session'):localStorage.getItem('sky.session');}catch{}
   let message;
   if(old){setToken(old);try{const r=await api('/api/account');account=r.account;if(account)$('name').value=account.username;}catch(e){if(e.status===401)saveToken(null);else{message='账号恢复失败，请重新登录。';saveToken(null);}}}
   initialized=true;renderAccount(message);

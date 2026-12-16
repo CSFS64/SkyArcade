@@ -27,6 +27,9 @@
 <button id="videoCheckRetry" class="menu-secondary" type="button" disabled>重新测试</button></div>
 <div id="flightPreparation" hidden><h2 id="flightPageTitle" class="visually-hidden">飞行准备</h2>
 <label class="menu-name"><span class="field-label">玩家名称</span><span class="menu-data-field name-field"><input id="name" maxlength="24" value="玩家" autocomplete="nickname" spellcheck="false"><span class="field-end" aria-hidden="true"></span></span></label>
+<details id="teamPanel"><summary>联机队伍</summary><p id="teamStatus" role="status">单人出生 · 共享世界</p>
+<label class="menu-name"><span class="field-label">队伍邀请码</span><span class="menu-data-field name-field"><input id="teamCode" maxlength="8" autocomplete="off" spellcheck="false" placeholder="输入八位邀请码"></span></label>
+<button id="teamCreate" class="menu-secondary" type="button">创建队伍</button><button id="teamJoin" class="menu-secondary" type="button">加入队伍</button><button id="teamLeave" class="menu-secondary" type="button" hidden>退出队伍</button></details>
 <button id="join" class="menu-primary" disabled>起飞</button>
 <button id="openGroundStation" class="menu-secondary" type="button">打开地面站（新窗口）</button>
 <div class="menu-actions"><button id="openSettingsMenu" type="button" class="menu-secondary">操作设置</button><button id="openHudLayoutMenu" type="button" class="menu-secondary">OSD显示</button></div>
