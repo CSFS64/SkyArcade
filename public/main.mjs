@@ -79,7 +79,7 @@ function initWorld(world){
  gpuProfiler=makeGpuProfiler(renderer.getContext(),recordStage);const shadowRender=renderer.shadowMap.render;renderer.shadowMap.render=function(...args){return timedStage('shadowSubmit',()=>shadowRender.apply(this,args));};
  lighting=makeVisualLighting(scene,camera,renderer);sceneOutput=makeSceneOutput(renderer,timedStage);
  let ground=null;if(world.generator==='legacy-island-v1'){ground=new THREE.PlaneGeometry(11000,11000,320,320);ground.rotateX(-Math.PI/2);const a=ground.attributes.position,colors=[];for(let i=0;i<a.count;i++){let x=a.getX(i),z=a.getZ(i),h=height(x,z,s);a.setY(i,h);colors.push(...shade(x,z,h,s));}ground.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));ground.computeVertexNormals();ground.userData.heightAt=(x,z)=>height(x,z,s);}else{scene.fog.density=rangeDensity(world.tileSize);}scenery=decorate(scene,renderer,ground,world,lighting.shared,timedStage);
- try{crashFx=makeCrashFx(scene,{light:lighting.shared,groundAt:world.generator==='fictional-rolling-v1'?(x,z)=>nearGroundHeight(world,x,z):ground?.userData?.heightAt??((x,z)=>elevation(world,x,z))});}catch(e){console.warn('Crash effects unavailable:',e.message);}
+ try{crashFx=makeCrashFx(scene,{renderer,light:lighting.shared,groundAt:world.generator==='fictional-rolling-v1'?(x,z)=>nearGroundHeight(world,x,z):ground?.userData?.heightAt??((x,z)=>elevation(world,x,z))});}catch(e){console.warn('Crash effects unavailable:',e.message);}
  pos.set(world.spawn.x,world.spawn.y,world.spawn.z);desiredPos.copy(pos);cameraPose();
  addEventListener('resize',resizeView);
 }

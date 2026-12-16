@@ -15,11 +15,11 @@ export const KIND=Object.freeze({FIRE:0,SOOT:1,STEM:2,SURGE:3,TRAIL:4,FLAME:5,SM
 export const CAP_KINDS=new Set([KIND.FIRE,KIND.SOOT]);
 // Dust colour (linear albedo) and how much dust the ground gives.
 export const GROUND_DUST=Object.freeze({
- plough:{c:[.30,.22,.15],amount:1.15},stubble:{c:[.44,.36,.24],amount:1.1},grass:{c:[.30,.25,.18],amount:.7},
- yard:{c:[.36,.30,.22],amount:.95},forest:{c:[.22,.18,.13],amount:.6},road:{c:[.26,.25,.24],amount:.55},
- paved:{c:[.42,.40,.37],amount:.8},water:{c:[.75,.78,.80],amount:0}});
+ plough:{c:[.30,.245,.185],amount:1.15},stubble:{c:[.42,.37,.29],amount:1.1},grass:{c:[.30,.27,.22],amount:.7},
+ yard:{c:[.35,.31,.25],amount:.95},forest:{c:[.24,.21,.17],amount:.6},road:{c:[.28,.27,.26],amount:.55},
+ paved:{c:[.42,.41,.39],amount:.8},water:{c:[.75,.78,.80],amount:0}});
 const RUBBLE=[.50,.48,.45]; // pulverised concrete and plaster
-const SOOT=[.035,.032,.03];
+const SOOT=[.055,.05,.046];
 export const LIFETIME_S=330;
 
 export function rng(seed){let a=seed>>>0;return ()=>{a=(a+0x6D2B79F5)>>>0;let t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
@@ -147,18 +147,24 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
    add({k:KIND.STEM,born:lerp(.35,26,Math.pow(R(),1.8)),x:sx+Math.cos(a)*r,z:sz+Math.sin(a)*r,y:0,vx:0,vy:0,vz:0,size:(5+3*R())*S,grow:(10+7*R())*S,growTau:3,
     life:lerp(45,95,R()),drag:1.2,buoy:0,dens:(water?.45:.5)*(.7+.3*R()),alb:water?[.78,.8,.82]:dustC.map(v=>v*lerp(.9,1.1,R())),albEnd:null,stem:true});}
  }
- // Base surge: rolls out along the ground, stopped and turned by walls.
+ // Shock front: the dust it lifts marks a ring racing outwards (~230 m/s at first, slowing within a second),
+ // stopped where a wall stands in the way (the dust is thrown up the wall instead), then left to billow and drift.
  {
-  // On a roof the dust spreads over it and pours off the edges; under a tree it starts at the ground.
-  const nSurge=Math.round(95*q*(water?.8:hit.surface==='roof'?.5:clamp(dustAmount,.4,1.4))),gY=hit.surface==='ground'||hit.surface==='water'||hit.surface==='roof'?P.y:groundAt(C.x+N[0]*4,C.z+N[2]*4);
+  const Rmax=(water?60:74)*S,tau=.32,dirs=48,ox=hit.surface==='wall'?C.x+N[0]*2:P.x,oz=hit.surface==='wall'?C.z+N[2]*2:P.z;
+  const gY=hit.surface==='ground'||hit.surface==='water'||hit.surface==='roof'?P.y:groundAt(ox,oz);
+  const block=[];for(let i=0;i<dirs;i++){const a=i/dirs*Math.PI*2;block.push(rayBoxes(env,ox,gY+1.5,oz,Math.cos(a),Math.sin(a),Rmax));}
+  st.front={x:ox,z:oz,y:gY,rmax:Rmax,tau,block};
+  const amount=water?.8:hit.surface==='roof'?.45:clamp(dustAmount,.4,1.4),nSurge=Math.round(170*q*amount);
   for(let i=0;i<nSurge;i++){
    let a=R()*6.283;
-   // A wall hit throws the surge out from the wall, not into it.
-   if(hit.surface==='wall'){const base=Math.atan2(N[2],N[0]);a=base+(R()-.5)*Math.PI*1.15;}
-   const dx=Math.cos(a),dz=Math.sin(a),sp=(22+30*R())*S*(water?.8:1),r0=(2+3*R())*S;
-   const ox=hit.surface==='wall'?C.x+N[0]*2:P.x,oz=hit.surface==='wall'?C.z+N[2]*2:P.z;
-   add({k:KIND.SURGE,born:lerp(.03,.28,R()),x:ox+dx*r0,z:oz+dz*r0,y:gY+1.5,vx:dx*sp,vy:1+2*R(),vz:dz*sp,size:(3+2*R())*S,grow:(11+6*R())*S,growTau:2.2,
-    life:lerp(30,65,R()),drag:1.9,buoy:-.2,dens:(water?.55:.62)*(.7+.3*R()),alb:water?[.85,.87,.9]:dustC.map(v=>v*lerp(.85,1.12,R())),hug:1});
+   if(hit.surface==='wall'){const base=Math.atan2(N[2],N[0]);a=base+(R()-.5)*Math.PI*1.1;}
+   const bd=block[((Math.round(a/(Math.PI*2)*dirs)%dirs)+dirs)%dirs];
+   let r=3+(Rmax*.92-3)*Math.pow(R(),.8);const blocked=r>bd-2;if(blocked)r=Math.max(2,bd-1.2);
+   const born=-tau*Math.log(1-Math.min(.97,r/Rmax)),front=(Rmax-r)/tau,dx=Math.cos(a),dz=Math.sin(a);
+   const near=1-r/Rmax;
+   add({k:KIND.SURGE,born,x:ox+dx*r,z:oz+dz*r,y:gY+.8,vx:dx*(blocked?0:front*.1),vy:blocked?front*.08+5+4*R():1+2.5*R(),vz:dz*(blocked?0:front*.1),
+    size:(2.5+2*R())*S*(.7+.6*near),grow:(8+7*R())*S*(.75+.6*near),growTau:2.5,life:lerp(28,70,R()),drag:1.1,buoy:blocked?.4:-.2,
+    dens:(water?.5:.58)*(.65+.35*R())*(.7+.5*near),alb:water?[.85,.87,.9]:dustC.map(v=>v*lerp(.88,1.1,R())),hug:blocked?0:1});
   }
  }
  // Water: a white spray dome and steam instead of the dust.
@@ -168,16 +174,17 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
    add({k:KIND.SPRAY,born:R()*.2,x:C.x,y:.5,z:C.z,vx:d[0]*sp*.5,vy:Math.abs(d[1])*sp+8,vz:d[2]*sp*.5,size:(2+2*R())*S,grow:(6+4*R())*S,growTau:1,life:lerp(3,7,R()),drag:.6,buoy:-9.81,dens:.65,alb:[.88,.9,.92],fall:true});}
  }
  // Debris: dark chunks on ballistic arcs; rubble near buildings, clods in fields, branches under trees.
- const nDeb=Math.round((80+60*rubble)*q);
+ const nDeb=Math.round((170+90*rubble)*q);
  const debCol=hit.surface==='tree'||env.ground==='forest'?[.16,.11,.07]:dustC.map(v=>v*.55);
  for(let i=0;i<nDeb;i++){
   const d=hemi(),el=lerp(.12,1,Math.pow(R(),.7)),sp=lerp(16,72,Math.pow(R(),1.4))*Math.sqrt(S);
   const h=[d[0],0,d[2]],hl=Math.hypot(h[0],h[2])||1;
   const up=hit.surface==='wall'?[N[0]*.7+d[0]*.5,el,N[2]*.7+d[2]*.5]:[h[0]/hl*(1-el*.6),el+.15,h[2]/hl*(1-el*.6)];
-  const big=R()<.15,sz=big?lerp(.45,1.1,R()):lerp(.08,.4,R());
+  const big=R()<.08,sz=big?lerp(.4,1,R()):R()<.6?lerp(.04,.14,R()):lerp(.14,.35,R());
   st.debris.push({x:C.x,y:C.y,z:C.z,vx:up[0]*sp+vh[0]*6,vy:up[1]*sp,vz:up[2]*sp+vh[2]*6,size:sz,drag:big?.02:lerp(.05,.2,R()),
    rx:R()*6,ry:R()*6,rz:R()*6,spin:[(R()-.5)*14,(R()-.5)*14,(R()-.5)*14],shape:Math.floor(R()*3),
-   col:R()<.6?debCol:(R()<.5?SOOT:[.09,.085,.08]),trail:R()<.3,burn:R()<.32?lerp(15,80,R()):0,heat:1,rest:false,age:0,born:R()*.05});
+   col:R()<.6?debCol:(R()<.5?SOOT:[.09,.085,.08]),trail:sz>.12&&R()<.28,burn:sz>.12&&R()<.22?lerp(15,80,R()):0,heat:1,rest:false,age:0,born:R()*.05});
+  const last=st.debris[st.debris.length-1];if(last.burn)last.trail=true;
  }
  // Sparks: short bright streaks thrown far.
  const nSpark=Math.round(110*q);
@@ -275,10 +282,10 @@ function stepOnce(st,dt){
    else{d.vy=-d.vy*.3;d.vx*=.55;d.vz*=.55;d.spin=d.spin.map(s=>s*.6);}}
   if(env.boxes.length){const n=pushOut(env,d,d.size*.5);if(n){const vn=d.vx*n[0]+d.vy*n[1]+d.vz*n[2];if(vn<0){d.vx-=1.4*vn*n[0];d.vy-=1.4*vn*n[1];d.vz-=1.4*vn*n[2];d.vx*=.6;d.vz*=.6;}}}
   for(const tr of env.trees){const dx=d.x-tr.x,dz=d.z-tr.z,dy=(d.y-tr.cy)/1.4;if(dx*dx+dz*dz+dy*dy<tr.r*tr.r){d.vx*=Math.exp(-4*dt);d.vz*=Math.exp(-4*dt);d.vy*=Math.exp(-2*dt);}}
-  // Smoke trail behind fast pieces.
-  if(d.trail&&d.age<3.5&&sp>8){d.tacc=(d.tacc??0)+dt;if(d.tacc>.11){d.tacc=0;
-   st.parts.push({k:KIND.TRAIL,x:d.x,y:d.y,z:d.z,vx:d.vx*.05,vy:d.vy*.05,vz:d.vz*.05,size:.8+.6*R(),grow:2.5+2*R(),growTau:1.5,life:3+3*R(),age:0,dens:.6,heat:d.heat*.6,cool:.25,cap:0,capTo:0,drag:1.5,buoy:.6,rot:R()*6,spin:(R()-.5),var:Math.floor(R()*16),alb:[.06,.055,.05],albEnd:[.3,.29,.28],albT:7,hug:0,warm:0});}}
+  // Smoke trail behind fast pieces: a history of points drawn as a continuous ribbon.
+  if(d.trail&&d.age<4&&sp>5){d.tacc=(d.tacc??0)+dt;if(d.tacc>.035){d.tacc=0;(d.hist??=[]).push({x:d.x,y:d.y,z:d.z,t:st.t+dt,h:d.heat});if(d.hist.length>90)d.hist.shift();}}
  }
+ for(const d of st.debris)if(d.hist)while(d.hist.length&&st.t-d.hist[0].t>5.5)d.hist.shift();
  for(const s of st.sparks){s.age+=dt;if(s.age<0)continue;const k=.8*dt;s.vx-=s.vx*k;s.vy-=s.vy*k+9.81*dt;s.vz-=s.vz*k;s.x+=s.vx*dt;s.y+=s.vy*dt;s.z+=s.vz*dt;s.heat=Math.max(0,1-s.age/s.life);
   const g=groundAt(s.x,s.z);if(s.y<g){s.y=g;s.vy*=-.25;s.vx*=.4;s.vz*=.4;}}
  if(st.sparks.length&&t>2)st.sparks=st.sparks.filter(s=>s.age<s.life);
