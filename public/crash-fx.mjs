@@ -13,6 +13,7 @@
 // as it cools, so the rising plume and everything after it is the continuous medium.
 import * as THREE from '/vendor/three.module.js';
 import {createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall,tickBlend} from './crash-sim.mjs';
+import {makeDepthCapture,smokeGridAxis} from './crash-render-depth.mjs';
 
 const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
 const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34,MAX_PARTS=3000,MAX_LIGHTS=4;
@@ -140,28 +141,43 @@ void main(){
 const MARCH_VERT=`varying vec3 vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const MARCH_FRAG=`
 uniform sampler2D dens;uniform sampler2D lightVol;uniform highp sampler3D noise3;uniform sampler2D hf;
-uniform vec3 volMin;uniform vec3 volSize;uniform vec3 camPos;uniform vec3 seedOff;uniform float kExt;uniform float steps;uniform float stepLen;uniform float jitterPhase;
+uniform vec3 volMin;uniform vec3 volSize;uniform vec3 seedOff;uniform float kExt;uniform float steps;uniform float stepLen;uniform float jitterPhase;
 uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;uniform vec3 dustColor;
 uniform vec4 fire;uniform vec3 fogColor;uniform float fogDensity;uniform float thermalOn;uniform float thermalAir;uniform float plumeAge;uniform vec3 drift;uniform float fold;
 uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform sampler2D sceneZ;
-uniform vec2 clipPlanes;
+uniform float depthValid;uniform vec4 depthViewport;uniform mat4 depthInverseProjection;
 uniform vec4 facade; // outward normal xz, half width and roof level
 uniform vec3 wallCentre; // xz, half depth
 varying vec3 vWorld;
 ${VOL_GLSL}
 float hgPhase(float c,float g){float g2=g*g;return (1.0-g2)/pow(1.0+g2-2.0*g*c,1.5);}
 void main(){
- vec3 ro=camPos,rd=normalize(vWorld-camPos);
+ vec3 ro=cameraPosition,rd=normalize(vWorld-cameraPosition);
  vec3 inv=1.0/(rd+vec3(1e-7));vec3 ta=(volMin-ro)*inv,tb=(volMin+volSize-ro)*inv;
  vec3 tn=min(ta,tb),tx=max(ta,tb);
  float t0=max(max(tn.x,tn.y),max(tn.z,0.0)),t1=min(min(tx.x,tx.y),tx.z);
  // Stop at the actual visible leaf, windowsill or roof, including when
  // the camera is inside the volume. Direct-to-canvas has no readable depth.
- if(clipPlanes.x>0.){
-  float z=texelFetch(sceneZ,ivec2(gl_FragCoord.xy),0).r;
-  float viewZ=clipPlanes.x*clipPlanes.y/mix(clipPlanes.y,clipPlanes.x,z);
-  t1=min(t1,viewZ/max(.0001,-(mat3(viewMatrix)*rd).z));
- }else for(int i=0;i<${MAX_OCC};i++){
+ ivec2 pixel=ivec2(gl_FragCoord.xy);
+  bool hasDepth=false;
+  if(depthValid>.5){
+   ivec2 extent=textureSize(sceneZ,0);
+   hasDepth=all(greaterThanEqual(pixel,ivec2(0)))&&all(lessThan(pixel,extent));
+   if(hasDepth){
+    // Invert the actual projection, including the oblique reflection near plane
+    // and the walking camera's subpixel jitter.
+    vec2 ndc=(gl_FragCoord.xy-depthViewport.xy)/depthViewport.zw*2.-1.;
+    vec3 viewRay=mat3(viewMatrix)*rd;
+    vec4 nearP=depthInverseProjection*vec4(ndc,-1.,1.);
+    if(abs(nearP.w)>1e-7)t0=max(t0,dot(nearP.xyz/nearP.w,viewRay));
+    float z=texelFetch(sceneZ,pixel,0).r;
+    if(z<1.){
+     vec4 hit=depthInverseProjection*vec4(ndc,z*2.-1.,1.);
+     if(abs(hit.w)>1e-7)t1=min(t1,max(0.,dot(hit.xyz/hit.w,viewRay)));
+    }
+   }
+  }
+  if(!hasDepth)for(int i=0;i<${MAX_OCC};i++){
   vec4 A=occA[i],B=occB[i];if(A.z<=0.0)continue;
   vec2 o=ro.xz-A.xy;vec2 lo=vec2(B.x*o.x-B.y*o.y,B.y*o.x+B.x*o.y),ld=vec2(B.x*rd.x-B.y*rd.z,B.y*rd.x+B.x*rd.z);
   vec3 l0=vec3(lo.x,ro.y,lo.y),l1=vec3(ld.x,rd.y,ld.y),bi=1.0/(l1+vec3(1e-7));
@@ -216,7 +232,10 @@ void main(){
   float breakup=smoothstep(.3,.7,detail);
   float heat=s.g/s.r,dust=s.b/s.r,pale=clamp(s.a/s.r,0.,1.);
   float opacity=mix(.042,1.92,breakup)*smoothstep(.16,.84,s.r*7.+detail*mix(.69,1.78,pale));
-  float d=min(s.r,3.)*opacity*smoothstep(.0,.65,p.y-g);
+  // Fade residual density at the padded physical and warped grid boundaries.
+   vec3 margin=min(min(u,1.-u),min(uvw,1.-uvw))*${GRID}.0;
+   float edge=smoothstep(0.,1.5,min(margin.x,min(margin.y,margin.z)));
+   float d=min(s.r,3.)*opacity*smoothstep(.0,.65,p.y-g)*edge;
   // Thin soot strands transmit sky between them. There is no constant
   // density cut-off which could make an entire fading cloud disappear.
   float sig=d*kExt,a=1.-exp(-sig*dt);
@@ -408,43 +427,37 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const lightU={dens:{value:null},volSize:{value:new THREE.Vector3()},sunDir:light.direction,kExt:{value:K_EXT}};
  const lightMat=new THREE.ShaderMaterial({uniforms:lightU,vertexShader:'void main(){gl_Position=vec4(position.xy*2.0,0.0,1.0);}',fragmentShader:LIGHT_FRAG,depthTest:false,depthWrite:false});
  const lightScene=new THREE.Scene(),lightQuad=new THREE.Mesh(new THREE.PlaneGeometry(1,1),lightMat);lightQuad.frustumCulled=false;lightScene.add(lightQuad);
- // The opaque scene is still bound during the transparent pass. Resolve
- // its D24 depth once before the first volume. Never sample a texture while
- // it is attached to the active framebuffer. No CPU pixel readback.
- const sceneZ={value:null},clipPlanes={value:new THREE.Vector2()};
- let depthCopy=null,depthReady=false;
- function captureDepth(r,scene,camera){
-  if(depthReady)return;
-  depthReady=true;clipPlanes.value.set(0,0);
-  const src=r.getRenderTarget();
-  if(!src?.depthBuffer||src.stencilBuffer||!camera.isPerspectiveCamera)return;
-  const {width:w,height:h}=src,gl=r.getContext();
-  if(!depthCopy){
-   depthCopy=new THREE.WebGLRenderTarget(w,h,{format:THREE.RedFormat,depthTexture:new THREE.DepthTexture(w,h,THREE.UnsignedIntType)});
-   sceneZ.value=depthCopy.depthTexture;
-  }
-  depthCopy.setSize(w,h);
-  const draw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
-  r.setRenderTarget(depthCopy);
-  try{
-   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,draw);
-   gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.DEPTH_BUFFER_BIT,gl.NEAREST);
-  }finally{
-   r.setRenderTarget(src);
-   gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read);
-  }
-  clipPlanes.value.set(camera.near,camera.far);
+ // Copy the depth of the actual pass. Keep separate scratch targets for
+ // the main, reflection and thermal buffers to avoid resize churn.
+ const depthCapture=makeDepthCapture((w,h,type)=>{
+  const z=new THREE.DepthTexture(w,h,type??THREE.UnsignedIntType);
+  z.minFilter=z.magFilter=THREE.NearestFilter;
+  return new THREE.WebGLRenderTarget(w,h,{format:THREE.RedFormat,depthBuffer:true,stencilBuffer:false,depthTexture:z});
+ },{restoreViewport:(r,v)=>r.state.viewport(new THREE.Vector4(...v))});
+ const passCameraPos=new THREE.Vector3();
+ function prepareVolumeDraw(r,_scene,camera,_geo,mat){
+  const snapshot=depthCapture.capture(r,camera),u=mat.uniforms;
+  u.sceneZ.value=snapshot.texture;u.depthValid.value=snapshot.valid?1:0;
+  u.depthViewport.value.fromArray(snapshot.viewport);
+  u.depthInverseProjection.value.copy(camera.projectionMatrix).invert();
+  // Exit faces with shader depth clipping work both inside and outside.
+  // Retain hardware depth fallback when a snapshot cannot be copied.
+  const c=passCameraPos.setFromMatrixPosition(camera.matrixWorld),lo=u.volMin.value,s=u.volSize.value;
+  const inside=c.x>=lo.x&&c.x<=lo.x+s.x&&c.y>=lo.y&&c.y<=lo.y+s.y&&c.z>=lo.z&&c.z<=lo.z+s.z;
+  const back=snapshot.valid||inside,side=back?THREE.BackSide:THREE.FrontSide;
+  if(mat.side!==side){mat.side=side;mat.needsUpdate=true;}
+  mat.depthTest=!back;mat.uniformsNeedUpdate=true;
  }
  const boxGeo=new THREE.BoxGeometry(1,1,1);
  function makeVolume(){
   const densRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts),lightRT=new THREE.WebGLRenderTarget(ATLAS,ATLAS,rtOpts);
   const hfData=new Uint16Array(HF*HF),hfTex=new THREE.DataTexture(hfData,HF,HF,THREE.RedFormat,THREE.HalfFloatType);hfTex.minFilter=hfTex.magFilter=THREE.LinearFilter;hfTex.needsUpdate=true;
   const u={dens:{value:densRT.texture},lightVol:{value:lightRT.texture},noise3,hf:{value:hfTex},volMin:{value:new THREE.Vector3()},volSize:{value:new THREE.Vector3(1,1,1)},
-   camPos,plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},stepLen:{value:1},jitterPhase,...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
+   plumeAge:{value:0},drift:{value:new THREE.Vector3()},fold:{value:1},seedOff:{value:new THREE.Vector3()},kExt:{value:K_EXT},steps:{value:56},stepLen:{value:1},jitterPhase,...sunU,dustColor:{value:new THREE.Color()},fire:{value:new THREE.Vector4()},
    fogColor,fogDensity,thermalOn,thermalAir,occA:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},occB:{value:Array.from({length:MAX_OCC},()=>new THREE.Vector4())},
-   sceneZ,clipPlanes,facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
-  const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul});
-  const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.onBeforeRender=captureDepth;mesh.visible=false;scene.add(mesh);
+   sceneZ:{value:null},depthValid:{value:0},depthViewport:{value:new THREE.Vector4()},depthInverseProjection:{value:new THREE.Matrix4()},facade:{value:new THREE.Vector4()},wallCentre:{value:new THREE.Vector3()}};
+  const mat=new THREE.ShaderMaterial({uniforms:u,vertexShader:MARCH_VERT,fragmentShader:MARCH_FRAG,...premul,side:THREE.BackSide,depthTest:false});
+  const mesh=new THREE.Mesh(boxGeo,mat);mesh.frustumCulled=false;mesh.renderOrder=30;mesh.name='crash-volume';mesh.onBeforeRender=prepareVolumeDraw;mesh.visible=false;scene.add(mesh);
   return {densRT,lightRT,hfData,hfTex,u,mat,mesh,vs:null,min:new THREE.Vector3(),size:new THREE.Vector3(),owner:null,count:0};
  }
  const volumes=[];
@@ -552,7 +565,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   bounds.makeEmpty();
   const lo=bounds.min,hi=bounds.max;
   for(const p of parts){
-   const r=p.size*.62+fold*2.8,x=ex(p,st),y=ey(p,st),z=ez(p,st);
+   const r=es(p,st)*.62+fold*4.2,x=ex(p,st),y=ey(p,st),z=ez(p,st);
    lo.x=Math.min(lo.x,x-r);lo.y=Math.min(lo.y,y-r);lo.z=Math.min(lo.z,z-r);
    hi.x=Math.max(hi.x,x+r);hi.y=Math.max(hi.y,y+r);hi.z=Math.max(hi.z,z+r);
   }
@@ -573,12 +586,8 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   // origin snapped to whole voxels. Re-sampling the splats on a sliding grid every frame shimmers.
   vol.vox??={owner:null,x:0,y:0,z:0};if(vol.vox.owner!==ev||vol.vox.plume!==plume){vol.vox={owner:ev,plume,x:0,y:0,z:0};}
   for(const axis of ['x','y','z']){
-   const need=Math.max(16,(hi[axis]-lo[axis])*1.035)/(GRID-2);
-   let vs=vol.vox[axis];
-   if(!vs||need>vs||need<vs*.55)vs=vol.vox[axis]=2**(Math.ceil(Math.log2(need)*4)/4)*(need>vs?1.12:1);
-   const centre=(lo[axis]+hi[axis])*.5;
-   vol.min[axis]=Math.floor((centre-vs*GRID/2)/vs)*vs;
-   vol.size[axis]=vs*GRID;
+   const grid=smokeGridAxis(lo[axis],hi[axis],vol.vox[axis],GRID);
+    vol.vox[axis]=grid.voxel;vol.min[axis]=grid.min;vol.size[axis]=grid.size;
   }
   let n=0;
   for(const p of parts){
@@ -683,8 +692,8 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  function update(camera,nowMs=performance.now()){
   camera.updateMatrixWorld();const e=camera.matrixWorld.elements;
   fwd.set(-e[8],-e[9],-e[10]).normalize();camRight.value.set(e[0],e[1],e[2]).normalize();camUp.value.set(e[4],e[5],e[6]).normalize();camPos.value.copy(camera.position);
-  depthReady=false;
-  if(!events.size&&depthCopy){depthCopy.dispose();depthCopy=null;sceneZ.value=null;}
+  depthCapture.reset();
+  if(!events.size)depthCapture.dispose();
   time.value=nowMs/1000;if(walk)jitterPhase.value=(++frameNo*.6180339887)%1;
   const fog=scene.fog;if(fog){fogColor.value.copy(fog.color);fogDensity.value=fog.density??0;}
   const thermal=thermalOn.value>.5;
@@ -727,9 +736,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    // layers on alternate frames. Keep the ground haze in front from below.
    const above=cam.y>st.cap.y;
    vol.mesh.renderOrder=30+((g===0)===above ? .25 : 0);
-   // Inside the volume only the back faces are visible.
-   const m=.6,inside=cam.x>vol.min.x-m&&cam.x<vol.min.x+vol.size.x+m&&cam.y>vol.min.y-m&&cam.y<vol.min.y+vol.size.y+m&&cam.z>vol.min.z-m&&cam.z<vol.min.z+vol.size.z+m;
-   const side=inside?THREE.BackSide:THREE.FrontSide;if(vol.mat.side!==side){vol.mat.side=side;vol.mat.depthTest=!inside;vol.mat.needsUpdate=true;}
+   // Face and depth policy are chosen at draw time for the actual camera.
    const d=Math.hypot(vol.mesh.position.x-cam.x,vol.mesh.position.y-cam.y,vol.mesh.position.z-cam.z);
    // Step: about diagonal/steps, quantised to quarter octaves with hysteresis (changes rarely).
    const want=Math.max(.35,Math.hypot(vol.size.x,vol.size.y,vol.size.z)/(d>2500?28:d>900?48:84)*1.05);

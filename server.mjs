@@ -121,6 +121,7 @@ routes['/kit-footprints.mjs']=['public/kit-footprints.mjs','text/javascript; cha
 routes['/walk-output.mjs']=['public/walk-output.mjs','text/javascript; charset=utf-8'];
 routes['/walk-sky.mjs']=['public/walk-sky.mjs','text/javascript; charset=utf-8'];
 routes['/crash-fx.mjs']=['public/crash-fx.mjs','text/javascript; charset=utf-8'];
+routes['/crash-render-depth.mjs']=['public/crash-render-depth.mjs','text/javascript; charset=utf-8'];
 routes['/crash-sim.mjs']=['public/crash-sim.mjs','text/javascript; charset=utf-8'];
 // --visit: the first-person walk opens at / (the flight menu moves to /fly). Both run in the same
 // authoritative world: walkers and aircraft see each other.
