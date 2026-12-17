@@ -11,7 +11,7 @@ export function teamAnchor(candidate,contains,elevation){
  }
  return {x:candidate.x,y,z:candidate.z};
 }
-export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()=>null,liveAnchor=()=>null,member=()=>null,chooseHost=n=>Math.floor(Math.random()*n)}){
+export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,makeMissionKey,selectPoint=()=>null,liveAnchor=()=>null,member=()=>null,chooseHost=n=>Math.floor(Math.random()*n)}){
  let records=load();if(!Array.isArray(records))throw Error('Invalid saved teams');
  // Membership and following preference are durable. A custom point is a draft
  // for one takeoff, and the last shared origin applies to this server run only.
@@ -42,12 +42,15 @@ export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()
  }
  function commit(next){save(next);records=next;}
  function get(id){return info(find(id),id);}
+ const missionScope=t=>'team:'+(t.missionKey??t.code);
+ function missionIdentity(id){const t=find(id);return t?{scope:missionScope(t),host:leader(t)===id}:null;}
+ function missionRooms(){return records.map(t=>({scope:missionScope(t),members:t.members.filter(Boolean).map(id=>({id,planned:preview(t,id)}))}));}
  function create(id){
   if(find(id))fail('请先退出当前队伍',409);
   if(records.length>=MAX_TEAMS)fail('队伍数量已达上限',429);
   let code;for(let i=0;i<16;i++){const c=makeCode();if(/^[A-Z0-9]{8}$/.test(c)&&!records.some(t=>t.code===c)){code=c;break;}}
   if(!code)fail('无法生成邀请码，请重试',503);
-  const team={code,leader:id,members:[id,null,null,null],follow:[]};
+  const team={code,missionKey:makeMissionKey?.()??code,leader:id,members:[id,null,null,null],follow:[]};
   commit([...records,team]);return info(team,id);
  }
  function join(id,code){
@@ -119,6 +122,6 @@ export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()
   if(f.host&&f.shared)lastStarts.set(t.code,f.shared);
  }
  return {get,has:id=>!!find(id),peers:id=>find(id)?.members.filter(p=>p&&p!==id)??[],
-  members:()=>records.flatMap(t=>t.members.filter(Boolean)),
+  members:()=>records.flatMap(t=>t.members.filter(Boolean)),missionIdentity,missionRooms,
   hostChange:id=>hostChange(find(id)),disconnect,create,join,leave,select,flight,launched};
 }

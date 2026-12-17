@@ -2,6 +2,11 @@
   "nearbyCount": 4,
   "maxActive": 64,
   "refreshSeconds": 12,
-  "lifetimeMinutes": 24,
-  "orphanSeconds": 90
+  "inactiveHours": 6,
+  "pointsByBand": [
+    100,
+    150,
+    225,
+    325
+  ]
 }

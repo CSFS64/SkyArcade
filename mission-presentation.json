@@ -19,6 +19,12 @@
     "expired": "{distance} · 已过期",
     "completed": "已完成",
     "completedBy": "已完成 · {winner}",
-    "coordinates": "X {x} · Z {z}"
+    "coordinates": "X {x} · Z {z}",
+    "waitingStations": "等待队员确定地面站。",
+    "noCommon": "暂没有符合当前地面站范围的新任务。",
+    "retained": "距地面站 {distance} · 保留至完成",
+    "unassigned": "这项任务尚未分配给你",
+    "neutralScore": "—",
+    "crewProgress": "队伍进度 {done}/{total}"
   }
 }

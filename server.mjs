@@ -64,20 +64,10 @@ const legacy=db.prepare('SELECT seed,version FROM world WHERE id=1').get();
 const world={...pack,seed:pack.generator==='legacy-island-v1'?legacy.seed:pack.seed};
 world.revision=createHash('sha256').update(JSON.stringify(world)).digest('hex');
 const accounts=makeAccounts(db),MISSION_PILOT_TTL=15_000;
-function missionPilot(id,now=performance.now()){
- if(!id)return null;
- const f=flights.get(id);
- if(!f||f.ended||f.initializing||f.held||!f.state||!f.checkinOrigin||now-f.contact>MISSION_PILOT_TTL)return {id};
- return {id,x:f.state.x,z:f.state.z,origin:f.checkinOrigin,flightId:f.checkinFlightId};
-}
 function missionRules(){
  try{return JSON.parse(readFileSync(resolve(process.env.SKY_MISSIONS_CONFIG||resolve(root,'mission-rules.json')),'utf8'));}
  catch(e){if(e.code!=='ENOENT')console.warn('Scenic check-ins: '+e.message);return undefined;}
 }
-const missions=makeMissions({db,world,accounts,rules:missionRules(),elevation:(x,z)=>elevation(world,x,z),readPilots(){
- const now=performance.now();return [...flights.keys()].map(id=>missionPilot(id,now)).filter(p=>p.origin);
-}});
-missions.tick();const missionTimer=setInterval(()=>{try{missions.tick();}catch(e){console.warn('Mission rotation:',e.message);}},1000);missionTimer.unref();
 // Spawn mode (--spawn=random|saved|largest|town|village|x,z, default random): see dev-spawn.mjs.
 const spawnMode=spawnSpec()||'random',randomMode=spawnMode==='random';
 const devSpawn=findSpawn(world,spawnMode),spawnPoint=devSpawn||world.spawn;
@@ -95,6 +85,7 @@ const teams=makeFlightTeams({
  load:()=>JSON.parse(readTeams.get(world.revision)?.records??'[]'),
  save:records=>writeTeams.run(world.revision,JSON.stringify(records)),
  makeCode:()=>randomBytes(4).toString('hex').toUpperCase(),
+ makeMissionKey:()=>randomBytes(12).toString('hex'),
  liveAnchor:(id,code)=>{
   const s=activeTeamFlight(id)?.teamStart;
   if(s?.code!==code)return null;
@@ -114,6 +105,39 @@ const teams=makeFlightTeams({
 });
 // Ground station of each player's current flight: the ground point below where it spawned.
 const stations=new Map(),stationAt=s=>({x:s.x,z:s.z,y:elevation(world,s.x,s.z)});
+const missionOnline=new Map(),missionScope=id=>teams.missionIdentity(id)?.scope??'pilot:'+id;
+function missionFlight(id,scope,stamp){
+ const f=flights.get(id);
+ return f?.missionScope===scope&&!f.ended&&!f.initializing&&!f.held&&f.state&&stamp-f.contact<=MISSION_PILOT_TTL?f:null;
+}
+function missionViewer(id,stamp=performance.now()){
+ if(!id)return null;
+ const scope=missionScope(id);
+ return {id,scope,flightId:missionFlight(id,scope,stamp)?.checkinFlightId??null};
+}
+function readMissionBoards(){
+ const stamp=performance.now(),groups=[],assigned=new Set();
+ for(const [id,seen] of missionOnline)if(stamp-seen>45_000)missionOnline.delete(id);
+ for(const room of teams.missionRooms()){
+  let active=false,online=false;
+  const members=room.members.map(({id,planned})=>{
+   assigned.add(id);const f=missionFlight(id,room.scope,stamp);
+   active||=!!f;online||=!!f||missionOnline.has(id);
+   // A planned ground station is only a fallback while that member is not flying.
+   // Never use a player's aircraft pose as a board origin.
+   return {id,station:f?stations.get(id):planned??missions.stationFor(room.scope,id)};
+  });
+  groups.push({scope:room.scope,members,active,online});
+ }
+ for(const id of new Set([...flights.keys(),...missionOnline.keys()])){
+  if(assigned.has(id))continue;
+  const scope='pilot:'+id,f=missionFlight(id,scope,stamp),online=!!f||missionOnline.has(id);
+  if(online)groups.push({scope,members:[{id,station:f?stations.get(id):missions.stationFor(scope,id)}],active:!!f,online});
+ }
+ return groups;
+}
+const missions=makeMissions({db,world,accounts,rules:missionRules(),elevation:(x,z)=>elevation(world,x,z),readBoards:readMissionBoards});
+missions.tick();const missionTimer=setInterval(()=>{try{missions.tick();}catch(e){console.warn('Mission rotation:',e.message);}},1000);missionTimer.unref();
 console.log('Spawn mode: '+spawnMode);
 if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').run(devSpawn.x,devSpawn.y,devSpawn.z);console.log(`Test spawn: ${devSpawn.label} -> x=${devSpawn.x.toFixed(0)} z=${devSpawn.z.toFixed(0)}`);}
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
@@ -146,9 +170,11 @@ const missionPresentationPath=resolve(process.env.SKY_MISSION_PRESENTATION||reso
 const missionBoardCopy={
  title:'任务',count:'{count} 个',checkin:'航点 {radius} 米内、离地 {minAgl}–{maxAgl} 米可打卡。',
  pair:'配对游戏后可查看任务。',waiting:'起飞后可查看任务。',refreshing:'暂无可用任务。',
+ waitingStations:'等待队员确定地面站。',noCommon:'暂没有符合当前地面站范围的新任务。',
  outside:'请先朝本次起飞区域返回。',unavailable:'暂时无法读取任务。',
  waypoint:'航点 {slot} · {points} 分',meters:'{distance} 米',kilometers:'{distance} 公里',
  remaining:'{distance} · 剩 {minutes} 分钟',expired:'{distance} · 已过期',
+ retained:'距地面站 {distance} · 保留至完成',unassigned:'这项任务尚未分配给你',neutralScore:'—',crewProgress:'队伍进度 {done}/{total}',
  completed:'已完成',completedBy:'已完成 · {winner}',coordinates:'X {x} · Z {z}',
 };
 function missionPresentation(){
@@ -268,7 +294,7 @@ function tickFlights(){
     }
     endFlight(id,entry,gameEndMessage[reason],reason);return}
    entry.state=v;entry.weather=weather;recordTrail(entry.trail,v,performance.now());storePose(entry.player,v);
-   try{if(now-entry.contact<=MISSION_PILOT_TTL)missions.observe(id,v);}catch(e){console.warn('Mission settlement:',e.message);}
+   try{if(now-entry.contact<=MISSION_PILOT_TTL)missions.observe(entry.missionScope,id,v);}catch(e){console.warn('Mission settlement:',e.message);}
   }).catch(e=>{if(!stopping)endFlight(id,entry,e.message)}).finally(()=>{entry.busy=false});
  }
 }
@@ -311,7 +337,7 @@ const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
 const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
 const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
-const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionPilot(id)),readMissionPresentation:missionPresentation,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
+const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
  return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
   watchable:watchFleet(id).map(({id})=>id)};
 }});
@@ -376,7 +402,7 @@ const server=createServer(async(req,res)=>{try{
   else if(now-old.at>=100)Object.assign(old,{x:b.x,y,z:b.z,yaw,speed,at:now});
   return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id),weather:currentWeather(),...crashes.since(b.crashSeq)});
  }
- if(req.method==='GET'&&path==='/api/missions'){const p=lookup.get(bearer(req)),pilot=missionPilot(p?.id);return json(res,200,{round:missions.snapshot(pilot),refresh:missions.refreshFor(pilot),presentation:missionPresentation()});}
+ if(req.method==='GET'&&path==='/api/missions'){const p=lookup.get(bearer(req)),viewer=missionViewer(p?.id);if(p)missionOnline.set(p.id,performance.now());return json(res,200,{round:missions.snapshot(viewer),refresh:missions.refreshFor(viewer),presentation:missionPresentation()});}
  if(req.method==='GET'&&path==='/api/leaderboard'){const p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));return json(res,200,missions.leaderboard(p?.id));}
  if(req.method==='GET'&&path==='/api/account'){const p=lookup.get(bearer(req));if(!p)return invalidSession(res,bearer(req));return json(res,200,{account:accounts.get(p.id),player:publicPlayer(p)});}
  if(req.method==='POST'&&(path==='/api/account/register'||path==='/api/account/login')){
@@ -444,7 +470,11 @@ const server=createServer(async(req,res)=>{try{
   try{
    if(b.action==='create')return json(res,200,{team:teams.create(p.id)});
    if(b.action==='join')return json(res,200,{team:teams.join(p.id,b.code)});
-   if(b.action==='leave'){const team=teams.leave(p.id);presence.forget(p.id);watchIntents.delete(p.id);return json(res,200,{team});}
+   if(b.action==='leave'){
+    const before=teams.missionIdentity(p.id),team=teams.leave(p.id);
+    if(before)try{missions.leave(before.scope,p.id,before.host);}catch(e){console.warn('Mission board leave:',e.message);}
+    presence.forget(p.id);watchIntents.delete(p.id);return json(res,200,{team});
+   }
    if(b.action==='spawn')return json(res,200,{team:teams.select(p.id,b.mode,b.x,b.z)});
    return json(res,400,{error:'未知队伍操作'});
   }catch(e){return json(res,e.status||500,{error:e.status?e.message:'队伍保存失败'});}
@@ -476,9 +506,9 @@ const server=createServer(async(req,res)=>{try{
    try{
     const reset=b.reset||!contains(world,p.x,p.z),teamStart=mode==='team'?teams.flight(p.id):null;
     const s=teamStart?.start??(reset||randomMode?nextSpawn():p),{x,z}=s;
-    entry.teamStart=teamStart;entry.checkinOrigin={x,z};entry.osd=normalizeHudShare(b.osd);watchIntents.delete(p.id);stations.set(p.id,stationAt(s));
+    entry.teamStart=teamStart;entry.missionScope=missionScope(p.id);entry.osd=normalizeHudShare(b.osd);watchIntents.delete(p.id);stations.set(p.id,stationAt(s));
     const y=Math.max(s.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;if(!entry.held)teams.launched(p.id,teamStart);groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,{state:v,station:stations.get(p.id),team:teams.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;try{missions.rememberStation(entry.missionScope,p.id,stations.get(p.id));}catch(e){console.warn('Mission ground station:',e.message);}if(!entry.held)teams.launched(p.id,teamStart);groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,{state:v,station:stations.get(p.id),team:teams.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(isCrash(entry?.endReason)&&entry.state?{lastState:entry.state,contact:entry.contactKind}: {})});

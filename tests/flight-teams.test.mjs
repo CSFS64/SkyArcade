@@ -50,3 +50,13 @@ test('failed persistence does not change membership',()=>{
  const r=makeFlightTeams({makeCode:()=> 'AABBCCDD',save:()=>{throw Error('disk');}});
  assert.throws(()=>r.create('a'),/disk/);assert.equal(r.get('a'),null);
 });
+test('mission identity survives a host handoff and preserves independent planned stations',()=>{
+ const h=harness(),r=h.open(),t=r.create('a');r.join('b',t.code);r.join('c',t.code);
+ r.select('a','manual',100,200);r.select('b','manual',4100,300);r.select('c','manual',6500,700);
+ const before=r.missionIdentity('a').scope;
+ assert.deepEqual(r.missionRooms()[0].members.map(m=>m.planned.x),[100,4100,6500]);
+ r.disconnect(['a']);
+ assert.equal(r.missionIdentity('b').scope,before);assert.equal(r.missionIdentity('c').scope,before);
+ assert.deepEqual(r.missionRooms()[0].members.map(m=>m.planned.x),[4100,6500]);
+ const reopened=h.open();assert.equal(reopened.missionIdentity('b').scope,before);
+});

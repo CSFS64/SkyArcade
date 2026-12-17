@@ -2,21 +2,25 @@
 Run npm start, then open localhost:5180 and localhost:5181. Register or log in at the flight menu; existing idle guest data can be upgraded by registration. Guests can fly but cannot score. Registered display names are fixed to usernames. Passwords use salted scrypt, and login/register are rate limited. Login rotates the game token and ends any prior flight for the same account. Logout is available on the saved-account page and flight preparation/pause menu. It revokes the game session and ground station grants, stops the current flight, and preserves the account and score. No email/password recovery is included. Use HTTPS before public deployment.
 ## Nearby scenic check-ins
 
-The server selects existing fictional buildings as map landmarks for ordinary waypoints near active flights. One building can host only one live check-in; if there aren't enough suitable buildings, the board shows fewer rather than adding empty-ground points. Your flight still only has to pass through the usual airborne check-in area, not contact the building. Newly placed waypoints use the 2–3, 4–8, 9–13, and over 13–16 km bands; the board tries to offer a mix and serves pilots with fewer nearby choices first. A game-only 16 km radius from this flight's starting point avoids placing markers far beyond the same trip. This allocation doesn't read or change the radio/graphics model. If a distance band is unavailable at a map edge, the scheduler uses another band; it doesn't create distant fillers. An empty server doesn't seed new waypoints.
+The server selects existing fictional buildings as map landmarks. There is never more than one live check-in at a building; the marker is just a recognizable map position. Passing through the existing airborne check-in area is sufficient: 60 m horizontally and 20–250 m above the waypoint ground. No contact is needed. The server evaluates its own game position. These settings do not read or modify simulated communications.
 
-Shared waypoints replenish independently. Pair the Ground Station with the game, then open **任务** after takeoff. It shows the closest options, straight-line distance, time remaining, and clickable coordinates. Difficulty is not shown. Check in within 60 m horizontally at 20–250 m above the waypoint ground. The server checks its own flight poses. The first registered player to check in gets 100 points; guests can view and fly the route without scoring. Check-ins and scores persist in SQLite, and old scores are retained. When upgrading from free-floating waypoints, unclaimed older points are retired rather than shown alongside building waypoints. Rankings still sort by score and username.
+New destinations and points are based on **ground-station** distance, not current aircraft position. An active member uses their own station for the current flight. An idle teammate's selected start becomes their planned station; if none is planned, the last saved station in the same room is used. A squad's new waypoints must fit a distance band for each member's station. If a teammate hasn't selected a station or the joint area has no suitable buildings, fewer or no new tasks are issued rather than taking out existing tasks. The scorer keeps each person's distance and awarded value from assignment; moving, taking off again, or a host change does not reprice a task. Point values default to **100, 150, 225 and 325** for 2–3, 4–8, 9–13 and over 13–16 km, respectively. The group keeps identical markers; payoff can differ when its members have different station distances. A guest can check in but does not score.
 
-Edit `mission-rules.json` and restart the server after changes. Set `SKY_MISSIONS_CONFIG` to use a separate local file instead of editing the tracked example.
+Boards belong to a player or a persistent team, not to an aircraft or to its current host. Check-in is per pilot: one teammate checking in doesn't remove the marker from the others. On a team board, completing it once for every eligible member closes it. The board is written to SQLite and there is no flight-time deadline. Polling and the routine refresh only fill vacancies. Leaving a team explicitly releases your participation, and disbanding closes its board. An unexpectedly absent player who rejoins the same surviving team within ten minutes can resume unfinished assignments for that team. The board keeps eligible tasks while anybody is active; by default an inactive board is reclaimed after six hours. Existing leaderboard totals are carried over; older global tasks had no player or team ownership and will not be imported into the new boards.
+
+Pair the Ground Station with the game, then open **任务**. It shows the assigned ground-station distance, your fixed points, group progress, and clickable coordinates. Difficulty names aren't shown. Rankings still sort by score and username.
+
+Edit `mission-rules.json` and restart after changes, or set `SKY_MISSIONS_CONFIG` to use a separate local file.
 
 | Setting | Default | Accepted range |
 | --- | ---: | ---: |
 | `nearbyCount` | 4 | 1–8 |
 | `maxActive` | 64 | 1–256 (at least `nearbyCount`) |
 | `refreshSeconds` | 12 | 5–120 |
-| `lifetimeMinutes` | 24 | 8–90 |
-| `orphanSeconds` | 90 | 30–600 |
+| `inactiveHours` | 6 | 1–168 |
+| `pointsByBand` | `[100,150,225,325]` | Four strictly increasing positive integers, each at most 10000 |
 
-`nearbyCount` is a display limit and replenishment goal, not a guarantee on a full board. The server retires waypoints that have been outside all active players' reachable areas for `orphanSeconds` while the server is occupied; recent locations are avoided on replenishment. The standalone map continues to show its existing fictional settlement names; neither the labels nor the mission icons change.
+The server won't evict incomplete tasks to make space if the global cap is reached. The old `lifetimeMinutes` and `orphanSeconds` settings no longer retire tasks midflight.
 
 ## Task wording
 
