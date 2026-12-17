@@ -67,7 +67,7 @@ missions.tick();const missionTimer=setInterval(()=>{try{missions.tick();}catch(e
 const spawnMode=spawnSpec()||'random',randomMode=spawnMode==='random';
 const devSpawn=findSpawn(world,spawnMode),spawnPoint=devSpawn||world.spawn;
 const nextSpawn=()=>randomMode?randomSpawn(world):spawnPoint;
-// Team anchors and slots survive host restart and are isolated by map revision.
+// Membership and following preferences are stored per map revision.
 db.exec('CREATE TABLE IF NOT EXISTS flight_teams(world_revision TEXT PRIMARY KEY, records TEXT NOT NULL)');
 const activeTeamFlight=id=>{
  const entry=flights.get(id);return entry&&!entry.ended&&performance.now()-entry.contact<=timeout?entry:null;
@@ -78,11 +78,10 @@ const teams=makeFlightTeams({
  load:()=>JSON.parse(readTeams.get(world.revision)?.records??'[]'),
  save:records=>writeTeams.run(world.revision,JSON.stringify(records)),
  makeCode:()=>randomBytes(4).toString('hex').toUpperCase(),
- chooseSolo:nextSpawn,
  liveAnchor:(id,code)=>{const f=activeTeamFlight(id);return f?.teamStart?.code===code?f.teamStart.shared:null;},
  member:id=>{
   const row=playerById.get(id),f=activeTeamFlight(id),s=f?.state;
-  return {name:row?.name,current:s&&!f.held?{x:s.x,z:s.z}:null};
+  return {name:row?.name,current:s&&!f.initializing&&!f.held?{x:s.x,z:s.z}:null};
  },
  selectPoint:({x,z},host)=>{
   if(!contains(world,x,z))return null;
@@ -90,7 +89,6 @@ const teams=makeFlightTeams({
   const p={x,y:Math.max(350,h+100),z};
   return host?teamAnchor(p,(x,z)=>contains(world,x,z),(x,z)=>elevation(world,x,z)):p;
  },
- chooseAnchor:()=>{for(let i=0;i<12;i++){const a=teamAnchor(nextSpawn(),(x,z)=>contains(world,x,z),(x,z)=>elevation(world,x,z));if(a)return a;}return teamAnchor(world.spawn,(x,z)=>contains(world,x,z),(x,z)=>elevation(world,x,z));}
 });
 // Ground station of each player's current flight: the ground point below where it spawned.
 const stations=new Map(),stationAt=s=>({x:s.x,z:s.z,y:elevation(world,s.x,s.z)});
@@ -249,13 +247,35 @@ const ambientTimer=setInterval(()=>{
   ambient.advance(players,now);
  }catch(e){console.warn('Ambient scenery:',e.message);}
 },AMBIENT_TICK_MS);ambientTimer.unref();
+// Ground-station requests relay only a read-only spectator selection.
+const watchIntents=new Map();
+function watchFleet(viewer){
+ if(activeTeamFlight(viewer))return [];
+ return teams.peers(viewer).flatMap(id=>{
+  const f=activeTeamFlight(id);
+  return f?.state&&!f.held&&!f.initializing?[{id,f}]:[];
+ });
+}
+function readWatchIntent(id){
+ const w=watchIntents.get(id);
+ if(!w||w.until<Date.now()||!teams.has(id)){watchIntents.delete(id);return null;}
+ return {key:w.key,pilot:w.pilot};
+}
+function queueWatch(id,pilot){
+ if(typeof pilot!=='string'||!watchFleet(id).some(p=>p.id===pilot))return false;
+ const now=Date.now();
+ for(const [key,w] of watchIntents)if(w.until<now)watchIntents.delete(key);
+ if(watchIntents.size>=512&&!watchIntents.has(id))return false;
+ watchIntents.set(id,{pilot,key:randomBytes(8).toString('hex'),until:now+60000});return true;
+}
 // Custom game ports (e.g. tests) opt in explicitly with SKY_GROUND_PORT.
 const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
 const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
 const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
-const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:()=>missions.snapshot(),readSites:()=>missions.sites,readFlight(id,query){
- return groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)});
+const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:()=>missions.snapshot(),readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
+ return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
+  watchable:watchFleet(id).map(({id})=>id)};
 }});
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
@@ -330,7 +350,7 @@ const server=createServer(async(req,res)=>{try{
    }
    p=rotateAccountSession(p.id,path.endsWith('/login')?'replaced':'upgraded');
    if(!p)return invalidSession(res,'');
-   stopPlayer(p.id);groundStation.leaveBrowser(req,res,p.id);
+   stopPlayer(p.id);watchIntents.delete(p.id);groundStation.leaveBrowser(req,res,p.id);
    const token=p.token;
    groundStation.bindBrowser(req,res,p.id);return json(res,200,{token,account:accounts.get(p.id),player:publicPlayer(p)});
   }catch(e){return json(res,e.status||400,{error:e.message});}
@@ -339,7 +359,7 @@ const server=createServer(async(req,res)=>{try{
   const supplied=bearer(req),old=lookup.get(supplied);if(!old)return invalidSession(res,supplied);
   const account=accounts.get(old.id);if(!account)return json(res,403,{error:'请先登录账号。'});
   const p=rotateAccountSession(old.id,'replaced',supplied);if(!p)return invalidSession(res,supplied);
-  stopPlayer(p.id);groundStation.leaveBrowser(req,res,p.id);groundStation.bindBrowser(req,res,p.id);
+  stopPlayer(p.id);watchIntents.delete(p.id);groundStation.leaveBrowser(req,res,p.id);groundStation.bindBrowser(req,res,p.id);
   return json(res,200,{token:p.token,account,player:publicPlayer(p)});
  }
  if(req.method==='POST'&&path==='/api/account/logout'){
@@ -347,16 +367,29 @@ const server=createServer(async(req,res)=>{try{
   if(!rotateAccountSession(p.id,'logout',supplied))return invalidSession(res,supplied);
   stopPlayer(p.id);groundStation.leaveBrowser(req,res,p.id);return json(res,200,{ok:true});
  }
+ if(req.method==='GET'&&path==='/api/team/spectate'){
+  const p=lookup.get(bearer(req));if(!p)return invalidSession(res,bearer(req));
+  const params=new URL(req.url,'http://local').searchParams;
+  const requested=params.get('pilot'),fleet=watchFleet(p.id),intent=readWatchIntent(p.id);
+  const target=fleet.find(item=>item.id===requested)??fleet[0];
+  if(!target)return json(res,200,{pilot:null,watchIntent:intent});
+  const f=target.f,v=f.state;
+  const pose=Object.fromEntries(['x','y','z','qx','qy','qz','qw'].map(key=>[key,v[key]]));
+  const seq=Number(params.get('ambientSeq')??-1);
+  return json(res,200,{pilot:{id:target.id,name:f.player.name,pose},watchIntent:intent,
+   peers:active(),walkers:walkersPublic(),weather:f.weather,
+   ambient:ambient.snapshot(v.x,v.z,Number.isSafeInteger(seq)?seq:-1)});
+ }
  if(path==='/api/team'&&['GET','POST'].includes(req.method)){
   const supplied=bearer(req);let p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
-  if(req.method==='GET')return json(res,200,{team:teams.get(p.id)});
+  if(req.method==='GET')return json(res,200,{team:teams.get(p.id),watchIntent:readWatchIntent(p.id)});
   const b=await readBody(req);p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
   const flight=flights.get(p.id);
   if(flight&&!flight.ended)return json(res,409,{error:'飞行中不能更换队伍'});
   try{
    if(b.action==='create')return json(res,200,{team:teams.create(p.id)});
    if(b.action==='join')return json(res,200,{team:teams.join(p.id,b.code)});
-   if(b.action==='leave')return json(res,200,{team:teams.leave(p.id)});
+   if(b.action==='leave'){const team=teams.leave(p.id);watchIntents.delete(p.id);return json(res,200,{team});}
    if(b.action==='spawn')return json(res,200,{team:teams.select(p.id,b.mode,b.x,b.z)});
    return json(res,400,{error:'未知队伍操作'});
   }catch(e){return json(res,e.status||500,{error:e.status?e.message:'队伍保存失败'});}
@@ -365,28 +398,36 @@ const server=createServer(async(req,res)=>{try{
   const b=await readBody(req);let p=typeof b.token==='string'?lookup.get(b.token):null;
   if(!p){if(b.token)return invalidSession(res,b.token);p=newPlayer(String(b.name||'Pilot').trim().slice(0,24)||'Pilot');}
   // Identity preparation must not publish a phantom aircraft or choose a spawn.
-  if(b.prepare===true)return json(res,200,{token:p.token,player:publicPlayer(p),team:teams.get(p.id)});
-  if(randomMode&&!flights.has(p.id)&&!teams.get(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
+  if(b.prepare===true){groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),team:teams.get(p.id)});}
+  if(randomMode&&!flights.has(p.id)&&!teams.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
   mark(p);groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather(),...crashes.since(-1)});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
   const supplied=bearer(req);let p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
   const b=await readBody(req),now=performance.now();p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
+  if(path==='/api/civilian/exit'){
+   stopPlayer(p.id);
+   return json(res,200,{team:teams.get(p.id)});
+  }
   if(path==='/api/civilian/begin'){
-   if(flights.get(p.id)?.initializing)return json(res,409,{error:'flight starting'});
+   if(activeTeamFlight(p.id))return json(res,409,{error:'已有进行中的飞行。'});
+   const mode=b.mode??'solo';
+   if(mode!=='solo'&&mode!=='team')return json(res,400,{error:'无效的起飞方式。'});
+   if(mode==='team'&&!teams.has(p.id))return json(res,409,{error:'队伍已解散或你已离队。'});
+   if(mode==='solo'&&teams.has(p.id))return json(res,409,{error:'请先退出队伍，或在队伍内起飞。'});
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
    const entry={trail:newTrail(randomBytes(12).toString('hex')),busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{
-    const reset=b.reset||!contains(world,p.x,p.z),teamStart=teams.flight(p.id);
-    const s=teamStart?.start??(reset?nextSpawn():p),{x,z}=s;
-    entry.teamStart=teamStart;stations.set(p.id,stationAt(s));
+    const reset=b.reset||!contains(world,p.x,p.z),teamStart=mode==='team'?teams.flight(p.id):null;
+    const s=teamStart?.start??(reset||randomMode?nextSpawn():p),{x,z}=s;
+    entry.teamStart=teamStart;watchIntents.delete(p.id);stations.set(p.id,stationAt(s));
     const y=Math.max(s.y,elevation(world,x,z)+100,350);
-    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;teams.launched(p.id,teamStart);groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,{state:v,station:stations.get(p.id),team:teams.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
+    const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;if(!entry.held)teams.launched(p.id,teamStart);groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,{state:v,station:stations.get(p.id),team:teams.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(isCrash(entry?.endReason)&&entry.state?{lastState:entry.state,contact:entry.contactKind}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
-   if(entry.held){entry.held=false;entry.last=now;}
+   if(entry.held){entry.held=false;entry.last=now;teams.launched(p.id,entry.teamStart);}
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
    if(now>=(entry.groundRefreshAt??0)){groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=now+60000;}
    return json(res,200,{state:entry.state,peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashes.since(b.crashSeq)});

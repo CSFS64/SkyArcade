@@ -5,7 +5,7 @@ const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d');
 const lobbyMap=location.pathname==='/team-map/',origin=location.origin;
 const explicitPair=new URLSearchParams(location.search).get('session')==='pair';
 const relay=(type,extra={})=>{if(lobbyMap&&parent!==window)parent.postMessage({type:'sky-team-map:'+type,...extra},origin);};
-let lobbySpots=[],pickEnabled=false,keyboardMarker=null;
+let lobbySpots=[],pickEnabled=false,keyboardMarker=null,watchTargets=[],watchSignature='',watchBusy=false,watchMessage='',watchMessageTimer;
 if(lobbyMap){
  document.body.classList.add('lobby-map');
  cv.tabIndex=0;cv.setAttribute('aria-label','队伍起飞地图：拖动平移，滚轮缩放；方向键移动选点光标，回车保存位置');
@@ -13,6 +13,7 @@ if(lobbyMap){
   if(e.origin!==origin||e.source!==parent||e.data?.type!=='sky-team-map:state')return;
   lobbySpots=Array.isArray(e.data.markers)?e.data.markers.slice(0,4):[];
   pickEnabled=e.data.enabled===true;
+  listWatchables(e.data.canWatch===true?lobbySpots.filter(m=>m.live&&!m.self):[]);
   cv.classList.toggle('picking',pickEnabled);
   redraw();
  });
@@ -25,7 +26,47 @@ const W=()=>cv.clientWidth,H=()=>cv.clientHeight,scale=()=>baseScale*zoom,dpr=()
 const screen=(x,z)=>({x:(x-center.x)*scale()+W()/2,y:(z-center.z)*scale()+H()/2});
 const local=(x,y)=>({x:center.x+(x-W()/2)/scale(),z:center.z+(y-H()/2)/scale()});
 const key=(x,z)=>x+','+z;
-function status(){$('status').textContent=mapMessage||linkMessage;}
+function status(){$('status').textContent=mapMessage||watchMessage||linkMessage;}
+function listWatchables(items){
+ watchTargets=items.filter(m=>typeof m.id==='string'&&[m.x,m.z].every(Number.isFinite));
+ const select=$('mapWatchPilot'),last=select.value;
+ const signature=JSON.stringify(watchTargets.map(m=>[m.id,mapName(m.name)]));
+ if(signature!==watchSignature){
+  watchSignature=signature;
+  select.replaceChildren(new Option('选择飞行员',''),...watchTargets.map(m=>new Option(mapName(m.name),m.id)));
+  if(watchTargets.some(m=>m.id===last))select.value=last;
+ }
+ $('mapWatch').hidden=!watchTargets.length;
+ $('mapWatchGo').disabled=watchBusy||!select.value;
+}
+function pickWatchMarker(x,y){
+ let picked=null,dist=22;
+ for(const m of watchTargets){
+  const q=screen(m.x,m.z),d=Math.hypot(q.x-x,q.y-y);
+  if(d<=dist){dist=d;picked=m.id;}
+ }
+ if(!picked)return false;
+ $('mapWatchPilot').value=picked;
+ $('mapWatchGo').disabled=watchBusy;
+ $('mapWatchGo').focus();redraw();return true;
+}
+function noticeWatch(message){
+ clearTimeout(watchMessageTimer);watchMessage=message;status();
+ watchMessageTimer=setTimeout(()=>{watchMessage='';status();},3800);
+}
+$('mapWatchPilot').onchange=()=>{$('mapWatchGo').disabled=watchBusy||!$('mapWatchPilot').value;redraw();};
+$('mapWatchGo').onclick=async()=>{
+ const pilot=$('mapWatchPilot').value;
+ if(watchBusy||!watchTargets.some(m=>m.id===pilot))return;
+ if(lobbyMap){relay('watch',{pilot});return;}
+ watchBusy=true;$('mapWatchGo').disabled=true;
+ try{
+  await req('/api/watch',{method:'POST',credentials:explicitPair?'omit':'same-origin',
+   headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({pilot})});
+  noticeWatch('已发出观战请求，切回游戏查看。');
+ }catch(e){noticeWatch(e.status===409?'该队友不再可观战。':'未能发起观战，请重试。');}
+ finally{watchBusy=false;$('mapWatchGo').disabled=!$('mapWatchPilot').value;}
+}
 function setFollow(on){following=on;$('follow').setAttribute('aria-pressed',String(on));}
 function fit(){if(!bounds)return;setFollow(false);center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};zoom=1;redraw();}
 function resize(){const d=dpr(),w=Math.max(1,W()),h=Math.max(1,H());cv.width=Math.round(w*d);cv.height=Math.round(h*d);ctx.setTransform(cv.width/w,0,0,cv.height/h,0,0);if(bounds)baseScale=Math.min(w/(bounds.maxX-bounds.minX),h/(bounds.maxZ-bounds.minZ))*.98;redraw();}
@@ -140,7 +181,7 @@ function drawSpawns(){
  for(const m of lobbySpots){
   if(!m||![m.x,m.z].every(Number.isFinite))continue;
   const p=screen(m.x,m.z);if(p.x<0||p.x>W()||p.y<0||p.y>H())continue;
-  const color=m.self?'#f9eb49':m.live?'#67e5ed':'#e7efef';
+  const color=m.self||$('mapWatchPilot').value===m.id?'#f9eb49':m.live?'#67e5ed':'#e7efef';
   ctx.save();ctx.translate(p.x,p.y);ctx.lineWidth=2;ctx.strokeStyle='#14232d';ctx.fillStyle=color;
   ctx.beginPath();
   if(m.live)ctx.arc(0,0,5,0,Math.PI*2);
@@ -238,22 +279,25 @@ cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,
 cv.addEventListener('pointerup',e=>{
  if(!drag)return;
  if(!drag.moved){
-  const r=cv.getBoundingClientRect(),p=local(e.clientX-r.left,e.clientY-r.top);
-  if(lobbyMap){keyboardMarker=p;selectSpawn(p);redraw();}
-  else if(drawing&&points.length<128&&contains(world,p.x,p.z)){points.push(p);updateDraft();}
+  const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=local(x,y);
+  const picked=!drawing&&pickWatchMarker(x,y);
+  if(!picked&&lobbyMap){keyboardMarker=p;selectSpawn(p);redraw();}
+  else if(!picked&&drawing&&points.length<128&&contains(world,p.x,p.z)){points.push(p);updateDraft();}
  }
  drag=null;cv.classList.remove('dragging');
 });
 cv.addEventListener('pointercancel',()=>{drag=null;cv.classList.remove('dragging');});
 cv.addEventListener('contextmenu',e=>{if(!drawing)return;e.preventDefault();const r=cv.getBoundingClientRect();let nearest=-1,d=13;for(const [i,p] of points.entries()){const q=screen(p.x,p.z),v=Math.hypot(q.x-(e.clientX-r.left),q.y-(e.clientY-r.top));if(v<d){d=v;nearest=i;}}if(nearest>=0){points.splice(nearest,1);updateDraft();}});
 async function req(path,options={}){const r=await fetch(path,{...options,signal:AbortSignal.timeout(5000)});if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});return r.json();}
-function clearTelemetry(){telemetry=null;$('follow').disabled=true;redraw();}
+function clearTelemetry(){telemetry=null;$('follow').disabled=true;listWatchables([]);redraw();}
 async function poll(){
  if(busy)return;
  if(explicitPair&&!token){linkMessage='地面站未配对，请从游戏重新打开。';status();return;}busy=true;
  try{const query=new URLSearchParams();if(trail){query.set('trailId',trail.id);query.set('trailEpoch',String(trail.epoch));query.set('trailCount',String(trail.points.length));}
  const t=await req('/api/telemetry?'+query,{credentials:explicitPair?'omit':'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
  telemetry=t;
+ const eligible=new Set(t.watchable??[]);
+ listWatchables((t.aircraft??[]).filter(p=>eligible.has(p.id)));
  const delta=t.trail;
  if(!delta)trail=null;
  else if(delta.from===0)trail={id:delta.id,epoch:delta.epoch,points:delta.points};

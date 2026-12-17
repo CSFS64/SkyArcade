@@ -5,3 +5,8 @@
 .lobby-map .tools button:not(#fit),.lobby-map #missionList{display:none}
 .lobby-map canvas.picking{cursor:crosshair}.lobby-map canvas.dragging{cursor:grabbing}
 .lobby-map canvas:focus-visible{outline:2px solid #f9eb49;outline-offset:-2px}
+#mapWatch{position:fixed;top:7px;right:57px;max-width:calc(100% - 100px);display:flex;gap:4px;padding:3px;background:#17222be8;border:1px solid #ffffff40;align-items:center}
+#mapWatch[hidden]{display:none}
+#mapWatch select{min-width:0;max-width:155px;color:#f1f7f9;background:#24343c;border:1px solid #ffffff40;padding:3px;font:inherit}
+#mapWatchGo{width:auto;min-width:36px;height:auto;white-space:nowrap;padding:4px 6px;color:#f9eb49}
+@media(max-width:400px){#mapWatch{top:auto;bottom:22px;right:7px}}

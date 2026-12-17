@@ -114,107 +114,130 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
  return {restore,poll,renderAccount,refreshRank,invalidateSession,account:()=>account,ready:()=>initialized,busy:()=>authBusy,admitted:()=>admitted,waitForAdmission:()=>admission};
 }
 
-// The lobby uses the same menu shell as account, preflight and flight. A read
-// updates the summary, never opens a panel or changes the player's navigation.
-export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
- const $=id=>document.getElementById(id);
- const panel=$('teamPanel'),input=$('teamCode'),invite=$('teamInvite'),status=$('teamStatus');
- const overlay=$('overlay'),map=$('teamMap'),mapPane=$('teamSpawn'),mapStatus=$('teamMapStatus');
+
+// The roster owns the only team takeoff button. Planning is a visual state
+// within this page, so cancelling it never means leaving the team.
+export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,startFlight,startWatch,onWatchIntent}){
+ const $=id=>document.getElementById(id),overlay=$('overlay'),panel=$('teamPanel'),map=$('teamMap'),pane=$('teamSpawn');
+ const input=$('teamCode'),invite=$('teamInvite');
  const active=()=>!panel.hidden&&!overlay.hidden;
- const titles={home:'多人联机',join:'加入队伍',member:'我的队伍',leave:'退出队伍'};
- const groups={home:'teamChoices',join:'teamJoinForm',member:'teamRoster',leave:'teamConfirm'};
- const modeNames={auto:'自动选点',manual:'自行选点',follow:'跟随房主'};
- let team=null,view='home',writing=false,reading=false,known=false,readError='',epoch=0;
- let copyTimer,mapReady=false;
- const showingMap=()=>active()&&known&&!!team&&(view==='member'||view==='leave');
- function mapNotice(message='',error=false){
-  mapStatus.textContent=message;mapStatus.dataset.error=String(error);
+ const titles={home:'多人联机',join:'加入队伍',member:'我的队伍'};
+ const groups={home:'teamChoices',join:'teamJoinForm',member:'teamRoster'};
+ let team=null,view='home',planning=false,known=false,readError='',writing=false,reading=false,epoch=0;
+ let mapReady=false,hideMapTimer=null,rosterNote='',rosterError=false,rosterStale=false,noteTimer,mapTimer;
+ const set=(id,text)=>{const el=$(id);if(el.textContent!==text)el.textContent=text;};
+ const defaultRosterHint=()=>team&&team.count===team.limit?'队伍已满。':'把邀请码发给队友，就能加入这个队伍。';
+ const coordinateText=()=>team?.spawn?'X '+Math.round(team.spawn.x)+' / Z '+Math.round(team.spawn.z):'';
+ const hasMap=()=>active()&&!!team&&view==='member';
+ const ready=()=>hasMap()&&planning&&!!team.spawn&&!writing&&!inFlight();
+ function mapNotice(message='选择起飞点后起飞',error=false,ms=0){
+  clearTimeout(mapTimer);set('teamMapStatus',message);$('teamMapStatus').dataset.error=String(error);
+  if(ms)mapTimer=setTimeout(()=>mapNotice(),ms);
+ }
+ function rosterNotice(message='',error=false,ms=0,stale=false){
+  clearTimeout(noteTimer);rosterNote=message;rosterError=error;rosterStale=stale;
+  set('teamHint',rosterNote||defaultRosterHint());$('teamHint').dataset.error=String(rosterError);
+  if(ms)noteTimer=setTimeout(()=>rosterNotice(),ms);
+ }
+ function pageNotice(message='',error=false){
+  set('teamStatus',message);$('teamStatus').dataset.error=String(error);
  }
  function syncMap(){
-  const show=showingMap();
-  mapPane.hidden=!show;
-  if(!show){
-   if(map.hasAttribute('src')){map.removeAttribute('src');mapNotice();}
-   mapReady=false;delete overlay.dataset.teamView;return;
+  const roster=hasMap(),open=roster&&planning;
+  if(!roster){
+   clearTimeout(hideMapTimer);hideMapTimer=null;
+   pane.hidden=true;pane.inert=true;pane.setAttribute('aria-hidden','true');pane.classList.remove('is-planning');delete overlay.dataset.teamView;
+   if(map.hasAttribute('src'))map.removeAttribute('src');
+   mapReady=false;return;
   }
   overlay.dataset.teamView='roster';
-  if(!map.hasAttribute('src'))map.src='/team-map/';
+  pane.inert=!open;pane.setAttribute('aria-hidden',String(!open));
+  if(open){
+   clearTimeout(hideMapTimer);hideMapTimer=null;
+   if(pane.hidden){pane.hidden=false;void pane.offsetWidth;}
+   pane.classList.add('is-planning');
+   if(!map.hasAttribute('src'))map.src='/team-map/';
+  }else if(pane.classList.contains('is-planning')){
+   pane.classList.remove('is-planning');
+   if(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)pane.hidden=true;
+   else hideMapTimer=setTimeout(()=>{hideMapTimer=null;pane.hidden=true;},300);
+  }else if(hideMapTimer===null)pane.hidden=true;
   if(!mapReady)return;
   const markers=(team.members??[]).flatMap(m=>{
    const p=m.current??m.planned;
-   return p?[{x:p.x,z:p.z,self:m.self,host:m.host,name:m.name,live:!!m.current}]:[];
+   return p?[{id:m.id,x:p.x,z:p.z,self:m.self,host:m.host,name:m.name,live:!!m.current}]:[];
   });
-  map.contentWindow?.postMessage({type:'sky-team-map:state',enabled:view==='member'&&!writing&&!inFlight(),markers},location.origin);
- }
- function notice(message='',error=false){
-  clearTimeout(copyTimer);
-  delete status.dataset.stale;
-  status.textContent=message;
-  status.dataset.error=String(error);
- }
- function focus(id){
-  if(!active())return;
-  $('menuShell').scrollTop=0;
-  $(id).focus({preventScroll:true});
-  $(id).scrollIntoView({block:'nearest'});
+  map.contentWindow?.postMessage({type:'sky-team-map:state',
+   enabled:open&&!writing&&!inFlight()&&team.mode==='manual',canWatch:open&&!inFlight(),markers},location.origin);
  }
  function render(){
-  const locked=inFlight(),selectable=known&&!locked;
-  $('teamSummary').textContent=!known?(readError?'未同步':'同步中…'):team?team.count+' / '+team.limit+' 人':'单飞';
+  set('teamSummary',!known?(readError?'未同步':'同步中…'):team?team.count+' / '+team.limit+' 人':'单飞');
+  $('join').hidden=!!team;$('join').disabled=!known||!!team||writing||!canLaunch();
+  if(!panel.hidden){
+   // Keep focus and the controls in their initial positions as roster data changes.
+   set('menuStage',titles[view]);
+   for(const [step,id] of Object.entries(groups))$(id).hidden=!known||step!==view;
+   const roster=known&&view==='member'&&!!team;
+   $('teamPrepare').hidden=!roster;
+   set('teamPrepare',planning?'取消准备':'准备');
+   $('teamPrepare').setAttribute('aria-expanded',String(planning));
+   $('teamLeave').hidden=!roster;
+   set('teamLeave',team?.host?'解散队伍':'退出队伍');
+   $('teamBack').hidden=roster;
+   set('teamBack',view==='join'?'返回多人联机':'返回飞行准备');
+   $('teamStatus').hidden=roster;
+   $('teamRetry').hidden=known||!readError;
+   for(const id of ['teamCreate','teamOpenJoin','teamJoin','teamPrepare','teamLeave','teamBack'])$(id).disabled=writing;
+   input.readOnly=writing;
+   if(!known)pageNotice(readError||'正在同步队伍…',!!readError);
+   if(roster){
+    set('teamCount',team.count+' / '+team.limit);
+    set('teamSlot',team.slot+' 号位'+(team.host?' · 房主':''));
+    if(invite.value!==team.code)invite.value=team.code;
+    set('teamHint',rosterNote||defaultRosterHint());
+    const coords=coordinateText();set('teamCoords',coords||'—');$('teamCoords').disabled=!coords;
+    $('teamSpawnFollow').hidden=team.host;
+    for(const [id,mode] of [['teamSpawnManual','manual'],['teamSpawnFollow','follow']]){
+     $(id).disabled=writing;$(id).setAttribute('aria-pressed',String(team.mode===mode));
+    }
+    $('teamLaunch').disabled=!ready()||!canLaunch();
+   }
+  }
   syncMap();
-  if(!active())return;
-  $('menuStage').textContent=titles[view];
-  for(const [step,id] of Object.entries(groups))$(id).hidden=!known||step!==view||(step==='home'&&locked);
-  $('teamOpenLeave').hidden=!(view==='member'&&selectable);
-  $('teamRetry').hidden=known||!readError;
-  $('teamBackLabel').textContent=view==='join'?'返回多人联机':view==='leave'?'取消退出':locked?'返回暂停菜单':'返回飞行准备';
-  for(const id of ['teamCreate','teamOpenJoin','teamJoin','teamOpenLeave','teamLeave','teamBack'])$(id).disabled=writing;
-  input.readOnly=writing;
-  if(!known){notice(readError||'正在同步队伍…',!!readError);return;}
-  if(!team){
-   if(locked)notice('本次飞行结束后可以创建或加入队伍。');
-   return;
-  }
-  const count=team.count+' / '+team.limit;
-  if($('teamCount').textContent!==count)$('teamCount').textContent=count;
-  $('teamSlot').textContent=team.slot+' 号位'+(team.host?' · 房主':'');
-  const mode=modeNames[team.mode]??modeNames.auto,p=team.spawn;
-  $('teamSpawnSummary').textContent=locked?'当前飞行尚未结束。地图可查看，起飞点将在下次起飞前开放调整。':
-   mode+(p?' · X '+Math.round(p.x)+' / Z '+Math.round(p.z):' · 起飞时选定')+
-   (team.mode==='manual'?' · 仅用于本次起飞':team.mode==='follow'?' · 和房主从同一区域起飞':'');
-  const editing=!locked&&view==='member';
-  $('teamMapHelp').textContent=(editing?'点击地图选择起飞点。':'')+'可拖动、滚轮缩放。菱形是计划起飞点，圆点是队友当前位置。';
-  $('teamSpawnOptions').hidden=!editing;
-  $('teamSpawnFollow').hidden=team.host===true;
-  for(const [id,mode] of [['teamSpawnAuto','auto'],['teamSpawnFollow','follow']]){
-   $(id).disabled=writing;$(id).setAttribute('aria-pressed',String(team.mode===mode));
-  }
-  if(invite.value!==team.code)invite.value=team.code;
-  $('teamHint').textContent=team.count===team.limit?'队伍已满。':'把邀请码发给队友，就能加入这个队伍。';
-  $('teamLeaveHint').textContent=team.count===1?'你是最后一名队员。退出后，队伍将解散，邀请码也会失效。':'退出后将恢复单飞。你可以凭邀请码重新加入未满的队伍。';
  }
- function navigate(step,focusId){
-  view=step;
-  notice();
-  input.removeAttribute('aria-invalid');
-  render();
-  if(focusId)focus(focusId);
+ function focus(id){if(active()&&!$(id).hidden)$(id).focus({preventScroll:true});}
+ function navigate(next,focusId){
+  view=next;
+  pageNotice();input.removeAttribute('aria-invalid');
+  render();if(focusId)focus(focusId);
+ }
+ function setPlanning(on){
+  if(!hasMap()||writing)return;
+  planning=!!on;
+  mapNotice();render();
+  if(!planning)focus('teamPrepare');
  }
  function back(){
   if(writing)return;
   if(view==='join'){navigate('home','teamOpenJoin');return;}
-  if(view==='leave'){navigate('member','teamOpenLeave');return;}
-  showPage('flight');
-  $('openTeamMenu').focus();
+  if(view==='member'){if(planning)setPlanning(false);return;}
+  showPage('flight');$('openTeamMenu').focus();
  }
- function sync(next){
-  // A delayed GET must not overwrite a mutation or the snapshot returned at takeoff.
+ function sync(next,{leaving=false}={}){
+  // A stale read must never overwrite a write or start the wrong room.
   epoch++;reading=false;
-  const changed=!known||team?.code!==next?.code;
+  const prior=team,changed=!known||prior?.code!==next?.code;
   team=next;known=true;readError='';
   if(changed){
-   input.value='';
-   navigate(team?'member':'home',team||inFlight()?'teamBack':'teamCreate');
+   planning=false;input.value='';rosterNotice();
+   if(prior&&!team&&active()){
+    showPage('flight');
+    if(!leaving)set('message','队伍已解散或你已离队。现在是单人飞行。');
+    return;
+   }
+   if(team&&overlay.dataset.page==='flight'&&!overlay.hidden){showPage('team');return;}
+   if(!active()||team||view!=='join')navigate(team?'member':'home',team?'teamPrepare':'teamCreate');
+   else render();
   }else render();
  }
  function errorText(e){
@@ -230,62 +253,67 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   try{
    const r=await api('/api/team');
    if(ticket!==epoch)return;
-   const recovered=status.dataset.stale==='true';
    sync(r.team);
-   if(recovered&&active()&&status.dataset.stale==='true')notice();
+   if(rosterStale)rosterNotice();
+   if(team&&active()&&r.watchIntent)onWatchIntent(r.watchIntent);
   }catch(e){
    if(ticket!==epoch)return;
-   reading=false;readError=errorText(e);render();
-   if(known&&active()&&view==='member'){
-    notice(e.status===401||e.status===409?readError:'队伍暂未同步，稍后自动重试。',true);
-    status.dataset.stale='true';
-   }
+   reading=false;readError=errorText(e);
+   if(hasMap())rosterNotice(e.status===401||e.status===409?readError:'队伍位置暂未同步。',true,0,true);
+   else if(!active()&&overlay.dataset.page==='flight')set('message','未能核对队伍状态，请打开多人联机重试。');
+   render();
   }
  }
  async function change(action,code=''){
   if(writing||!known||!active()||inFlight())return;
-  if(({create:'home',join:'join',leave:'leave'})[action]!==view)return;
+  if(({create:'home',join:'join',leave:'member'})[action]!==view)return;
+  const wasHost=team?.host;
   epoch++;reading=false;writing=true;render();
-  notice({create:'正在创建队伍…',join:'正在加入队伍…',leave:'正在退出队伍…'}[action]);
+  if(action==='leave')rosterNotice(wasHost?'正在解散队伍…':'正在退出队伍…');
+  else pageNotice(action==='create'?'正在创建队伍…':'正在加入队伍…');
   try{
    await prepare();
    const r=await api('/api/team',{action,code});
-   writing=false;sync(r.team);
-   notice({create:'队伍已创建。',join:'已加入队伍。',leave:'已退出队伍。'}[action]);
+   writing=false;sync(r.team,{leaving:action==='leave'});
+   if(action==='leave')set('message',wasHost?'队伍已解散。':'已退出队伍。');
   }catch(e){
-   writing=false;render();notice(errorText(e),true);
-   if(action==='join'){focus('teamCode');input.select();}
-   else focus(action==='leave'?'teamBack':'teamCreate');
+   writing=false;render();
+   if(action==='leave')rosterNotice(errorText(e),true);
+   else{pageNotice(errorText(e),true);if(action==='join'){focus('teamCode');input.select();}else focus('teamCreate');}
   }
  }
  async function selectSpawn(mode,point={}){
-  if(writing||!showingMap()||view!=='member'||inFlight())return;
+  if(writing||!hasMap()||!planning||inFlight())return;
   epoch++;reading=false;writing=true;render();mapNotice('正在保存起飞点…');
   try{
    const r=await api('/api/team',{action:'spawn',mode,x:point.x,z:point.z});
-   writing=false;sync(r.team);mapNotice({auto:'已改为自动选点。',manual:'起飞点已保存，起飞前还可以调整。',follow:'下次将跟随房主起飞。'}[mode]);
+   writing=false;sync(r.team);
+   mapNotice(mode==='follow'?(r.team?.spawn?'已选择跟随房主':'等待房主选择起飞点'):point.x===undefined?'在地图上选择起飞点':'起飞点已保存',false,2300);
   }catch(e){writing=false;render();mapNotice(errorText(e),true);}
  }
  addEventListener('message',e=>{
-  if(e.origin!==location.origin||e.source!==map.contentWindow||!showingMap())return;
+  if(e.origin!==location.origin||e.source!==map.contentWindow||!hasMap())return;
   const d=e.data;
-  if(d?.type==='sky-team-map:ready'){mapReady=true;syncMap();}
-  else if(d?.type==='sky-team-map:back')back();
-  else if(d?.type==='sky-team-map:outside'&&view==='member')mapNotice('请在地图范围内选择起飞点。',true);
-  else if(d?.type==='sky-team-map:pick'&&Number.isFinite(d.x)&&Number.isFinite(d.z))void selectSpawn('manual',d);
+  if(d?.type==='sky-team-map:ready'){mapReady=true;syncMap();return;}
+  if(!planning)return;
+  if(d?.type==='sky-team-map:back')back();
+  else if(d?.type==='sky-team-map:outside')mapNotice('请在地图范围内选择起飞点。',true);
+  else if(d?.type==='sky-team-map:watch'&&!writing&&!inFlight()&&team.members.some(m=>m.id===d.pilot&&!m.self&&m.current))startWatch(d.pilot);
+  else if(d?.type==='sky-team-map:pick'&&team.mode==='manual'&&Number.isFinite(d.x)&&Number.isFinite(d.z))void selectSpawn('manual',d);
  });
- $('teamSpawnAuto').onclick=()=>selectSpawn('auto');
+ $('teamPrepare').onclick=()=>setPlanning(!planning);
+ $('teamLaunch').onclick=()=>{if(ready())startFlight('team');};
+ $('teamSpawnManual').onclick=()=>selectSpawn('manual');
  $('teamSpawnFollow').onclick=()=>selectSpawn('follow');
  $('openTeamMenu').onclick=()=>showPage('team');
  $('teamCreate').onclick=()=>change('create');
  $('teamOpenJoin').onclick=()=>navigate('join','teamCode');
- $('teamOpenLeave').onclick=()=>navigate('leave','teamBack');
  $('teamLeave').onclick=()=>change('leave');
  $('teamBack').onclick=back;
  $('teamRetry').onclick=()=>{focus('teamBack');void refresh();};
  const normalize=value=>value.normalize('NFKC').replace(/\s+/g,'').toUpperCase();
  const valid=code=>/^[A-Z0-9]{8}$/.test(code);
- input.oninput=()=>{input.removeAttribute('aria-invalid');notice();};
+ input.oninput=()=>{input.removeAttribute('aria-invalid');pageNotice();};
  input.onpaste=e=>{
   if(writing||!e.clipboardData)return;
   const code=normalize(e.clipboardData.getData('text'));
@@ -297,7 +325,7 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   const code=normalize(input.value);
   if(!valid(code)){
    input.setAttribute('aria-invalid','true');
-   notice('请输入 8 位邀请码，只能包含字母和数字。',true);
+   pageNotice('请输入 8 位邀请码，只能包含字母和数字。',true);
    focus('teamCode');return;
   }
   input.value=code;
@@ -305,35 +333,42 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
  };
  invite.onclick=()=>invite.select();
  $('teamCopy').onclick=async()=>{
-  const code=team?.code;
-  if(!code)return;
+  const code=team?.code;if(!code)return;
   try{
    await navigator.clipboard.writeText(code);
-   if(!active()||view!=='member'||code!==team?.code)return;
-   notice('邀请码已复制。');
-   copyTimer=setTimeout(()=>notice(),2200);
+   if(hasMap()&&code===team.code)rosterNotice('邀请码已复制',false,2100);
   }catch{
-   if(!active()||view!=='member'||code!==team?.code)return;
-   invite.focus();invite.select();
-   notice('已选中邀请码，请手动复制。');
+   if(!hasMap()||code!==team.code)return;
+   invite.focus();invite.select();rosterNotice('已选中邀请码，可手动复制。',false,2100);
+  }
+ };
+ $('teamCoords').onclick=async()=>{
+  const coords=coordinateText();if(!coords||!planning)return;
+  try{
+   await navigator.clipboard.writeText(coords);
+   if(hasMap()&&planning)mapNotice('起飞点坐标已复制',false,2000);
+  }catch{
+   if(!hasMap()||!planning)return;
+   const range=document.createRange();range.selectNodeContents($('teamCoords'));
+   const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+   mapNotice('已选中坐标，可手动复制。',false,2000);
   }
  };
  function show(page){
   panel.hidden=page!=='team';
   if(page==='team'){
-   navigate(team?'member':'home',team||inFlight()||!known?'teamBack':'teamCreate');
+   planning=false;navigate(team?'member':'home',team?'teamPrepare':'teamCreate');
    void refresh();
   }else if(page==='flight'){
-   input.value='';
-   render();void refresh();
-  }else syncMap();
+   planning=false;render();
+   if(team){showPage('team');return;}
+   void refresh();
+  }else{planning=false;syncMap();}
  }
- // Keep the host's member count current without polling during gameplay, on
- // other screens, or during entry of an invite code or a leave confirmation.
  setInterval(()=>{
-  if(!team||document.hidden||$('overlay').hidden)return;
-  if(!$('flightPreparation').hidden)void refresh();
- },5000);
- setInterval(()=>{if(!document.hidden&&showingMap()&&view==='member')void refresh();},2000);
- return {show,sync,back,active,busy:()=>writing||(!known&&reading)};
+  if(document.hidden||overlay.hidden||!team)return;
+  if(active()&&view==='member')void refresh();
+ },2000);
+ return {show,sync,back,active,render,refresh,ready,report:mapNotice,memberNotice:rosterNotice,
+  soloAllowed:()=>known&&!team&&!writing,hasTeam:()=>!!team,busy:()=>writing};
 }

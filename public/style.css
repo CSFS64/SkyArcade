@@ -326,9 +326,8 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
 #teamCopy{width:auto;flex:none;border-radius:0;border:1px solid transparent;background:none;padding:7px 12px;color:var(--ui-cyan);font:600 14px/1.5 system-ui;text-shadow:inherit}
 #teamCopy:is(:hover,:focus-visible){color:var(--ui-yellow);border-color:currentColor;background:var(--ui-ink);outline:0}
 #teamStatus{color:var(--ui-cyan);margin:8px 0}
-#teamStatus:empty{display:none}
 #teamStatus[data-error="true"]{color:var(--ui-yellow)}
-#overlay #teamOpenLeave{width:auto;margin-top:12px;min-height:34px;padding-right:32px;font-size:13px}
+#overlay #teamLeave{width:auto;margin-top:12px;min-height:34px;padding-right:32px;font-size:13px}
 @media(max-height:680px){
  #overlay[data-page="team"]{--flight-menu-top:clamp(20px,9vh,56px)}
  #overlay[data-page="team"] .menu-title-lockup{margin-bottom:16px}
@@ -341,13 +340,17 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
  #teamPanel .menu-name input{letter-spacing:.08em}
 }
 
-/* The existing menu stays left; the open lobby gets a separate map column. */
+/* A fixed-height line replaces transient copy and validation notices. */
+.team-fixed-line{min-width:0;block-size:1.55em;line-height:1.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#teamHint[data-error="true"],#teamStatus[data-error="true"],#teamMapStatus[data-error="true"]{color:var(--ui-yellow)}
+
+/* Preparing slides the existing right-hand pane into view without moving the roster. */
 #menuLayout{display:contents}
 #overlay[data-page="team"][data-team-view="roster"] #menuLayout{
  position:absolute;inset:var(--flight-menu-top) clamp(24px,6vw,120px) 74px clamp(26px,10vw,160px);
  display:grid;grid-template-columns:clamp(252px,25vw,364px) minmax(0,1fr);
  align-items:start;gap:clamp(24px,4vw,70px);
- overflow:auto;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent;
+ overflow:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--ui-line) transparent;
 }
 #overlay[data-page="team"][data-team-view="roster"] .menu-shell{
  width:100%;max-height:none;margin:0;padding:0 4px 8px 0;overflow:visible;
@@ -356,26 +359,50 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
  min-width:0;max-width:1160px;padding:12px clamp(10px,1.3vw,20px) 10px;
  border-top:2px solid var(--ui-red);background:#090d13db;
  color:var(--ui-text);text-shadow:0 1px 3px #000;
+ visibility:hidden;opacity:0;transform:translateX(86px);pointer-events:none;
+ transition:transform .28s var(--ui-ease),opacity .22s ease,visibility 0s linear .28s;
+}
+#teamSpawn.is-planning{
+ visibility:visible;opacity:1;transform:none;pointer-events:auto;
+ transition:transform .3s var(--ui-ease),opacity .18s ease,visibility 0s;
 }
 .team-station-heading{
- display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;
- gap:4px 16px;margin:0 0 10px;
+ display:grid;grid-template-columns:minmax(0,1fr) minmax(0,max-content);
+ align-items:center;gap:8px;margin:0 0 9px;height:32px;
 }
-.team-station-heading h2{margin:0;color:var(--ui-red);font:650 clamp(16px,1.5vw,22px)/1.25 "Microsoft YaHei",system-ui,sans-serif;letter-spacing:.08em}
-#teamSpawn .team-hint{margin:0;font:13px/1.55 "Microsoft YaHei",system-ui,sans-serif}
-#teamSpawnSummary{color:var(--ui-cyan);font-variant-numeric:tabular-nums}
-#teamMap{display:block;width:100%;height:clamp(220px,47dvh,560px);border:1px solid var(--ui-line);background:var(--ui-ink);margin:0 0 7px}
-#teamMapStatus{margin:5px 0;color:var(--ui-cyan);font:12px/1.45 system-ui}
-#teamMapStatus:empty{display:none}
-#teamMapStatus[data-error="true"]{color:var(--ui-yellow)}
-#teamSpawnOptions{display:flex;flex-wrap:wrap;gap:0 10px;margin:4px 0 6px}
-#overlay #teamSpawnOptions button{width:auto;min-width:114px;min-height:34px;padding-right:29px;font-size:14px}
+.team-station-heading h2{
+ margin:0;color:var(--ui-red);font:650 clamp(15px,1.5vw,22px)/1.25 "Microsoft YaHei",system-ui,sans-serif;
+ letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#teamCoords{
+ width:auto;min-width:15ch;max-width:100%;padding:4px 5px;border:0;border-radius:0;background:none;text-align:right;
+ color:var(--ui-cyan);font:600 clamp(11px,1.2vw,14px)/1.4 "Consolas",monospace;
+ font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+ user-select:text;text-shadow:0 1px 3px #000;
+}
+#teamCoords:not(:disabled):is(:hover,:focus-visible){color:var(--ui-yellow);outline:1px solid currentColor}
+#teamMap{display:block;width:100%;height:clamp(220px,47dvh,560px);border:1px solid var(--ui-line);background:var(--ui-ink);margin:0 0 6px}
+#teamSpawnOptions{display:flex;gap:0 8px;margin:3px 0 5px}
+#overlay #teamSpawnOptions button{width:auto;min-width:0;min-height:32px;padding-right:24px;font-size:14px;white-space:nowrap}
 #overlay #teamSpawnOptions [aria-pressed="true"]{color:var(--ui-cyan);border-bottom-color:var(--ui-cyan)}
-#teamSpawn .team-ground-window{
- display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
- gap:4px 12px;padding-top:5px;border-top:1px solid var(--ui-line);
+.team-launch-strip{
+ display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:center;
+ gap:8px 12px;padding-top:7px;border-top:1px solid var(--ui-line);
 }
-#overlay #teamOpenGround{width:auto;min-height:34px;padding-right:30px;font-size:14px}
+.team-ground-window{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ui-text);font:12px/1.5 system-ui}
+#teamOpenGround{color:var(--ui-cyan);text-underline-offset:3px}
+#teamOpenGround:is(:hover,:focus-visible){color:var(--ui-yellow)}
+.team-launch-action{display:grid;grid-template-columns:minmax(0,1fr) auto;width:min(100%,280px);gap:9px;align-items:center;text-align:right}
+#teamMapStatus{color:var(--ui-cyan);font:12px/1.55 system-ui}
+#overlay #teamLaunch{
+ width:auto;min-width:82px;min-height:36px;padding:5px 20px;border:1px solid var(--ui-yellow);border-radius:0;
+ background:var(--ui-yellow);color:var(--ui-ink);font:750 17px/1.25 "Microsoft YaHei",system-ui,sans-serif;
+}
+#overlay #teamLaunch:is(:focus-visible,:hover):not(:disabled){background:var(--ui-cyan);border-color:var(--ui-cyan);outline:none}
+@media(max-width:1040px){
+ .team-launch-strip{grid-template-columns:minmax(0,1fr)}
+ .team-launch-action{justify-self:end}
+}
 @media(max-width:820px){
  #overlay[data-page="team"][data-team-view="roster"] #menuLayout{
   inset:clamp(14px,5dvh,38px) clamp(12px,4vw,32px) 65px;
@@ -384,3 +411,28 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
  #overlay[data-page="team"][data-team-view="roster"] .menu-shell{width:min(100%,420px)}
  #teamMap{height:clamp(200px,41dvh,460px)}
 }
+@media(prefers-reduced-motion:reduce){#teamSpawn,#teamSpawn.is-planning{transition:none}}
+
+/* Flight continues under the centered, transparent-backdrop controls. */
+#flightMenu{width:min(302px,calc(100vw - 32px));background:#10151ef5}
+#flightMenu::backdrop{background:transparent}
+.flight-menu-body{padding:14px 17px 9px}
+.flight-menu-body .settings-heading{position:static;margin:0}
+.flight-menu-body>button{
+ text-align:left;width:100%;border:0;border-bottom:1px solid var(--ui-line);border-radius:0;
+ background:transparent;color:var(--ui-cyan);font:600 15px/1.35 system-ui;
+}
+.flight-menu-body>button:is(:hover,:focus-visible){color:var(--ui-yellow)}
+#flightMenuExit{color:var(--ui-red)}
+#flightMenuStatus{font:12px/1.55 system-ui;margin:6px 0 0;color:var(--ui-yellow)}
+
+#spectatorBar{
+ position:fixed;z-index:5;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));
+ display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:calc(100vw - 28px);
+ background:#090d13df;border-top:2px solid var(--ui-cyan);padding:6px 9px;color:var(--ui-cyan);
+}
+#spectatorBar[hidden]{display:none}
+#spectatorName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#spectatorExit{width:auto;white-space:nowrap;background:none;border:1px solid var(--ui-line);border-radius:0;color:var(--ui-text);font-size:12px;padding:6px 8px}
+#spectatorExit:is(:hover,:focus-visible){color:var(--ui-yellow);border-color:currentColor}
+body.spectator-view :is(#videoView,#endFrame,#telemetryPanel,header,#help,#hudCompass,#hudRoll,#thermalOsd,#thermalSpot,#thermalHint){visibility:hidden!important}
