@@ -5,7 +5,7 @@ import {settlementCatalog} from './public/settlement-names.mjs';
 // All positions below are synthetic waypoints in the fictional game world.
 // Nothing here uses building locations, radio quality or flight control.
 export const BANDS=Object.freeze([[2000,3000],[4000,8000],[9000,13000],[13001,16000]].map(Object.freeze));
-const RANGE=16000,MARGIN=200,SPACING=850,RECENT_MS=60*60_000,ATTEMPTS=24,SHOW_CLAIM_MS=45_000;
+const RANGE=16000,MARGIN=200,SPACING=850,RECENT_MS=60*60_000,ATTEMPTS=24,SHOW_CLAIM_MS=45_000,SHOW_REFRESH_MS=25_000;
 export const DEFAULT_RULES=Object.freeze({
  nearbyCount:4,maxActive:64,refreshSeconds:12,lifetimeMinutes:24,orphanSeconds:90,
  points:100,radius:60,minAgl:20,maxAgl:250,
@@ -42,7 +42,7 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
  const claim=db.prepare('UPDATE scenic_checkins SET winner=?,won_at=? WHERE id=? AND winner IS NULL AND retired IS NULL AND expires>?');
  const score=db.prepare('INSERT INTO mission_scores VALUES(?,?) ON CONFLICT(player_id) DO UPDATE SET points=points+excluded.points');
  const started=now(),points=new Map(load.all(world.revision,started,started-SHOW_CLAIM_MS).map(p=>[p.id,{...p,height:0,relevant:started}]));
- const considered=new Map();
+ const considered=new Map(),refreshes=new Map();
  let nextRefresh=-Infinity,turn=0,bandTurn=0;
  function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
  function addRecent(points){
@@ -79,6 +79,7 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
   const pilots=readPilots().filter(p=>typeof p?.id==='string'&&usable(p));
   const present=new Set(pilots.map(p=>p.id));
   for(const id of considered.keys())if(!present.has(id))considered.delete(id);
+  for(const [id,v] of refreshes)if(!present.has(id)||t-v.at>SHOW_REFRESH_MS)refreshes.delete(id);
   if(!pilots.length)return;
   let active=[...points.values()].filter(p=>!p.winner);
   const board=pilots.map(p=>({p,count:0,bands:[0,0,0,0]}));
@@ -118,6 +119,10 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
   if(issued.length){
    transaction(()=>{for(const p of issued)insert.run(p.id,world.revision,p.x,p.z,p.ground,p.created,p.expires,p.points);});
    for(const p of issued)points.set(p.id,p);
+   // Announce publication, not changes in which existing waypoints a pilot can see.
+   const eventId=randomUUID();
+   for(const pilot of pilots)if(pilot.flightId&&issued.some(p=>eligible(pilot,p)))
+    refreshes.set(pilot.id,{id:eventId,at:t,flightId:pilot.flightId});
   }
  }
  function observe(id,p,t=now()){
@@ -148,7 +153,11 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
    targets:chosen.map((v,i)=>({id:v.id,slot:i+1,x:v.x,z:v.z,distance:Math.round(Math.sqrt(d2(pilot,v))/100)*100,
     expires:v.expires,points:v.points,winner:v.winner_name??null,done:!!v.winner}))};
  }
+ function refreshFor(pilot,t=now()){
+  const event=usable(pilot)?refreshes.get(pilot.id):null;
+  return event&&event.flightId===pilot.flightId&&t-event.at<=SHOW_REFRESH_MS?{id:event.id}:null;
+ }
  const top=db.prepare('SELECT a.player_id AS id,a.username AS name,COALESCE(s.points,0) AS points FROM accounts a LEFT JOIN mission_scores s ON s.player_id=a.player_id ORDER BY points DESC,a.username_key ASC LIMIT 10');
  const own=db.prepare('SELECT a.player_id AS id,a.username AS name,COALESCE(s.points,0) AS points,1+(SELECT COUNT(*) FROM accounts b LEFT JOIN mission_scores t ON t.player_id=b.player_id WHERE COALESCE(t.points,0)>COALESCE(s.points,0) OR (COALESCE(t.points,0)=COALESCE(s.points,0) AND b.username_key<a.username_key)) AS rank FROM accounts a LEFT JOIN mission_scores s ON s.player_id=a.player_id WHERE a.player_id=?');
- return {sites,tick,observe,snapshot,leaderboard:id=>({top:top.all().map((v,i)=>({...v,rank:i+1})),own:id?own.get(id)??null:null})};
+ return {sites,tick,observe,snapshot,refreshFor,leaderboard:id=>({top:top.all().map((v,i)=>({...v,rank:i+1})),own:id?own.get(id)??null:null})};
 }

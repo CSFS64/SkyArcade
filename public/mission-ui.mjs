@@ -1,14 +1,14 @@
 // Account admission and mission UI run independently of flight control polling.
 // Display only: the server still sorts by the full numeric rank and score.
 export function formatRank(rank){return Number.isSafeInteger(rank)&&rank>0?(rank>999?'999+':String(rank).padStart(2,'0')):'—';}
-const exitNoticeKey='sky.session.ended';
+const exitNoticeKey='sky.session.ended',missionNoticeKey='sky.mission.last-refresh';
 export function sessionExitNotice(){try{return sessionStorage.getItem(exitNoticeKey)||'';}catch{return '';}}
 const exitHint=cause=>cause==='session_replaced'?'此账号已在另一窗口或设备登录，你已退出。':'会话已失效，请重新登录。';
 function setExitNotice(cause){try{if(cause)sessionStorage.setItem(exitNoticeKey,cause);else sessionStorage.removeItem(exitNoticeKey);}catch{}}
 
 export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=false,onMode=()=>{},onLogout=()=>{},onLogoutError=()=>{},onSessionLoss=()=>{}}){
  const $=id=>document.getElementById(id);
- let account=null,authBusy=false,lastCheckin=0,lastNoticeAt=0,pendingNotice=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false,checkBusy=false,exitMessage='';
+ let account=null,authBusy=false,lastRefresh=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false,checkBusy=false,exitMessage='';
  let resolveAdmission;const admission=new Promise(resolve=>{resolveAdmission=resolve;});
  const sessionKey=isolated?'sky.isolated.session':'sky.session',storage=()=>isolated?sessionStorage:localStorage;
  const saveToken=t=>{
@@ -106,10 +106,12 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
  async function poll(){
   if(pollBusy)return;pollBusy=true;
   try{const r=await api('/api/missions'),now=Date.now();
-   if(['waiting','pair'].includes(r.round?.status)){lastCheckin=0;lastNoticeAt=0;pendingNotice=null;}
-   if(r.round?.status!=='ready')pendingNotice=null;
-   if(r.round?.started&&r.round.started>lastCheckin){lastCheckin=r.round.started;pendingNotice=r.presentation;}
-   if(pendingNotice&&isFlying()&&now-lastNoticeAt>=45000){showNotice(pendingNotice);pendingNotice=null;lastNoticeAt=now;}
+   const id=r.refresh?.id;
+   if(typeof id==='string'&&id!==lastRefresh&&isFlying()){
+    lastRefresh=id;let seen=false;
+    try{seen=sessionStorage.getItem(missionNoticeKey)===id;sessionStorage.setItem(missionNoticeKey,id);}catch{}
+    if(!seen&&r.presentation?.message)showNotice(r.presentation);
+   }
    if(now-rankAt>5000){rankAt=now;void refreshRank();}
   }catch{}finally{pollBusy=false;}
  }

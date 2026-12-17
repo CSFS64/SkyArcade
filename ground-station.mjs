@@ -42,7 +42,7 @@ export function groundGrants(){
 }
 export const groundMapAssets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
 
-export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readSites=()=>[],requestWatch=()=>false}){
+export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readMissionPresentation=()=>null,readSites=()=>[],requestWatch=()=>false}){
  const grants=groundGrants();let listening=false;
  // Validate configuration before serving requests.
  groundCookie('',cookieOptions);
@@ -54,7 +54,7 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
   try{
    const url=new URL(req.url,'http://local'),path=url.pathname;
    if(req.method==='GET'&&path==='/api/world')return send(res,200,{world,sites:readSites()});
-   if(req.method==='GET'&&path==='/api/missions')return send(res,200,{round:readMissions(grants.requestPlayer(req))});
+   if(req.method==='GET'&&path==='/api/missions')return send(res,200,{round:readMissions(grants.requestPlayer(req)),presentation:readMissionPresentation()});
    if(req.method==='POST'&&path==='/api/pair'){
     if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'JSON required'});
     let body='';for await(const b of req){body+=b;if(body.length>1024)throw Error('body too large');}

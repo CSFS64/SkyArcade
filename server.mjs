@@ -68,7 +68,7 @@ function missionPilot(id,now=performance.now()){
  if(!id)return null;
  const f=flights.get(id);
  if(!f||f.ended||f.initializing||f.held||!f.state||!f.checkinOrigin||now-f.contact>MISSION_PILOT_TTL)return {id};
- return {id,x:f.state.x,z:f.state.z,origin:f.checkinOrigin};
+ return {id,x:f.state.x,z:f.state.z,origin:f.checkinOrigin,flightId:f.checkinFlightId};
 }
 function missionRules(){
  try{return JSON.parse(readFileSync(resolve(process.env.SKY_MISSIONS_CONFIG||resolve(root,'mission-rules.json')),'utf8'));}
@@ -142,7 +142,23 @@ function rotateAccountSession(id,cause,expected=null){
 }
 function newPlayer(name){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);return lookup.get(token);}
 function stopPlayer(id){live.delete(id);if(flights.has(id)){flights.delete(id);fdm.call({op:'drop',id}).catch(()=>{});}}
-function missionPresentation(){try{const p=JSON.parse(readFileSync(resolve(root,'mission-presentation.json'),'utf8'));return {speaker:String(p.speaker??'世界任务中心').slice(0,80),message:String(p.message??'新的航点已开放').slice(0,500),avatar:typeof p.avatar==='string'&&/^\/(?!\/)[a-zA-Z0-9_./-]+$/.test(p.avatar)?p.avatar:'/mission-avatar.svg',durationMs:Math.max(2000,Math.min(20000,Number(p.durationMs)||7000))};}catch{return {speaker:'世界任务中心',message:'附近有新的航点，可在地面站查看。',avatar:'/mission-avatar.svg',durationMs:7000};}}
+const missionPresentationPath=resolve(process.env.SKY_MISSION_PRESENTATION||resolve(root,'mission-presentation.json'));
+const missionBoardCopy={
+ title:'任务',count:'{count} 个',checkin:'航点 {radius} 米内、离地 {minAgl}–{maxAgl} 米可打卡。',
+ pair:'配对游戏后可查看任务。',waiting:'起飞后可查看任务。',refreshing:'暂无可用任务。',
+ outside:'请先朝本次起飞区域返回。',unavailable:'暂时无法读取任务。',
+ waypoint:'航点 {slot} · {points} 分',meters:'{distance} 米',kilometers:'{distance} 公里',
+ remaining:'{distance} · 剩 {minutes} 分钟',expired:'{distance} · 已过期',
+ completed:'已完成',completedBy:'已完成 · {winner}',coordinates:'X {x} · Z {z}',
+};
+function missionPresentation(){
+ let p;try{p=JSON.parse(readFileSync(missionPresentationPath,'utf8'));}catch{}
+ const copy=(value,fallback,limit)=>typeof value==='string'?value.slice(0,limit):fallback;
+ const board=Object.fromEntries(Object.entries(missionBoardCopy).map(([key,fallback])=>[key,copy(p?.board?.[key],fallback,160)]));
+ return {speaker:copy(p?.speaker,'世界任务中心',80),message:copy(p?.message,'任务已刷新。',500),
+  avatar:typeof p?.avatar==='string'&&/^\/(?!\/)[a-zA-Z0-9_./-]+$/.test(p.avatar)?p.avatar:'/mission-avatar.svg',
+  durationMs:Math.max(2000,Math.min(20000,Number(p?.durationMs)||7000)),board};
+}
 const json=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
 async function readBody(req){let s='';for await(const b of req){s+=b;if(s.length>8192)throw Error('body too large');}return JSON.parse(s||'{}');}
 const active=()=>{const now=Date.now();for(const [id,p] of live)if(now-p.at>timeout)live.delete(id);return [...live.values()].map(p=>publicPlayer(p.player));};
@@ -295,7 +311,7 @@ const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
 const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
 const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
-const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionPilot(id)),readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
+const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionPilot(id)),readMissionPresentation:missionPresentation,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
  return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
   watchable:watchFleet(id).map(({id})=>id)};
 }});
@@ -360,7 +376,7 @@ const server=createServer(async(req,res)=>{try{
   else if(now-old.at>=100)Object.assign(old,{x:b.x,y,z:b.z,yaw,speed,at:now});
   return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id),weather:currentWeather(),...crashes.since(b.crashSeq)});
  }
- if(req.method==='GET'&&path==='/api/missions'){const p=lookup.get(bearer(req));return json(res,200,{round:missions.snapshot(missionPilot(p?.id)),presentation:missionPresentation()});}
+ if(req.method==='GET'&&path==='/api/missions'){const p=lookup.get(bearer(req)),pilot=missionPilot(p?.id);return json(res,200,{round:missions.snapshot(pilot),refresh:missions.refreshFor(pilot),presentation:missionPresentation()});}
  if(req.method==='GET'&&path==='/api/leaderboard'){const p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));return json(res,200,missions.leaderboard(p?.id));}
  if(req.method==='GET'&&path==='/api/account'){const p=lookup.get(bearer(req));if(!p)return invalidSession(res,bearer(req));return json(res,200,{account:accounts.get(p.id),player:publicPlayer(p)});}
  if(req.method==='POST'&&(path==='/api/account/register'||path==='/api/account/login')){
@@ -455,7 +471,8 @@ const server=createServer(async(req,res)=>{try{
    if(mode==='team'&&!teams.has(p.id))return json(res,409,{error:'队伍已解散或你已离队。'});
    if(mode==='solo'&&teams.has(p.id))return json(res,409,{error:'请先退出队伍，或在队伍内起飞。'});
    // hold: the client is still showing its takeoff film; keep the aircraft still until its first step.
-   const entry={trail:newTrail(randomBytes(12).toString('hex')),busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
+   const checkinFlightId=randomBytes(12).toString('hex');
+   const entry={trail:newTrail(checkinFlightId),checkinFlightId,busy:true,initializing:true,held:b.hold===true,last:now,contact:now,inputAt:now,player:p,controls:{aileron:0,elevator:0,rudder:0,throttle:.65}};flights.set(p.id,entry);
    try{
     const reset=b.reset||!contains(world,p.x,p.z),teamStart=mode==='team'?teams.flight(p.id):null;
     const s=teamStart?.start??(reset||randomMode?nextSpawn():p),{x,z}=s;
