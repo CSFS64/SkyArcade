@@ -100,6 +100,8 @@ export function mapReference(key){
 // role's linear colour (so many small parts share one vertex-coloured material).
 // roleFor(role) → {material, color:[r,g,b]|null, ao: share of the baked occlusion kept (default 1)}. THREE and mergeGeometries are passed in (pure module).
 export const KIT_UV_SPAN=64;
+export const KIT_ROLES=[];
+export function kitRoleIndex(role){let i=KIT_ROLES.indexOf(role);if(i<0){i=KIT_ROLES.length;KIT_ROLES.push(role);}return i;}
 export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
  const node=root?.getObjectByName(name),near=node?.getObjectByName(name+'-near'),far=node?.getObjectByName(name+'-far');
  if(!node||!near||!far)return null;
@@ -124,6 +126,8 @@ export function kitParts(THREE,mergeGeometries,root,name,roleFor,toneFor=()=>1){
     paintedFrames(m);
     g.setAttribute('frameMask',new THREE.BufferAttribute(new Uint8Array(n).fill(role==='frame'?1:role==='sill'||role==='metal'?2:0),1));
    }
+   // Which kit role each vertex came from (destruction tells glass, walls and roofs apart after merging).
+   g.setAttribute('kitRole',new THREE.BufferAttribute(new Uint8Array(n).fill(kitRoleIndex(role)),1));
    const index=o.geometry.index?Uint32Array.from(o.geometry.index.array):Uint32Array.from({length:n},(_,i)=>i);g.setIndex(new THREE.BufferAttribute(index,1));
    (out.get(m)||out.set(m,[]).get(m)).push(g);
   });

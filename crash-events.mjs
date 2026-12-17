@@ -3,6 +3,7 @@
 // (environment from the scenery index, so buildings and trees shape the blast identically for everyone).
 // The record lives for TTL; clients fast-forward a late-joined explosion from its age.
 import {randomBytes} from 'node:crypto';
+import {blastCharge} from './public/crash-sim.mjs';
 
 export const CRASH_TTL_MS=12*60*1000;
 const MAX=24;
@@ -16,8 +17,10 @@ export function groundImpact(from,to,groundAt){
  return {x,y:Math.max(0,groundAt(x,z)),z};
 }
 
-export function makeCrashEvents({environment=null,now=()=>Date.now()}={}){
+export function makeCrashEvents({environment=null,blast=null,now=()=>Date.now()}={}){
  const list=[];let seq=0;
+ // Building damage outlives the explosions: the latest state of every damaged building, by sequence.
+ const buildings=new Map();let damageSeq=0;
  function prune(t){while(list.length&&(t-list[0].at>CRASH_TTL_MS||list.length>MAX))list.shift();}
  async function record({x,y,z,vx=0,vy=-30,vz=0,kind='terrain'}){
   if(![x,y,z,vx,vy,vz].every(Number.isFinite))return null;
@@ -26,6 +29,11 @@ export function makeCrashEvents({environment=null,now=()=>Date.now()}={}){
   const at=now();
   const ev={seq:++seq,id:randomBytes(6).toString('hex'),seed:randomBytes(4).readUInt32LE(0),at,
    x:r2(x),y:r2(y),z:r2(z),vx:r2(vx),vy:r2(vy),vz:r2(vz),kind,env:env||{boxes:[],trees:[],ground:'grass'}};
+  // What the blast does to the buildings around it (the charge follows from the explosion's size).
+  if(blast){
+   try{ev.damage=await blast({x,y:y+.8,z},blastCharge(ev));}catch(e){console.warn('Crash damage:',e.message);ev.damage=[];}
+   for(const d of ev.damage||[]){buildings.set(d.bid,{bid:d.bid,asset:d.asset,state:d.state,seq:++damageSeq});}
+  }
   list.push(ev);prune(at);return ev;
  }
  // Records newer than the client's sequence, each with its age in ms (clients keep their own clock).
@@ -36,5 +44,12 @@ export function makeCrashEvents({environment=null,now=()=>Date.now()}={}){
   const from=known>seq?-1:known;
   return {crashSeq:seq,crashes:list.filter(e=>e.seq>from).map(({at,...e})=>({...e,age:t-at}))};
  }
- return {record,since,get size(){return list.length;}};
+ // Damaged buildings changed after the client's damage sequence (their final states, for buildings the
+ // client did not see fall).
+ function damageSince(clientSeq=-1){
+  const known=Number.isSafeInteger(clientSeq)&&clientSeq<=damageSeq?clientSeq:-1;
+  const out=[];for(const b of buildings.values())if(b.seq>known)out.push({bid:b.bid,asset:b.asset,state:b.state});
+  return {damageSeq,damage:out};
+ }
+ return {record,since,damageSince,get size(){return list.length;}};
 }

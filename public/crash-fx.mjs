@@ -12,7 +12,7 @@
 // whose baked temperature gives the turbulent fire; each hot puff hands over smoothly to the ray-marched volume
 // as it cools, so the rising plume and everything after it is the continuous medium.
 import * as THREE from '/vendor/three.module.js';
-import {createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall,tickBlend} from './crash-sim.mjs';
+import {addDust,createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall,tickBlend} from './crash-sim.mjs';
 import {makeDepthCapture,smokeGridAxis} from './crash-render-depth.mjs';
 
 const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
@@ -847,7 +847,9 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   debrisMeshes.forEach(({m,h},k)=>{m.count=counts[k];m.visible=counts[k]>0;m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true;h.needsUpdate=true;});
   flames.visible=nf>0;sparks.visible=ns>0;trails.visible=ti>0;
  }
- return {sync,setWind,update,get shake(){return shakeAmp;},get count(){return events.size;},
+ // Dust from damaged buildings (destruction.mjs) joins the cloud of the explosion that caused it.
+ function dust(id,points){const st=events.get(id)?.st;if(!st)return false;for(const q of points)addDust(st,q.x,q.y,q.z,q);return true;}
+ return {sync,setWind,update,dust,get shake(){return shakeAmp;},get count(){return events.size;},
   debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface,ready:e.ready}))};
 }
 const smoothstep=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};

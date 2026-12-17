@@ -229,6 +229,17 @@ export function applySceneryCloud(material,weather){
  material.customProgramCacheKey=()=>cache+'|scenery-cloud-v1';
  material.needsUpdate=true;
 }
+// Every placed full-detail building by id "tileX,tileZ,homeIndex" (the same ids the server's damage uses):
+// its art, placement and the instance slots that draw it, so a damaged building's instances can be hidden
+// while its destructible replacement (destruction.mjs) stands in.
+export const BUILDINGS=new Map();
+const HIDDEN_BUILDINGS=new Set(),ZERO_MATRIX=new THREE.Matrix4().makeScale(0,0,0),slotMatrix=new THREE.Matrix4();
+export function setBuildingHidden(bid,hidden){
+ if(hidden)HIDDEN_BUILDINGS.add(bid);else HIDDEN_BUILDINGS.delete(bid);
+ const b=BUILDINGS.get(bid);if(!b)return;
+ for(const mesh of b.meshes){const u=mesh.userData;if(!u.bids)continue;
+  for(let i=0;i<mesh.count;i++)if(u.bids[i]===bid){mesh.setMatrixAt(i,hidden?ZERO_MATRIX:slotMatrix.multiplyMatrices(u.src[i][0],u.src[i][1]));mesh.instanceMatrix.needsUpdate=true;}}
+}
 export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null,{flightCoverage=false}={}){
  const contact=SCENE_PROFILE.walk?makeStreetContact(THREE,SCENE_PROFILE.range):null;
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
@@ -652,7 +663,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   }
   contact?.update(p.x,p.z,selected);
  }
- function drop(key){contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ function drop(key){for(const [bid,b] of BUILDINGS)if(b.tile===key)BUILDINGS.delete(bid);contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
  return {contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[],above:contact?[]:null},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
@@ -689,7 +700,8 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    scene.add(group);chunks.set(key,group);return;
   }
   const placed=new Map();
-  for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);placed.set(a,{asset,y});
+  for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;const bid=t.x+','+t.z+','+v.homes.indexOf(a);list.push({...a,groundY:y,bid});models.set(asset,list);placed.set(a,{asset,y});
+   if(t.lod===0)BUILDINGS.set(bid,{bid,tile:key,asset,home:a,x:a.x,y,z:a.z,angle:a.angle+(asset.yaw||0),scale:asset.scale||1,meshes:new Set()});
    if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
     for(const r of asset.baseRects){
@@ -720,7 +732,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
     const wall=a.kind==='house'?WALL_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+611)*WALL_PAINT.length)]:panel;
     const roof=a.kind==='house'||a.kind==='outbuilding'?ROOF_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+612)*ROOF_PAINT.length)]:null;
     const plank=wall&&hash(Math.round(a.x),Math.round(a.z),world.seed+613)<.75?wall.map(c=>c*2.3):null;
-    return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint,wall,roof,plank};
+    return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint,wall,roof,plank,bid:a.bid};
    });
    // Split the existing instance batch by walking distance. Refill only
    // when a building crosses a boundary, keeping each house in exactly one LOD.
@@ -740,6 +752,10 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
       for(let i=0;i<list.length;i++){
        const a=list[i],paint=paintKey&&a[paintKey];
        mesh.setMatrixAt(i,combined.multiplyMatrices(a.matrix,part.matrix));
+       // remember which building each slot draws (destruction hides damaged ones)
+       const u=mesh.userData;(u.bids??=[])[i]=a.bid;(u.src??=[])[i]=[a.matrix,part.matrix];
+       const reg=BUILDINGS.get(a.bid);if(reg)reg.meshes.add(mesh);
+       if(HIDDEN_BUILDINGS.has(a.bid))mesh.setMatrixAt(i,ZERO_MATRIX);
        if(paint)tint.setRGB(paint[0]*a.tint,paint[1]*a.tint,paint[2]*a.tint);
        else tint.setScalar(a.tint);
        mesh.setColorAt(i,tint);

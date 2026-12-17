@@ -4,9 +4,10 @@ import {isMainThread,Worker,workerData,parentPort} from 'node:worker_threads';
 if(!isMainThread){
  const {makeSceneryContact}=await import('./scenery-contact.mjs');
  const contact=await makeSceneryContact(workerData);
- parentPort.on('message',({id,from,to,cars,warm,env})=>{
+ parentPort.on('message',({id,from,to,cars,warm,env,blast})=>{
   try{
    if(warm)contact.warm(from);
+   else if(blast)parentPort.postMessage({id,hit:contact.blast(blast.p,blast.W)});
    else if(env)parentPort.postMessage({id,hit:contact.environment(env)});
    else parentPort.postMessage({id,hit:contact(from,to,cars)});
   }catch(error){parentPort.postMessage({id,error:error.message});}
@@ -40,6 +41,10 @@ export function contactWorker(world){
    return new Promise((resolve,reject)=>{
     pending.set(id,{resolve,reject});w.postMessage({id,from,to,cars});
    });
+  },
+  blast(point,W){
+   const id=++serial,w=start();
+   return new Promise((resolve,reject)=>{pending.set(id,{resolve,reject});w.postMessage({id,blast:{p:point,W}});});
   },
   environment(point){
    const id=++serial,w=start();

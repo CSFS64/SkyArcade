@@ -141,10 +141,20 @@ export function openness(env,p,max=60){
 }
 
 // ---------------------------------------------------------------- explosion
+// Size of a crash's explosion (1 = the reference blast) and its TNT-equivalent charge for structural damage:
+// ~160 kg surface burst at S = 1, which gives a fireball of ~20 m and breaks windows out to ~100 m.
+// Dust thrown up by broken or collapsing building parts (destruction.mjs), joining an explosion's cloud.
+export function addDust(st,x,y,z,{size=4,vx=0,vy=1,vz=0,amount=1}={}){
+ const R=st.seedR;
+ st.parts.push({k:KIND.SURGE,x,y,z,vx,vy,vz,size:size*.5,grow:size*(1.5+R()),growTau:2.4,life:28+34*R(),age:0,dens:.55*amount,heat:0,cool:1,cap:0,capTo:0,
+  drag:1.3,buoy:.25,rot:R()*6.283,spin:(R()-.5)*.6,var:Math.floor(R()*16),albEnd:null,albT:60,fadeIn:.15,hug:0,warm:0,alb:RUBBLE.map(v=>v*(.88+.2*R()))});
+}
+export function blastScale(ev){const R=rng(ev.seed||1),speed=Math.hypot(ev.vx||0,ev.vy||0,ev.vz||0)||30;return lerp(.85,1.15,R())*clamp(.85+speed/220,.9,1.15);}
+export const blastCharge=ev=>160*blastScale(ev)**3;
 export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  const R=rng(ev.seed||1),env=prepareEnvironment(ev.env),hit=classifyImpact(ev,env,groundAt);
  const speed=Math.hypot(ev.vx||0,ev.vy||0,ev.vz||0)||30,vh=[(ev.vx||0)/speed,(ev.vy||0)/speed,(ev.vz||0)/speed];
- const S=lerp(.85,1.15,R())*clamp(.85+speed/220,.9,1.15),q=clamp(quality,.25,1.5);
+ const S=lerp(.85,1.15,R())*clamp(.85+speed/220,.9,1.15),q=clamp(quality,.25,1.5);/* = blastScale(ev) */
  const N=hit.n,P=hit.p;
  const open=openness(env,P),near=Math.min(...open),closed=open.filter(d=>d<25).length/open.length;
  const dust=GROUND_DUST[env.ground];

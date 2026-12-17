@@ -8,6 +8,11 @@ import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
 import {flightSweep,batches} from './flight-contact.mjs';
 import {contactAssets} from './contact-assets.mjs';
+import {buildStructure,applyBlast,collapse,newState,packState} from './public/structure.mjs';
+
+// Damaged buildings (by id "tileX,tileZ,homeIndex"): their structure, state, and the triangles of what still
+// stands, which replace the intact model in collision sweeps.
+const damaged=new Map();
 
 const identity=new Matrix4();
 const matrix=(x,y,z,yaw,scale=1)=>new Matrix4().makeRotationY(yaw)
@@ -68,7 +73,7 @@ function settlement(world,v,tx,tz,assets){
   const foot=footingHeights(world,h.x,h.z,w,d,h.angle,0);
   const y=spec?.wing?foot.center-.10:foot.high-.07;
   const m=matrix(h.x,y,h.z,h.angle+(a.yaw??0),scale);
-  add('building',a,m);
+  add('building',a,m);items[items.length-1].bid=tx+','+tz+','+v.homes.indexOf(h);
   const c=Math.cos(h.angle),s=Math.sin(h.angle);
   const transform=(x,z)=>({x:h.x+c*x+s*z,z:h.z-s*x+c*z});
   if(h.kind!=='outbuilding')for(const [x,z,w,d] of h.rects){
@@ -98,7 +103,7 @@ function settlement(world,v,tx,tz,assets){
  populateYard(world,v,life,assets.yard,yard);
  for(const [a,positions] of yard)for(const p of positions)add('prop',a,matrix(p.x,p.y,p.z,p.angle,p.scale));
  return sweep=>{
-  for(const item of items)if(sweep.bounds.intersectsBox(item.box))sweep.mesh(item.type,item.triangles,item.m);
+  for(const item of items)if(sweep.bounds.intersectsBox(item.box))sweep.mesh(item.type,damaged.get(item.bid)?.triangles??item.triangles,item.m);
   for(const group of street)sweep.mesh(group.type,group.triangles,identity);
  };
 }
@@ -177,6 +182,47 @@ export async function makeSceneryContact(world){
    ground=f.road>.4?'road':f.court>.25||f.yard>.65&&village?.type==='town'?'paved':forest>.6?'forest':f.yard>.4?'yard':f.kind===2?'plough':f.kind===1?'stubble':'grass';
   }
   return {boxes,trees,ground};
+ };
+ // Building structure in its own frame (same frame as its model and footprint): needs the model's eave and top.
+ function structureFor(bid,h,key,a,y){
+  const d=damaged.get(bid);if(d)return d;
+  if(!/^kit-|^sk-sa-/.test(key))return null;
+  const S=buildStructure({asset:key.startsWith('sk-')?key.slice(3):key,rects:h.rects?.length?h.rects:[[0,0,a.size.x,a.size.z]],eave:a.front?.eave??a.size.y*.7,top:a.size.y});
+  return S&&{S,state:newState(S),y,bid,angle:h.angle+(a.yaw??0),x:h.x,z:h.z,triangles:null};
+ }
+ function standing(d){
+  // Twelve triangles per element still standing, in the building frame.
+  const out=[];
+  for(const e of d.S.els){if(!d.state.alive[e.id])continue;const [cx,cy,cz]=e.c,[hx,hy,hz]=e.h;
+   const p=(i,j,k)=>[cx+i*hx,cy+j*hy,cz+k*hz];
+   for(const [a,b,c,dd] of [[p(-1,-1,-1),p(1,-1,-1),p(1,1,-1),p(-1,1,-1)],[p(-1,-1,1),p(-1,1,1),p(1,1,1),p(1,-1,1)],[p(-1,-1,-1),p(-1,1,-1),p(-1,1,1),p(-1,-1,1)],
+    [p(1,-1,-1),p(1,-1,1),p(1,1,1),p(1,1,-1)],[p(-1,1,-1),p(1,1,-1),p(1,1,1),p(-1,1,1)],[p(-1,-1,-1),p(-1,-1,1),p(1,-1,1),p(1,-1,-1)]])out.push(...a,...b,...c,...a,...c,...dd);}
+  return batches(new Float32Array(out),32);
+ }
+ // A blast (charge W kg TNT-equivalent at p): damage every building in reach. Returns what changed, per
+ // building: broken glass, elements broken by the blast (with how far over their strength), the collapse
+ // that follows in stages, and the packed state.
+ contact.blast=(p,W)=>{
+  const s=world.tileSize,reach=Math.cbrt(W)*24,out=[];
+  for(let x=Math.floor((p.x-reach)/s);x<=Math.floor((p.x+reach)/s);x++)for(let z=Math.floor((p.z-reach)/s);z<=Math.floor((p.z+reach)/s);z++){
+   if(!hasTile(world,x,z))continue;const v=villageForTile(world,x,z);if(!v)continue;
+   const family=visualFamily(world.seed,x,z);
+   v.homes.forEach((h,i)=>{
+    if(Math.hypot(h.x-p.x,h.z-p.z)>reach+40)return;
+    const spec=selectVisual(family,h,world.seed,true),key=spec?'kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound):'sk-'+h.assetId;
+    const a=assets.buildings.get(key);if(!a)return;
+    const scale=a.scale??1,w=Math.max(a.size.x,a.size.z)*scale,dd=Math.min(a.size.x,a.size.z)*scale;
+    const foot=footingHeights(world,h.x,h.z,w,dd,h.angle,0),y=spec?.wing?foot.center-.10:foot.high-.07;
+    const bid=x+','+z+','+i,d=structureFor(bid,h,key,a,y);if(!d)return;
+    const c=Math.cos(d.angle),sn=Math.sin(d.angle),dx=p.x-h.x,dz=p.z-h.z;
+    const r=applyBlast(d.S,d.state,{x:c*dx-sn*dz,y:p.y-y,z:sn*dx+c*dz,W});
+    const stages=collapse(d.S,d.state);
+    if(!r.failed.length&&!r.glass.length&&!stages.length)return;
+    damaged.set(bid,d);if(r.failed.length||stages.length)d.triangles=standing(d);
+    out.push({bid,asset:key,glass:r.glass,failed:r.failed.map(([id,q])=>[id,+q.toFixed(2)]),stages,state:packState(d.S,d.state)});
+   });
+  }
+  return out;
  };
  contact.warm=p=>{
   const x=Math.floor(p.x/world.tileSize),z=Math.floor(p.z/world.tileSize);
