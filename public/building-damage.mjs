@@ -1,6 +1,10 @@
 // Shared, fictional building geometry. All damage dimensions are gameplay art values.
 const TAU=Math.PI*2,EPS=1e-6,CUT_LIMIT=24,MAX_BUILDINGS=36;
 const lerp=(a,b,t)=>a+(b-a)*t,clip=(n,a,b)=>Math.max(a,Math.min(b,n));
+// GLB baseRects starts with the main body, followed by trim/door landings.
+export function supportsVillageFracture(spec,body){
+ return Boolean(spec&&!spec.compound&&!spec.wing&&!spec.veranda&&body);
+}
 export const buildingKey=(x,z)=>Math.round(x*1000)+':'+Math.round(z*1000);
 function random(n){n=Math.imul(n^(n>>>16),0x7feb352d);n=Math.imul(n^(n>>>15),0x846ca68b);return ((n^(n>>>16))>>>0)/4294967296;}
 export function toLocal(b,x,y,z){

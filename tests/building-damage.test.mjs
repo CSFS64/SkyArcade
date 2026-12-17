@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBuildingDamage,makeFracture,roofPose,toLocal,toWorld,wallBlocks} from '../public/building-damage.mjs';
+import {createBuildingDamage,makeFracture,roofPose,supportsVillageFracture,toLocal,toWorld,wallBlocks} from '../public/building-damage.mjs';
 const house={id:'original-house',x:120,y:3,z:45,yaw:.42,x0:-5.2,x1:5.2,z0:-3.75,z1:3.75,eave:3.7,h:5.5,floor:-.12};
 const at=(x,y,z)=>toWorld(house,x,y,z);
 function run({cooldown=6000}={}){
@@ -10,6 +10,12 @@ function run({cooldown=6000}={}){
   hit:(x,y,z)=>{t+=10;return sim.hit(house,at(x,y,z));}};
 }
 
+test('an original single-body house with an authored door landing may fracture',()=>{
+ const modelRects=[{x:0,z:-.5,w:10.52,d:7.62},{x:0,z:3.95,w:1.7,d:1.4}];
+ const spec={wing:false,veranda:false,compound:false};
+ assert.equal(supportsVillageFracture(spec,modelRects[0]),true);
+ for(const flag of ['wing','veranda','compound'])assert.equal(supportsVillageFracture({...spec,[flag]:true},modelRects[0]),false);
+});
 test('rotated source placement, local cut and surviving wall collision',()=>{
  const p=toLocal(house,...at(2,1.1,-3.75));[2,1.1,-3.75].forEach((v,i)=>assert.ok(Math.abs(v-p[i])<1e-9));
  const a=run();assert.ok(a.hit(1,.92,-3.75));

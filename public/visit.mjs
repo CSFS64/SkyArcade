@@ -13,7 +13,7 @@ SCENE_PROFILE.walk=true;
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {clockFromSample,worldTimeLabel} from './world-light.mjs';
 import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
-import {marketArrival,settlementArrival,chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,BODY_RADIUS,settlementLabels} from './visit-motion.mjs';
+import {fractureArrival,marketArrival,settlementArrival,chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,EYE_HEIGHT,BODY_RADIUS,settlementLabels} from './visit-motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
@@ -72,8 +72,9 @@ function clearArrival(){
 async function boom(){if(boomBusy||!player)return;boomBusy=true;
  try{const d=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
   const r=await api('/api/visit/boom',{id:visitorId,x:camera.position.x,y:camera.position.y,z:camera.position.z,dx:d.x,dy:d.y,dz:d.z});
+  $('impactResult').textContent=r.changed?'墙体破坏已登记':r.buildingEligible?'命中可破坏房屋，但这次没有新增缺口；换个完整墙面试试':r.hit?'命中景物；这不是可破坏房屋的外墙':'没有命中，准星对准近处外墙再试';
   if(r.hit)void traffic();
- }catch(e){console.warn('Boom:',e.message);}finally{boomBusy=false;}}
+ }catch(e){$('impactResult').textContent='爆炸请求未完成：'+e.message;console.warn('Boom:',e.message);}finally{boomBusy=false;}}
 async function traffic(){if(!ready||!player||trafficBusy||document.hidden)return;trafficBusy=true;
  try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq,crashSeq,buildingSeq:buildingSequence()});scenery.acceptAmbient(p.ambient);acceptCrashes(p);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
 }
@@ -121,7 +122,8 @@ try{
  const coords=/^(-?\d+),(-?\d+)$/.exec(visit);
  const market=visit==='market'?marketArrival(world):null;
  const target=coords&&settlementArrival(world,Number(coords[1]),Number(coords[2]));
- site=target??market??chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
+ const fracture=visit==='fracture'?fractureArrival(world):null;
+ site=fracture??target??market??chooseSettlement(world);if(!site)throw Error('当前地图没有可参观的程序化定居点。');
  await syncClock();renderer=new THREE.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(1);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;
  scene=new THREE.Scene();scene.background=new THREE.Color(HAZE_COLOR);scene.fog=new THREE.FogExp2(HAZE_COLOR,rangeDensity(world.tileSize)*.60);/* walking scale: lighter aerial haze */camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.15,20000);lighting=makeVisualLighting(scene,camera,renderer,{walk:true});resize();try{output=makeWalkOutput(renderer);}catch(e){console.warn('First-person output unavailable, using the standard pass:',e.message);output=makeSceneOutput(renderer);}
  lighting.setCoverageSamples(output.samples??0);

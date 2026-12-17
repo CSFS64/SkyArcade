@@ -8,7 +8,7 @@ import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
 import {flightSweep,sceneryRay,batches} from './flight-contact.mjs';
 import {contactAssets} from './contact-assets.mjs';
-import {buildingKey,makeFracture,roofPose,toWorld} from './public/building-damage.mjs';
+import {buildingKey,makeFracture,roofPose,supportsVillageFracture,toWorld} from './public/building-damage.mjs';
 
 const identity=new Matrix4();
 const matrix=(x,y,z,yaw,scale=1)=>new Matrix4().makeRotationY(yaw)
@@ -72,7 +72,7 @@ function settlement(world,v,tx,tz,assets,damage){
   const f0=a.front;
   // Only base-game single-body village houses have this support layout.
   let b=null;
-  if(h.kind==='house'&&spec&&!spec.compound&&!spec.wing&&!spec.veranda&&a.baseRects?.length===1&&f0&&f0.z<-.5){
+  if(h.kind==='house'&&supportsVillageFracture(spec,a.baseRects?.[0])&&f0&&f0.z<-.5){
    b={id:buildingKey(h.x,h.z),x:h.x,y,z:h.z,yaw:h.angle,x0:f0.x0,x1:f0.x1,z0:f0.z,z1:a.baseRects[0].z*2-f0.z,eave:f0.eave,h:f0.eave+5.3*spec.roofH+.1};
    b.floor=Math.max(...[-1,0,1].map(i=>{const [x,,z]=toWorld(b,0,0,i*(b.z1+.85));return nearGroundHeight(world,x,z)-y;}));
   }

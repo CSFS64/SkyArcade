@@ -152,7 +152,7 @@ const buildingDamage=createBuildingDamage({occupied:b=>{
  };
  return [...flights.values()].some(e=>!e.ended&&within(e.state))||[...visitors.values()].some(p=>performance.now()-p.at<VISITOR_TTL&&within(p));
 }});
-function fracture(hit){if(buildingDamage.hit(hit?.building,hit?.point))contacts?.setDamage(buildingDamage.list());}
+function fracture(hit){const changed=buildingDamage.hit(hit?.building,hit?.point);if(changed)contacts?.setDamage(buildingDamage.list());return changed;}
 const ambient=makeSharedAmbient(world,VEHICLE_ART.filter(a=>existsSync(resolve(root,'public/assets/models/vehicles',a.id+'.glb'))).map(a=>a.id));
 const playerById=db.prepare('SELECT * FROM players WHERE id=?');
 const updateToken=db.prepare('UPDATE players SET token=? WHERE id=?');
@@ -399,9 +399,9 @@ const server=createServer(async(req,res)=>{try{
   const from={x:b.x,y:b.y,z:b.z,qx:0,qy:0,qz:0,qw:1},to={x:b.x+d.x*420,y:b.y+d.y*420,z:b.z+d.z*420,qx:0,qy:0,qz:0,qw:1};
   let hit=null;try{hit=await contacts.step(from,to,[],true);}catch(err){return json(res,503,{error:err.message});}
   if(!hit)return json(res,200,{hit:false});
-  fracture(hit);
+  const changed=fracture(hit);
   const p=hit.point?{x:hit.point[0],y:hit.point[1],z:hit.point[2]}:hit.state,speed=55,ev=await crashes.record({x:p.x,y:p.y,z:p.z,vx:d.x*speed,vy:Math.min(-8,d.y*speed),vz:d.z*speed,kind:hit.kind});
-  return json(res,200,{hit:true,kind:hit.kind,distance:Math.round(Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z)),seq:ev?.seq??null});
+  return json(res,200,{hit:true,kind:hit.kind,buildingEligible:Boolean(hit.building),changed,distance:Math.round(Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z)),seq:ev?.seq??null});
  }
  if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
   const b=await readBody(req),now=performance.now();

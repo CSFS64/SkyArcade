@@ -1,7 +1,9 @@
 // Resident exploration: deterministic scenery, local pedestrian motion, no flight session.
-import {buildingKey,buildingTime,currentBuildingDamage,wallBlocks} from './building-damage.mjs';
+import {buildingKey,buildingTime,currentBuildingDamage,supportsVillageFracture,wallBlocks} from './building-damage.mjs';
 import {contains} from './world-pack.mjs';
-import {villageForTile,nearGroundHeight} from './countryside-layout.mjs';
+import {KIT_FOOTPRINTS} from './kit-footprints.mjs';
+import {selectVisual,visualFamily} from './village-visual.mjs';
+import {villageForTile,nearGroundHeight,footingHeights} from './countryside-layout.mjs';
 import {landing,localPoint,baseHeight,approach} from './street-art.mjs';
 export const EYE_HEIGHT=1.68, WALK_SPEED=1.65, RUN_SPEED=4.5, BODY_RADIUS=.28;
 export const settlementLabels={farmstead:'农庄',village:'村庄',large:'大型村庄',town:'城镇'};
@@ -68,6 +70,28 @@ export function blocksResident(world,x,z,r=BODY_RADIUS){
  return false;
 }
 // A repeatable street-level starting point for visual comparison on the stock map.
+// Uses a fixed existing testable house in the stock map, not a new asset.
+export function fractureArrival(world){
+ if(world.id!=='temperate-plains'||world.generator!=='fictional-rolling-v1')return null;
+ const tx=-3,tz=2,v=villageForTile(world,tx,tz);
+ const h=v?.homes.find(a=>Math.abs(a.x+5173.0217)<.1&&Math.abs(a.z-5258.9778)<.1);
+ if(!h)return null;
+ const spec=selectVisual(visualFamily(world.seed,tx,tz),h,world.seed,true);
+ const model=spec&&KIT_FOOTPRINTS['kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound)],body=model?.rects?.[0];
+ if(!supportsVillageFracture(spec,body))return null;
+ const [cx,cz,w,d]=body,c=Math.cos(h.angle),s=Math.sin(h.angle);
+ const local=(x,z)=>({x:h.x+c*x+s*z,z:h.z-s*x+c*z});
+ const u=cx-w/2+.78,wall=cz-d/2+.06;
+ const aim=local(u,wall);
+ const y0=footingHeights(world,h.x,h.z,Math.max(model.w,model.d),Math.min(model.w,model.d),h.angle,0).high-.07;
+ for(const back of [4,3,2]){
+  const p=local(u,wall-back),y=walkGround(world,p.x,p.z);
+  if(!Number.isFinite(y)||blocksResident(world,p.x,p.z))continue;
+  return {...p,y,yaw:Math.atan2(p.x-aim.x,p.z-aim.z),pitch:Math.atan2(y0+1.05-y-EYE_HEIGHT,back),
+   key:tx+','+tz,tx,tz,type:v.type,homes:v.homes.length,fractureHouse:h};
+ }
+ return null;
+}
 export function marketArrival(world){
  const tx=-8,tz=-5,b=world.bounds;
  if(world.generator!=='fictional-rolling-v1'||world.id!=='temperate-plains'||
