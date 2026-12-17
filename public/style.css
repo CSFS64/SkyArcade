@@ -340,3 +340,16 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
  #teamSummary{font-size:11px}
  #teamPanel .menu-name input{letter-spacing:.08em}
 }
+
+/* The roster stays compact. Only the dedicated map view needs a wider shell. */
+#overlay #teamOpenSpawn{gap:10px;padding-right:30px;flex-wrap:wrap}
+#overlay[data-page="team"][data-team-view="spawn"] .menu-shell{width:min(760px,calc(100vw - clamp(26px,10vw,160px) - 30px))}
+#teamMap{display:block;width:100%;height:clamp(200px,39dvh,390px);border:1px solid var(--ui-line);background:var(--ui-ink);margin-bottom:7px}
+#teamMapHelp{margin-bottom:8px}
+#teamSpawnOptions{display:flex;flex-wrap:wrap;gap:2px 10px;margin:0 0 10px}
+#overlay #teamSpawnOptions button{width:auto;min-width:130px}
+#overlay #teamSpawnOptions [aria-pressed="true"]{color:var(--ui-cyan);border-bottom-color:var(--ui-cyan)}
+#teamSpawn .team-ground-window{padding-top:9px;border-top:1px solid var(--ui-line)}
+#teamSpawn .team-ground-window p{margin:0}
+#teamSpawn #teamOpenGround{font-size:clamp(13px,1.3vw,16px);min-height:34px}
+@media(max-width:600px){#overlay[data-page="team"][data-team-view="spawn"] .menu-shell{width:calc(100vw - 44px)}}

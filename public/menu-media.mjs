@@ -40,12 +40,13 @@ export function installMenuMedia(doc=document,store=null){
  function save(){try{store?.setItem(key,JSON.stringify(prefs));}catch{}}
  function unlock(e){if(!visible||e.target===mute||e.target===slider||!audio.paused&&!blocked)return;if(wantsAudio())sync(true);}
  // Enter through a real button activation before beginning the performance test.
- entry?.addEventListener('click',()=>{
+ function enter(gesture){
   if(entered)return;entered=true;
-  sync(true); // play() is invoked synchronously, within the browser's user activation.
+  sync(gesture); // Normal entry still starts sound in the user's click.
   entry.hidden=true;overlay.dataset.page='account';shell.hidden=false;footer.hidden=false;
   overlay.classList.add('menu-enter');resolveEntry?.();
- });
+ }
+ entry?.addEventListener('click',()=>enter(true));
  // Click/keyboard activation is a browser-approved opportunity to start sound.
  doc.addEventListener('pointerup',unlock,true);doc.addEventListener('click',unlock,true);doc.addEventListener('keydown',unlock,true);
  doc.addEventListener('visibilitychange',()=>sync(false,!doc.hidden));
@@ -73,7 +74,7 @@ export function installMenuMedia(doc=document,store=null){
    if(t>=1)cancelFade();
   },16);});
  }
- const controller={waitForEntry:()=>entryReady,setVisible(v){cancelFade();visible=!!v;gain=1;sync();},fadeTo,sync:()=>sync()};
+ const controller={waitForEntry:()=>entryReady,reopenAccount:()=>enter(false),setVisible(v){cancelFade();visible=!!v;gain=1;sync();},fadeTo,sync:()=>sync()};
  installed.set(doc,controller);sync();return controller;
 }
 // The small module is also loaded directly by the HTML, before main.mjs.

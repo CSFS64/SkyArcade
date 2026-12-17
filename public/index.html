@@ -65,6 +65,22 @@
    </div>
   </div>
   <p id="teamHint" class="team-hint"></p>
+  <button id="teamOpenSpawn" class="menu-primary" type="button">
+   <span>地面站 · 起飞点</span><span id="teamSpawnLabel" class="team-meta">自动选点</span>
+  </button>
+ </div>
+ <div id="teamSpawn" hidden>
+  <p id="teamSpawnSummary" class="team-hint" tabindex="-1"></p>
+  <iframe id="teamMap" title="队伍起飞点地图" aria-describedby="teamMapHelp"></iframe>
+  <p id="teamMapHelp" class="team-hint">点击地图即可选择或调整起飞点。拖动平移，滚轮缩放。菱形是计划起飞点，圆点是队友当前的位置。</p>
+  <div id="teamSpawnOptions" role="group" aria-label="起飞方式">
+   <button id="teamSpawnAuto" class="menu-secondary" type="button" aria-pressed="false">自动选点</button>
+   <button id="teamSpawnFollow" class="menu-secondary" type="button" aria-pressed="false">跟随房主</button>
+  </div>
+  <div class="team-ground-window">
+   <p class="team-hint">飞行时建议在新窗口打开地面站，方便随时查看。</p>
+   <button id="teamOpenGround" class="menu-secondary" type="button">在新窗口打开地面站</button>
+  </div>
  </div>
  <div id="teamConfirm" hidden>
   <p id="teamLeaveHint" class="team-hint"></p>

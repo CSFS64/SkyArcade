@@ -40,11 +40,13 @@ export function groundGrants(){
   }
  };
 }
+export const groundMapAssets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
+
 export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readSites=()=>[]}){
  const grants=groundGrants();let listening=false;
  // Validate configuration before serving requests.
  groundCookie('',cookieOptions);
- const assets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
+ const assets=groundMapAssets;
  const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const server=createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
