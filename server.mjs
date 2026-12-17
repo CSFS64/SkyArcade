@@ -6,6 +6,7 @@ import { createWeather } from './weather.mjs';
 import {contactWorker} from './contact-worker.mjs';
 import {gameEnd,gameEndMessage,spawnAfterGroundContact,isCrash} from './game-end.mjs';
 import {makeCrashEvents,groundImpact} from './crash-events.mjs';
+import {simulateRoofPanels} from './building-rigid-body.mjs';
 import {createBuildingDamage,toLocal} from './public/building-damage.mjs';
 import {parseMediaRange} from './menu-media-http.mjs';
 import { normalizePresentation } from './public/video-preview.mjs';
@@ -144,7 +145,7 @@ if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').ru
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
 const contacts=world.generator==='fictional-rolling-v1'?contactWorker(world):null;
 const crashes=makeCrashEvents({environment:contacts?p=>contacts.environment(p):null});
-const buildingDamage=createBuildingDamage({occupied:b=>{
+const buildingDamage=createBuildingDamage({simulateRoof:simulateRoofPanels,occupied:b=>{
  const within=p=>{
   if(!p||Math.abs(p.x-b.x)>15||Math.abs(p.z-b.z)>15)return false;
   const [x,y,z]=toLocal(b,p.x,p.y,p.z),pad=p.qw==null?.46:3.55;

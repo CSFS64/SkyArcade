@@ -1,4 +1,4 @@
-import {buildingKey,buildingTime,currentBuildingDamage,makeFracture,roofPose} from './building-damage.mjs';
+import {buildingKey,buildingTime,currentBuildingDamage,makeFracture,roofPanels,roofPanelPose} from './building-damage.mjs';
 import {makeStreetContact} from './street-contact.mjs';
 import {streetFinish,turfUniforms} from './summer-surfaces.mjs';
 import {makeClaims,circle} from './placement.mjs';
@@ -666,29 +666,30 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    knownFractures=next;
    for(const key of tiles){const t=fractureTiles.get(key);if(t){thisCountryside.add(key,t);thisCountryside.decorate(key);}}
   }
-  const time=buildingTime();for(const list of fractureRoofs.values())for(const [d,m] of list){const q=roofPose(d,time);if(q){m.position.set(0,q.y,q.z);m.rotation.x=q.angle;}}
+  const time=buildingTime();for(const list of fractureRoofs.values())for(const [d,p,m] of list){const q=roofPanelPose(d,p.id,time);if(q){m.position.set(...q.center);m.quaternion.set(...q.q);}}
  }
  function addFractured(key,group,home,asset,lod){
   const d=currentBuildingDamage().get(buildingKey(home.x,home.z));
   if(!d)return;
-  const shell=new THREE.Group(),roof=new THREE.Group(),divide=makeFracture(d,d.cuts);
-  shell.position.set(d.x,d.y,d.z);shell.rotation.y=d.yaw;group.add(shell);shell.add(roof);
-  if(d.roof){const list=fractureRoofs.get(key)||[];list.push([d,roof]);fractureRoofs.set(key,list);}
+  const shell=new THREE.Group(),panels=roofPanels(d),divide=makeFracture(d,d.cuts);
+  shell.position.set(d.x,d.y,d.z);shell.rotation.y=d.yaw;group.add(shell);
+  const roofs=panels.map(p=>{const m=new THREE.Group();m.position.set(...p.center);shell.add(m);return m;});
+  if(d.roof){const list=fractureRoofs.get(key)||[];for(const p of panels)if(d.roof.tracks[p.id])list.push([d,p,roofs[p.id]]);fractureRoofs.set(key,list);}
   // Retain the same art, material, and per-vertex attributes. Only these
   // affected instances leave the normal batches, including at distant LOD.
   for(const part of (lod===0?asset.parts:asset.lodParts)){
    const g=part.geometry,keys=['position',...Object.keys(g.attributes).filter(k=>k!=='position')];
-   const streams=keys.map(k=>g.attributes[k]),wall=streams.map(()=>[]),top=streams.map(()=>[]);
+   const streams=keys.map(k=>g.attributes[k]),wall=streams.map(()=>[]),tops=panels.map(()=>streams.map(()=>[]));
    const emit=target=>(...verts)=>{for(const v of verts){let j=0;streams.forEach((a,i)=>{target[i].push(...v.slice(j,j+a.itemSize));j+=a.itemSize;});}};
-   const emitWall=emit(wall),emitRoof=emit(top);
+   const emitWall=emit(wall),emitters=tops.map(emit),emitRoof=(a,b,c,id)=>emitters[id](a,b,c);
    const data=i=>streams.flatMap(a=>[a.getX(i),a.getY(i),a.getZ(i),a.getW(i)].slice(0,a.itemSize));
    const index=g.index,count=index?.count??streams[0].count;
    for(let i=0;i<count;i+=3)divide([0,1,2].map(k=>data(index?index.getX(i+k):i+k)),emitWall,emitRoof);
-   for(const [parent,result] of [[shell,wall],[roof,top]]){
+   for(const [parent,result,panel] of [[shell,wall,null],...panels.map(p=>[roofs[p.id],tops[p.id],p])]){
     if(!result[0].length)continue;
     const clipped=new THREE.BufferGeometry();
     for(let i=0;i<keys.length;i++)clipped.setAttribute(keys[i],new THREE.Float32BufferAttribute(result[i],streams[i].itemSize));
-    clipped.computeBoundingSphere();const m=new THREE.Mesh(clipped,part.material);m.castShadow=lod<=1;m.receiveShadow=true;parent.add(m);
+    clipped.computeBoundingSphere();const m=new THREE.Mesh(clipped,part.material);if(panel)m.position.set(...panel.center.map(n=>-n));m.castShadow=lod<=1;m.receiveShadow=true;parent.add(m);
    }
   }
  }

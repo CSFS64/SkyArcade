@@ -1,5 +1,5 @@
 // Server-only, independent of camera LOD, frustum culling and client load order.
-import {Vector3,Matrix4,Box3,LatheGeometry,Vector2} from 'three';
+import {Vector3,Matrix4,Box3,LatheGeometry,Vector2,Quaternion} from 'three';
 import {hasTile,elevation,vegetation} from './public/world-pack.mjs';
 import {forestLists} from './public/scene-build.mjs';
 import {nearGroundHeight,footingHeights,villageForTile,surfaceAt,fieldAt} from './public/countryside-layout.mjs';
@@ -8,7 +8,7 @@ import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
 import {flightSweep,sceneryRay,batches} from './flight-contact.mjs';
 import {contactAssets} from './contact-assets.mjs';
-import {buildingKey,makeFracture,roofPose,supportsVillageFracture,toWorld} from './public/building-damage.mjs';
+import {buildingKey,makeFracture,roofPanels,roofPanelPose,supportsVillageFracture,toWorld} from './public/building-damage.mjs';
 
 const identity=new Matrix4();
 const matrix=(x,y,z,yaw,scale=1)=>new Matrix4().makeRotationY(yaw)
@@ -111,15 +111,23 @@ function settlement(world,v,tx,tz,assets,damage){
    if(!d){if(sweep.bounds.intersectsBox(item.box))sweep.mesh(item.type,item.triangles,item.m,undefined,0,item.building);continue;}
    if(!sweep.bounds.intersectsBox(item.box.clone().expandByScalar(8)))continue;
    if(item.fracture?.d!==d){
-    const wall=[],roof=[],emit=a=>(...q)=>{for(const p of q)a.push(...p);};
-    const divide=makeFracture(d,d.cuts),wallEmit=emit(wall),roofEmit=emit(roof);
+    const wall=[],roof=roofPanels(d).map(p=>({p,points:[]})),emit=a=>(...q)=>{for(const p of q)a.push(...p);};
+    const divide=makeFracture(d,d.cuts),wallEmit=emit(wall),roofEmit=(a,b,c,id)=>roof[id].points.push(...a,...b,...c);
     for(const {positions:p} of item.triangles)for(let i=0;i<p.length;i+=9)divide([Array.from(p.subarray(i,i+3)),Array.from(p.subarray(i+3,i+6)),Array.from(p.subarray(i+6,i+9))],wallEmit,roofEmit);
-    item.fracture={d,wall:batches(new Float32Array(wall),24),roof:batches(new Float32Array(roof),24)};
+    item.fracture={d,wall:batches(new Float32Array(wall),24),roof:roof.map(({p,points})=>({p,triangles:batches(new Float32Array(points),24)}))};
    }
-   const pose=roofPose(d,Date.now());
-   const roofM=pose?item.m.clone().multiply(new Matrix4().makeRotationX(pose.angle).setPosition(0,pose.y,pose.z)):item.m;
    sweep.mesh('building',item.fracture.wall,item.m,undefined,0,item.building);
-   sweep.mesh(pose?'roof_debris':'building',item.fracture.roof,roofM,undefined,0,pose?null:item.building);
+   const now=Date.now();
+   for(const {p,triangles} of item.fracture.roof){
+    const pose=roofPanelPose(d,p.id,now);
+    let m=item.m;
+    if(pose){
+     const rotation=new Matrix4().makeRotationFromQuaternion(new Quaternion(...pose.q));
+     rotation.setPosition(...pose.center);
+     m=item.m.clone().multiply(rotation).multiply(new Matrix4().makeTranslation(...p.center.map(n=>-n)));
+    }
+    sweep.mesh(pose?'roof_debris':'building',triangles,m,undefined,0,pose?null:item.building);
+   }
   }
   for(const group of street)sweep.mesh(group.type,group.triangles,identity);
  };
@@ -169,7 +177,7 @@ export async function makeSceneryContact(world){
  // the explosion throws up. Everything the client needs to shape the blast; computed once per crash.
  contact.setDamage=(list)=>{
   const old=new Map(damage);damage.clear();
-  for(const d of list){const prev=old.get(d.id);damage.set(d.id,prev?.restoreAt===d.restoreAt&&prev?.cuts.length===d.cuts.length?prev:d);}
+  for(const d of list){const prev=old.get(d.id);damage.set(d.id,prev?.version===d.version?prev:d);}
  };
  contact.environment=(p,R=75)=>{
   const s=world.tileSize,boxes=[],trees=[],r2=R*R;

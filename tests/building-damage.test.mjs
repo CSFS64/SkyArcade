@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBuildingDamage,makeFracture,roofPose,supportsVillageFracture,toLocal,toWorld,wallBlocks} from '../public/building-damage.mjs';
+import {createBuildingDamage,makeFracture,roofPanels,roofPanelPose,supportsVillageFracture,toLocal,toWorld,wallBlocks} from '../public/building-damage.mjs';
 const house={id:'original-house',x:120,y:3,z:45,yaw:.42,x0:-5.2,x1:5.2,z0:-3.75,z1:3.75,eave:3.7,h:5.5,floor:-.12};
 const at=(x,y,z)=>toWorld(house,x,y,z);
 function run({cooldown=6000}={}){
@@ -37,18 +37,17 @@ test('clipping splits a face instead of throwing away its full source triangle',
  assert.ok(pieces>1);assert.ok(residual>0&&residual<area(triangle));
 });
 
-test('losing one supported side rotates the original upper shell, losing both releases it',()=>{
- const r=run();
- for(const x of [-4.65,-2.85,-1.04,.78,2.6,4.45])r.hit(x,.8,-3.75);
- const first=r.sim.list()[0];assert.equal(first.roof.hinge,1);
- assert.ok(Math.abs(roofPose(first,r.now()+360).angle)>.01);
- for(const x of [-4.65,-2.85,-1.04,.78,2.6,4.45])r.hit(x,.8,3.75);
- const d=r.sim.list()[0],a=roofPose(d,r.now());
- assert.equal(d.roof.hinge,0);
- const end=roofPose(d,r.now()+7000);assert.ok(end.centerY<a.centerY);assert.ok(Number.isFinite(end.angle));
- assert.deepEqual(end,roofPose(d,r.now()+20000),'a late observer sees the settled pose');
+test('position selects different detachable regions on the same asset',()=>{
+ const picks=[];
+ const engine=(d,at,ids,p)=>{picks.push(ids);return {at,frameMs:40,tracks:Object.fromEntries(ids.map(id=>[id,[[...roofPanels(d)[id].center,0,0,0,1]]]))};};
+ const a=createBuildingDamage({simulateRoof:engine}),b=createBuildingDamage({simulateRoof:engine});
+ assert.ok(a.hit(house,at(-3.8,4.3,-1.7)));
+ assert.ok(b.hit(house,at(3.8,4.3,1.7)));
+ assert.deepEqual(picks,[[0],[5]]);
+ const c=createBuildingDamage({simulateRoof:engine});
+ for(const x of [-4.65,-2.85,-1.04,.78,2.6,4.45])c.hit(house,at(x,.8,-3.75));
+ assert.ok(c.list()[0].roof,'cumulative wall damage disconnects game roof panels');
 });
-
 test('same revision sends no payload; occupied buildings do not heal',()=>{
  const r=run();r.hit(0,.9,-3.75);const snap=r.sim.snapshot(-1).buildingDamage;
  assert.equal(snap.entries.length,1);assert.deepEqual(r.sim.snapshot(snap.seq),{});
