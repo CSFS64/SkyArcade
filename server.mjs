@@ -12,13 +12,15 @@ import { elevation, contains } from './public/world-pack.mjs';
 import { activePack, allowedAsset } from './world-store.mjs';
 import { spawnSpec, findSpawn, randomSpawn } from './dev-spawn.mjs';
 import {makeFlightTeams,teamAnchor} from './flight-teams.mjs';
+import {makeTeamPresence} from './team-presence.mjs';
+import {normalizeHudShare} from './public/hud-compass.mjs';
 import { createServer } from 'node:http';
 import {makeGroundStation,groundMapAssets} from './ground-station.mjs';
 import {newTrail,recordTrail,groundSnapshot} from './ground-tracks.mjs';
 import {makeAccounts} from './accounts.mjs';
 import {makeMissions} from './world-missions.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, randomInt, createHash } from 'node:crypto';
 import { mkdirSync, existsSync, createReadStream, statSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,11 +76,18 @@ const activeTeamFlight=id=>{
 };
 const readTeams=db.prepare('SELECT records FROM flight_teams WHERE world_revision=?');
 const writeTeams=db.prepare('INSERT INTO flight_teams(world_revision,records) VALUES(?,?) ON CONFLICT(world_revision) DO UPDATE SET records=excluded.records');
+const presence=makeTeamPresence();
 const teams=makeFlightTeams({
+ chooseHost:n=>randomInt(n),
  load:()=>JSON.parse(readTeams.get(world.revision)?.records??'[]'),
  save:records=>writeTeams.run(world.revision,JSON.stringify(records)),
  makeCode:()=>randomBytes(4).toString('hex').toUpperCase(),
- liveAnchor:(id,code)=>{const f=activeTeamFlight(id);return f?.teamStart?.code===code?f.teamStart.shared:null;},
+ liveAnchor:(id,code)=>{
+  const s=activeTeamFlight(id)?.teamStart;
+  if(s?.code!==code)return null;
+  if(s.host&&s.shared)return s.shared;
+  return teamAnchor(s.start,(x,z)=>contains(world,x,z),(x,z)=>elevation(world,x,z));
+ },
  member:id=>{
   const row=playerById.get(id),f=activeTeamFlight(id),s=f?.state;
   return {name:row?.name,current:s&&!f.initializing&&!f.held?{x:s.x,z:s.z}:null};
@@ -277,6 +286,15 @@ const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPo
  return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
   watchable:watchFleet(id).map(({id})=>id)};
 }});
+// On incidental disconnect, expire membership and stop only this player.
+const teamPresenceTimer=setInterval(()=>{
+ try{
+  const gone=presence.expired(teams.members(),id=>playerById.get(id)?.token??null);
+  if(!gone.length)return;
+  teams.disconnect(gone);
+  for(const id of gone){presence.forget(id);stopPlayer(id);watchIntents.delete(id);groundStation.revokePlayer(id);}
+ }catch(e){console.warn('Team presence:',e.message);}
+},2000);teamPresenceTimer.unref();
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
@@ -367,16 +385,24 @@ const server=createServer(async(req,res)=>{try{
   if(!rotateAccountSession(p.id,'logout',supplied))return invalidSession(res,supplied);
   stopPlayer(p.id);groundStation.leaveBrowser(req,res,p.id);return json(res,200,{ok:true});
  }
+ if(req.method==='POST'&&path==='/api/team/presence'){
+  const supplied=bearer(req);let p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
+  const b=await readBody(req);p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
+  if(teams.has(p.id)&&!presence.update(p.id,supplied,b?.doc,b?.seq,b?.closing===true))
+   return json(res,400,{error:'Invalid room presence'});
+  return json(res,200,{ok:true});
+ }
  if(req.method==='GET'&&path==='/api/team/spectate'){
   const p=lookup.get(bearer(req));if(!p)return invalidSession(res,bearer(req));
   const params=new URL(req.url,'http://local').searchParams;
   const requested=params.get('pilot'),fleet=watchFleet(p.id),intent=readWatchIntent(p.id);
   const target=fleet.find(item=>item.id===requested)??fleet[0];
-  if(!target)return json(res,200,{pilot:null,watchIntent:intent});
+  if(!target)return json(res,200,{pilot:null,watchIntent:intent,hostChange:teams.hostChange(p.id)});
   const f=target.f,v=f.state;
   const pose=Object.fromEntries(['x','y','z','qx','qy','qz','qw'].map(key=>[key,v[key]]));
   const seq=Number(params.get('ambientSeq')??-1);
-  return json(res,200,{pilot:{id:target.id,name:f.player.name,pose},watchIntent:intent,
+  return json(res,200,{pilot:{id:target.id,name:f.player.name,pose,osd:f.osd??normalizeHudShare(),speed:Number.isFinite(v.speed)?v.speed:null},
+   watchable:fleet.map(m=>m.id),hostChange:teams.hostChange(p.id),watchIntent:intent,
    peers:active(),walkers:walkersPublic(),weather:f.weather,
    ambient:ambient.snapshot(v.x,v.z,Number.isSafeInteger(seq)?seq:-1)});
  }
@@ -389,7 +415,7 @@ const server=createServer(async(req,res)=>{try{
   try{
    if(b.action==='create')return json(res,200,{team:teams.create(p.id)});
    if(b.action==='join')return json(res,200,{team:teams.join(p.id,b.code)});
-   if(b.action==='leave'){const team=teams.leave(p.id);watchIntents.delete(p.id);return json(res,200,{team});}
+   if(b.action==='leave'){const team=teams.leave(p.id);presence.forget(p.id);watchIntents.delete(p.id);return json(res,200,{team});}
    if(b.action==='spawn')return json(res,200,{team:teams.select(p.id,b.mode,b.x,b.z)});
    return json(res,400,{error:'未知队伍操作'});
   }catch(e){return json(res,e.status||500,{error:e.status?e.message:'队伍保存失败'});}
@@ -420,7 +446,7 @@ const server=createServer(async(req,res)=>{try{
    try{
     const reset=b.reset||!contains(world,p.x,p.z),teamStart=mode==='team'?teams.flight(p.id):null;
     const s=teamStart?.start??(reset||randomMode?nextSpawn():p),{x,z}=s;
-    entry.teamStart=teamStart;watchIntents.delete(p.id);stations.set(p.id,stationAt(s));
+    entry.teamStart=teamStart;entry.osd=normalizeHudShare(b.osd);watchIntents.delete(p.id);stations.set(p.id,stationAt(s));
     const y=Math.max(s.y,elevation(world,x,z)+100,350);
     const weather=currentWeather();const v=toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;if(!entry.held)teams.launched(p.id,teamStart);groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,{state:v,station:stations.get(p.id),team:teams.get(p.id),peers:active(),walkers:walkersPublic(),weather,ambient:ambient.snapshot(v.x,v.z)});}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
   }
@@ -428,9 +454,10 @@ const server=createServer(async(req,res)=>{try{
    const entry=flights.get(p.id);if(!entry||entry.initializing||!entry.state||entry.ended)return json(res,409,{error:entry?.ended||'flight not ready',reason:entry?.endReason||'not_ready',...(isCrash(entry?.endReason)&&entry.state?{lastState:entry.state,contact:entry.contactKind}: {})});
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
    if(entry.held){entry.held=false;entry.last=now;teams.launched(p.id,entry.teamStart);}
+   if(b.osd!==undefined)entry.osd=normalizeHudShare(b.osd);
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
    if(now>=(entry.groundRefreshAt??0)){groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=now+60000;}
-   return json(res,200,{state:entry.state,peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashes.since(b.crashSeq)});
+   return json(res,200,{state:entry.state,hostChange:teams.hostChange(p.id),peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashes.since(b.crashSeq)});
   }
   return json(res,404,{error:'unknown civilian route'});
  }
@@ -457,4 +484,4 @@ const server=createServer(async(req,res)=>{try{
  json(res,404,{error:'not found'});
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
 const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(visitMode?`Sky Arcade: first-person walk http://${host}:${port}  ·  flight http://${host}:${port}/fly`:`Sky Arcade: http://${host}:${port}`));
-function stop(){stopping=true;groundStation.close();clearInterval(flightTimer);clearInterval(ambientTimer);clearInterval(missionTimer);contacts?.stop();fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
+function stop(){stopping=true;groundStation.close();clearInterval(flightTimer);clearInterval(ambientTimer);clearInterval(teamPresenceTimer);clearInterval(missionTimer);contacts?.stop();fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);

@@ -15,3 +15,8 @@ Open Multiplayer → My team → Prepare. The game map slides into the right-han
 
 ### Team spectator view
 After a crash or exiting your own flight, select an airborne teammate in the embedded or paired ground map and choose Watch. The standalone map sends a request to the active game window; it is not itself a video player. The game locally renders a read-only view using only authorized fictional game position and orientation. If your teammate crashes or exits, another airborne teammate is selected; with none left, you return to the lobby. Your observation does not affect any aircraft or the pilot's video link.
+
+### Room lifecycle and game authority
+The game server owns teams and active flight state; a room leader is a coordinator, not a network host. Rendering and the simulated video presentation remain local. A clean close hints at departure with about 16 seconds to reopen; a lost browser heartbeat otherwise expires after about 165 seconds. A still-running background tab keeps its lease. A lost server lease removes only the disconnected member; if that member was the leader, a remaining member is selected at random and teammates receive a notice. The explicit Disband action still disbands rather than handing over.
+
+After the signal-loss screen appears, O opens spectator view if an airborne teammate is available. N cycles among multiple airborne teammates; the ground-map and signal-loss routes use the same viewer. It reproduces the target's saved, validated HUD layout, toggles, centre style and text, not their video stream or signal measurements.

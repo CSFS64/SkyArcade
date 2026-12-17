@@ -11,7 +11,7 @@ export function teamAnchor(candidate,contains,elevation){
  }
  return {x:candidate.x,y,z:candidate.z};
 }
-export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()=>null,liveAnchor=()=>null,member=()=>null}){
+export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()=>null,liveAnchor=()=>null,member=()=>null,chooseHost=n=>Math.floor(Math.random()*n)}){
  let records=load();if(!Array.isArray(records))throw Error('Invalid saved teams');
  // Membership and following preference are durable. A custom point is a draft
  // for one takeoff, and the last shared origin applies to this server run only.
@@ -28,13 +28,17 @@ export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()
   if(!t)return null;
   const host=leader(t);
   return {code:t.code,count:t.members.filter(Boolean).length,limit:TEAM_LIMIT,slot:roster(t,id)+1,
-   anchor:anchor(t),host:id===host,mode:follows(t,id)?'follow':'manual',spawn:preview(t,id),
+   anchor:anchor(t),host:id===host,hostChange:hostChange(t),mode:follows(t,id)?'follow':'manual',spawn:preview(t,id),
    members:t.members.flatMap((p,slot)=>{
     if(!p)return [];
     const m=member(p)??{};
     return [{id:p,slot:slot+1,self:p===id,host:p===host,name:m.name??'队友',
      current:m.current??null,planned:m.current?null:preview(t,p)}];
    })};
+ }
+ function hostChange(t){
+  if(!t?.hostVersion)return null;
+  const id=leader(t);return {key:t.code+':'+t.hostVersion,id,name:t.hostName??'队友'};
  }
  function commit(next){save(next);records=next;}
  function get(id){return info(find(id),id);}
@@ -67,6 +71,25 @@ export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()
   }
   return null;
  }
+ function disconnect(ids){
+  const absent=new Set(ids);
+  if(!records.some(t=>t.members.some(p=>absent.has(p))))return;
+  const changedHosts=[],ended=[];
+  const next=records.flatMap(t=>{
+   if(!t.members.some(p=>absent.has(p)))return [t];
+   const members=t.members.map(p=>absent.has(p)?null:p),candidates=members.filter(Boolean);
+   if(!candidates.length){ended.push(t.code);return [];}
+   const old=leader(t),changed=absent.has(old);
+   const host=changed?candidates[chooseHost(candidates.length)]:old;
+   if(changed)changedHosts.push(t.code);
+   return [{...t,members,leader:host,hostVersion:(t.hostVersion??0)+Number(changed),
+    hostName:changed?(member(host)?.name??'队友'):t.hostName,
+    follow:(t.follow??[]).filter(p=>!absent.has(p)&&p!==host)}];
+  });
+  commit(next);
+  for(const id of absent)drafts.delete(id);
+  for(const code of [...changedHosts,...ended])lastStarts.delete(code);
+ }
  function select(id,mode,x,z){
   const t=find(id);if(!t)fail('你还没有加入队伍',409);
   const host=id===leader(t);
@@ -96,5 +119,6 @@ export function makeFlightTeams({load=()=>[],save=()=>{},makeCode,selectPoint=()
   if(f.host&&f.shared)lastStarts.set(t.code,f.shared);
  }
  return {get,has:id=>!!find(id),peers:id=>find(id)?.members.filter(p=>p&&p!==id)??[],
-  create,join,leave,select,flight,launched};
+  members:()=>records.flatMap(t=>t.members.filter(Boolean)),
+  hostChange:id=>hostChange(find(id)),disconnect,create,join,leave,select,flight,launched};
 }

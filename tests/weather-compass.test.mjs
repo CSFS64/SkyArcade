@@ -95,7 +95,7 @@ test('OSD text can be hidden and restored without changing custom captions',()=>
 });
 
 test('LWIR colour scale and spot meter are optional, movable OSD items',()=>{
- assert.equal(normalizeHudElements(null).thermalScale,true);assert.equal(normalizeHudElements(null).thermalSpot,true);
+ assert.equal(normalizeHudElements(null).thermalScale,true);assert.equal(normalizeHudElements(null).thermalSpot,false);assert.equal(normalizeHudElements(null).pitch,false);
  assert.equal(normalizeHudElements({thermalSpot:false}).thermalSpot,false);
  assert.deepEqual(normalizeHudLayout({thermalOsd:{x:.9,y:.5,scale:1.2},thermalSpot:{x:.5,y:.5,scale:.8}}),{thermalOsd:{x:.9,y:.5,scale:1.2},thermalSpot:{x:.5,y:.5,scale:.8}});
 });

@@ -37,7 +37,7 @@ body.hud-editing #overlay{display:none}
 
 /* Local game-over snapshot above video, below independent HUDs. */
 #endFrame{position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
-#endFrame[hidden],#endNotice[hidden],#endRestart[hidden]{display:none}
+#endFrame[hidden],#endNotice[hidden],#endRestart[hidden],#endWatch[hidden]{display:none}
 #endNotice{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;color:#ff3333;font:600 clamp(18px,2.5vw,32px) monospace;letter-spacing:.06em;text-shadow:0 1px 4px #000b;white-space:nowrap;pointer-events:none}
 #endRestart{position:fixed;right:18px;bottom:18px;z-index:5;width:auto;padding:6px 10px;font:500 12px system-ui,sans-serif;background:#202020a0;color:#fff;border:1px solid #ffffff35;letter-spacing:0}
 #endCountdown{margin-left:8px;opacity:.8;font-variant-numeric:tabular-nums}
@@ -157,10 +157,10 @@ dialog .mapping-grid{border-top:1px solid var(--ui-line);padding:12px 0}
 dialog .mapping-grid strong{color:var(--ui-red);font-weight:600}
 dialog .axis-settings input[type=number]{margin:0;padding:7px 5px}
 dialog .settings-buttons{border-top:1px solid var(--ui-line);padding-top:17px;margin-top:20px;justify-content:flex-end}
-dialog .settings-buttons button,#hudEditToolbar button,#endRestart{position:relative;width:auto;min-height:36px;padding:8px 16px;color:var(--ui-cyan);background:var(--ui-ink);border:1px solid var(--ui-line);border-radius:0;font:600 13px/1.4 system-ui;clip-path:polygon(0 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%);transition:color .12s,background-color .12s,border-color .12s,transform .12s}
+dialog .settings-buttons button,#hudEditToolbar button,#endRestart,#endWatch{position:relative;width:auto;min-height:36px;padding:8px 16px;color:var(--ui-cyan);background:var(--ui-ink);border:1px solid var(--ui-line);border-radius:0;font:600 13px/1.4 system-ui;clip-path:polygon(0 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%);transition:color .12s,background-color .12s,border-color .12s,transform .12s}
 dialog .settings-buttons button{flex:0 1 180px;margin:0}
 dialog #closeSettings,dialog #hudTextApply,#hudLayoutSave{color:var(--ui-ink);background:var(--ui-cyan);border-color:var(--ui-cyan)}
-dialog .settings-buttons button:hover:not(:disabled),#hudEditToolbar button:hover:not(:disabled),#endRestart:hover{color:var(--ui-yellow);border-color:var(--ui-yellow);background:var(--ui-ink)}
+dialog .settings-buttons button:hover:not(:disabled),#hudEditToolbar button:hover:not(:disabled),#endRestart:hover,#endWatch:hover{color:var(--ui-yellow);border-color:var(--ui-yellow);background:var(--ui-ink)}
 dialog .settings-buttons button:active:not(:disabled),#hudEditToolbar button:active:not(:disabled){transform:translateX(2px);background:var(--ui-yellow);color:var(--ui-ink)}
 dialog :focus-visible,#hudEditToolbar :focus-visible{outline:1px solid var(--ui-yellow);outline-offset:2px}
 #hudEditToolbar{background:var(--ui-panel);border:1px solid var(--ui-line);border-top:2px solid var(--ui-red);border-radius:0;color:var(--ui-red);animation:terminal-dialog .22s var(--ui-ease)}
@@ -322,7 +322,7 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
 #teamPanel .field-label{margin:0 0 2px}
 #teamPanel .menu-name input{min-width:0;letter-spacing:.14em;font:600 clamp(18px,5.2vw,23px)/1.4 "Consolas",monospace;text-transform:uppercase}
 #teamPanel .menu-name input::placeholder{font:500 14px/1.4 "Microsoft YaHei",system-ui,sans-serif;letter-spacing:.04em;color:var(--ui-text);opacity:.85}
-#teamPanel #teamInvite{cursor:text;user-select:all;padding-right:4px}
+#teamPanel #teamInvite{cursor:default;padding-right:4px}
 #teamCopy{width:auto;flex:none;border-radius:0;border:1px solid transparent;background:none;padding:7px 12px;color:var(--ui-cyan);font:600 14px/1.5 system-ui;text-shadow:inherit}
 #teamCopy:is(:hover,:focus-visible){color:var(--ui-yellow);border-color:currentColor;background:var(--ui-ink);outline:0}
 #teamStatus{color:var(--ui-cyan);margin:8px 0}
@@ -378,13 +378,30 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
  width:auto;min-width:15ch;max-width:100%;padding:4px 5px;border:0;border-radius:0;background:none;text-align:right;
  color:var(--ui-cyan);font:600 clamp(11px,1.2vw,14px)/1.4 "Consolas",monospace;
  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
- user-select:text;text-shadow:0 1px 3px #000;
+ text-shadow:0 1px 3px #000;
 }
 #teamCoords:not(:disabled):is(:hover,:focus-visible){color:var(--ui-yellow);outline:1px solid currentColor}
 #teamMap{display:block;width:100%;height:clamp(220px,47dvh,560px);border:1px solid var(--ui-line);background:var(--ui-ink);margin:0 0 6px}
-#teamSpawnOptions{display:flex;gap:0 8px;margin:3px 0 5px}
-#overlay #teamSpawnOptions button{width:auto;min-width:0;min-height:32px;padding-right:24px;font-size:14px;white-space:nowrap}
-#overlay #teamSpawnOptions [aria-pressed="true"]{color:var(--ui-cyan);border-bottom-color:var(--ui-cyan)}
+#teamSpawnOptions{
+ display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;position:relative;
+ margin:3px 0 8px;--choice-size:50%;--choice-offset:0%;
+}
+#teamSpawnOptions[data-mode="follow"]{--choice-offset:100%}
+#teamSpawnOptions[data-host="true"]{--choice-size:100%;--choice-offset:0%}
+#teamSpawnOptions::after{
+ content:'';position:absolute;bottom:0;left:0;width:var(--choice-size);height:2px;
+ background:var(--ui-cyan);transform:translateX(var(--choice-offset));transition:transform .22s var(--ui-ease);pointer-events:none;
+}
+#overlay #teamSpawnOptions button{
+ width:100%;min-width:0;min-height:31px;padding:3px 12px;justify-content:center;
+ margin:0;background:none;border:0;color:var(--ui-text);font-size:14px;white-space:nowrap;transition:color .14s;
+}
+#overlay #teamSpawnOptions button::before,#overlay #teamSpawnOptions button::after{content:none}
+#overlay #teamSpawnOptions [aria-pressed="true"]{color:var(--ui-cyan)}
+#overlay #teamSpawnOptions button:is(:hover,:focus-visible):not(:disabled){color:var(--ui-yellow)}
+#overlay #teamSpawnOptions button:focus-visible{outline:1px solid var(--ui-yellow);outline-offset:-2px}
+#overlay #teamSpawnOptions button:active:not(:disabled){background:none;transform:none}
+@media(prefers-reduced-motion:reduce){#teamSpawnOptions::after{transition:none}}
 .team-launch-strip{
  display:grid;grid-template-columns:minmax(0,1fr) 280px;align-items:center;
  gap:8px 12px;padding-top:7px;border-top:1px solid var(--ui-line);
@@ -418,12 +435,13 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
 #flightMenu::backdrop{background:transparent}
 .flight-menu-body{padding:14px 17px 9px}
 .flight-menu-body .settings-heading{position:static;margin:0}
-.flight-menu-body>button{
+.flight-menu-actions>button{
  text-align:left;width:100%;border:0;border-bottom:1px solid var(--ui-line);border-radius:0;
  background:transparent;color:var(--ui-cyan);font:600 15px/1.35 system-ui;
 }
-.flight-menu-body>button:is(:hover,:focus-visible){color:var(--ui-yellow)}
-#flightMenuExit{color:var(--ui-red)}
+.flight-menu-actions>button:is(:hover,:focus-visible){color:var(--ui-yellow)}
+#flightMenuExit,#flightMenuConfirmExit{color:var(--ui-red)}
+#flightMenuConfirm p{margin:2px 0 10px;font-size:13px}
 #flightMenuStatus{font:12px/1.55 system-ui;margin:6px 0 0;color:var(--ui-yellow)}
 
 #spectatorBar{
@@ -433,6 +451,23 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
 }
 #spectatorBar[hidden]{display:none}
 #spectatorName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#spectatorExit{width:auto;white-space:nowrap;background:none;border:1px solid var(--ui-line);border-radius:0;color:var(--ui-text);font-size:12px;padding:6px 8px}
-#spectatorExit:is(:hover,:focus-visible){color:var(--ui-yellow);border-color:currentColor}
-body.spectator-view :is(#videoView,#endFrame,#telemetryPanel,header,#help,#hudCompass,#hudRoll,#thermalOsd,#thermalSpot,#thermalHint){visibility:hidden!important}
+#spectatorNext,#spectatorExit{width:auto;white-space:nowrap;background:none;border:1px solid var(--ui-line);border-radius:0;color:var(--ui-text);font-size:12px;padding:6px 8px}
+#spectatorNext:is(:hover,:focus-visible),#spectatorExit:is(:hover,:focus-visible){color:var(--ui-yellow);border-color:currentColor}
+body.spectator-view :is(#videoView,#endFrame,header,#help,#thermalHint){visibility:hidden!important}
+body.spectator-view #telemetryPanel>:not(#telemetry){display:none}
+#endWatch{
+ position:fixed;right:max(6px,env(safe-area-inset-right));bottom:calc(max(6px,env(safe-area-inset-bottom)) + 38px);
+ left:auto;top:auto;z-index:5;width:max-content;min-height:32px;padding:6px 10px;
+}
+#teamEvent{
+ position:fixed;z-index:8;top:max(18px,env(safe-area-inset-top));right:max(18px,env(safe-area-inset-right));
+ max-width:calc(100vw - 36px);padding:7px 12px;border-left:2px solid var(--ui-cyan);
+ background:#10151ef2;color:var(--ui-cyan);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;pointer-events:none;
+}
+#teamEvent[hidden],#spectatorNext[hidden],#flightMenu [hidden]{display:none!important}
+
+/* No incidental text or native image dragging around the game. Editable
+   fields and the application's own HUD pointer gestures remain usable. */
+html,body{-webkit-user-select:none;user-select:none}
+input:not([readonly]),textarea,[contenteditable="true"]{-webkit-user-select:text;user-select:text}
+img,a{-webkit-user-drag:none}

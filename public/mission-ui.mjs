@@ -117,7 +117,7 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
 
 // The roster owns the only team takeoff button. Planning is a visual state
 // within this page, so cancelling it never means leaving the team.
-export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,startFlight,startWatch,onWatchIntent}){
+export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,startFlight,startWatch,onWatchIntent,onHostChange,onTeamPresence}){
  const $=id=>document.getElementById(id),overlay=$('overlay'),panel=$('teamPanel'),map=$('teamMap'),pane=$('teamSpawn');
  const input=$('teamCode'),invite=$('teamInvite');
  const active=()=>!panel.hidden&&!overlay.hidden;
@@ -197,6 +197,8 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
     set('teamHint',rosterNote||defaultRosterHint());
     const coords=coordinateText();set('teamCoords',coords||'—');$('teamCoords').disabled=!coords;
     $('teamSpawnFollow').hidden=team.host;
+    $('teamSpawnOptions').dataset.mode=team.mode;
+    $('teamSpawnOptions').dataset.host=String(team.host);
     for(const [id,mode] of [['teamSpawnManual','manual'],['teamSpawnFollow','follow']]){
      $(id).disabled=writing;$(id).setAttribute('aria-pressed',String(team.mode===mode));
     }
@@ -228,6 +230,8 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
   epoch++;reading=false;
   const prior=team,changed=!known||prior?.code!==next?.code;
   team=next;known=true;readError='';
+  if(team?.hostChange)onHostChange(team.hostChange,team.host);
+  if(team&&changed)onTeamPresence();
   if(changed){
    planning=false;input.value='';rosterNotice();
    if(prior&&!team&&active()){
@@ -331,28 +335,25 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
   input.value=code;
   void change('join',code);
  };
- invite.onclick=()=>invite.select();
+ async function copyLobbyText(value){
+  try{await navigator.clipboard.writeText(value);return true;}catch{}
+  const el=document.createElement('textarea'),prior=document.activeElement;
+  el.value=value;el.setAttribute('aria-hidden','true');el.tabIndex=-1;
+  Object.assign(el.style,{position:'fixed',left:'-2000px',top:'0',opacity:'0'});
+  document.body.append(el);el.select();
+  try{return document.execCommand('copy');}
+  catch{return false;}
+  finally{el.remove();prior?.focus({preventScroll:true});}
+ }
  $('teamCopy').onclick=async()=>{
   const code=team?.code;if(!code)return;
-  try{
-   await navigator.clipboard.writeText(code);
-   if(hasMap()&&code===team.code)rosterNotice('邀请码已复制',false,2100);
-  }catch{
-   if(!hasMap()||code!==team.code)return;
-   invite.focus();invite.select();rosterNotice('已选中邀请码，可手动复制。',false,2100);
-  }
+  const copied=await copyLobbyText(code);
+  if(hasMap()&&code===team.code)rosterNotice(copied?'邀请码已复制':'未能访问剪贴板。',!copied,2100);
  };
  $('teamCoords').onclick=async()=>{
   const coords=coordinateText();if(!coords||!planning)return;
-  try{
-   await navigator.clipboard.writeText(coords);
-   if(hasMap()&&planning)mapNotice('起飞点坐标已复制',false,2000);
-  }catch{
-   if(!hasMap()||!planning)return;
-   const range=document.createRange();range.selectNodeContents($('teamCoords'));
-   const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
-   mapNotice('已选中坐标，可手动复制。',false,2000);
-  }
+  const copied=await copyLobbyText(coords);
+  if(hasMap()&&planning)mapNotice(copied?'起飞点坐标已复制':'未能访问剪贴板。',!copied,2000);
  };
  function show(page){
   panel.hidden=page!=='team';
@@ -370,5 +371,6 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
   if(active()&&view==='member')void refresh();
  },2000);
  return {show,sync,back,active,render,refresh,ready,report:mapNotice,memberNotice:rosterNotice,
-  soloAllowed:()=>known&&!team&&!writing,hasTeam:()=>!!team,busy:()=>writing};
+  soloAllowed:()=>known&&!team&&!writing,hasTeam:()=>!!team,
+  selfId:()=>team?.members.find(m=>m.self)?.id,busy:()=>writing};
 }

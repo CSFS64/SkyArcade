@@ -86,7 +86,7 @@ export function bankFromPose(q){
  return -Math.atan2(m21,m22);
 }
 // Optional game-display components. Preferences only affect drawing.
-export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:true,text:true,thermalScale:true,thermalSpot:true});
+export const hudElementDefaults=Object.freeze({horizon:true,roll:true,center:true,pitch:false,text:true,thermalScale:true,thermalSpot:false});
 export const hudCenterStyles=Object.freeze(['heart','cross','triangle','circle']);
 export function normalizeHudCenterStyle(value){return hudCenterStyles.includes(value)?value:'heart'}
 export function normalizeHudElements(value){
@@ -105,7 +105,7 @@ export function pitchFromPose(q){
 export const HUD_INTERVAL_MS=100;
 export const hudTextDefaults=Object.freeze({top:'SKY',bottom:'ARCADE'});
 export function normalizeHudText(value){
- const clean=(v,fallback)=>typeof v==='string'?Array.from(v.replace(/[\r\n\t]/g,' ').trim()).slice(0,20).join(''):fallback;
+ const clean=(v,fallback)=>typeof v==='string'?Array.from(v.replace(/[\r\n\t]/g,' ').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,20).join(''):fallback;
  return {top:clean(value?.top,hudTextDefaults.top),bottom:clean(value?.bottom,hudTextDefaults.bottom)};
 }
 export function makeRollIndicator(root){
@@ -195,15 +195,22 @@ export function installHudTextSettings(roll){
  get('hudTextCancel').onclick=()=>dialog.close();
  const apply=()=>{
   saved=normalizeHudText({top:get('hudTextTop').value,bottom:get('hudTextBottom').value});
-  roll.setText(saved);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}dialog.close();
+  roll.setText(saved);try{localStorage.setItem(key,JSON.stringify(saved))}catch{}document.dispatchEvent(new Event('sky-hud-saved'));dialog.close();
  };
  get('hudTextApply').onclick=apply;
  installDialogDismiss(dialog,apply);
+ Object.defineProperty(dialog,'savedHudText',{get:()=>({...saved})});
  return dialog;
 }
 
 // Local, presentation-only layout preferences. No simulation inputs.
 const layoutIds=['hudCompass','hudRoll','telemetryPanel','thermalOsd','thermalSpot'];
+// Default placement matches the stock overlay; the edited centre/compass sizes
+// apply only to new layouts and explicit resets.
+export const hudLayoutDefaults=Object.freeze({
+ hudRoll:Object.freeze({x:.5,y:.5,scale:.91}),
+ hudCompass:Object.freeze({x:.5,y:.894,scale:.95})
+});
 const limit=(n,a,b)=>Math.max(a,Math.min(b,n));
 export function normalizeHudLayout(input){
  const result={};
@@ -215,17 +222,24 @@ export function normalizeHudLayout(input){
  }
  return result;
 }
+// The spectator payload is bounded presentation data only. No runtime inputs,
+ // stream settings, account information or unknown properties are copied.
+export function normalizeHudShare(value){
+ return {layout:normalizeHudLayout(value?.layout??hudLayoutDefaults),
+  elements:normalizeHudElements(value?.elements),text:normalizeHudText(value?.text)};
+}
 export function fitHudLayout(item,w,h,vw,vh){
  const maxScale=Math.max(.01,Math.min(2.5,(vw-8)/Math.max(1,w),(vh-8)/Math.max(1,h)));
  const scale=limit(item.scale,Math.min(.35,maxScale),maxScale);
  const halfW=w*scale/2,halfH=h*scale/2;
  return {scale,x:limit(item.x*vw,halfW,vw-halfW)/vw,y:limit(item.y*vh,halfH,vh-halfH)/vh};
 }
-export function installHudLayoutEditor(roll){
+export function installHudLayoutEditor(roll,textSettings){
  const key='sky.hud.layout.v1',get=id=>document.getElementById(id),layer=get('hudEditor');
  const names={hudCompass:'航向',hudRoll:'横滚',telemetryPanel:'遥测',thermalOsd:'红外色标',thermalSpot:'红外测温'};
  const roots=Object.fromEntries(layoutIds.map(id=>[id,get(id)]));
- let saved={};try{saved=normalizeHudLayout(JSON.parse(localStorage.getItem(key)||'{}'))}catch{}
+ let saved=normalizeHudLayout(hudLayoutDefaults);
+ try{const raw=localStorage.getItem(key);if(raw!==null)saved=normalizeHudLayout(JSON.parse(raw));}catch{}
  const elementKey='sky.hud.elements.v1';
  let savedElements=normalizeHudElements();try{savedElements=normalizeHudElements(JSON.parse(localStorage.getItem(elementKey)||'null'))}catch{}
  let draftElements=normalizeHudElements(savedElements);
@@ -238,12 +252,12 @@ export function installHudLayoutEditor(roll){
  for(const [key,id] of Object.entries(elementIds))get(id).addEventListener('change',()=>{draftElements[key]=get(id).checked;applyElements()});
  get('hudCenterStyle').addEventListener('change',()=>{draftElements.centerStyle=normalizeHudCenterStyle(get('hudCenterStyle').value);applyElements()});
  applyElements();
- let draft=normalizeHudLayout(saved),active=false,selected=null,drag=null;
+ let draft=normalizeHudLayout(saved),active=false,selected=null,drag=null,remote=null;
  const frames={};
  const clampItem=(id,item)=>fitHudLayout(item,roots[id].offsetWidth,roots[id].offsetHeight,Math.max(1,innerWidth),Math.max(1,innerHeight));
  function apply(){
   for(const id of layoutIds){
-   const el=roots[id],s=draft[id];
+   const el=roots[id],s=(remote?.layout??draft)[id];
    if(!s){for(const p of ['left','top','bottom','right','transform'])el.style.removeProperty(p);continue}
    const a=clampItem(id,s);
    el.style.left=a.x*100+'%';el.style.top=a.y*100+'%';el.style.right='auto';el.style.bottom='auto';
@@ -314,7 +328,11 @@ export function installHudLayoutEditor(roll){
   if(!active)return;
   blankPointer=null;
   if(drag){const pointer=drag.pointer;drag=null;if(layer.hasPointerCapture(pointer))layer.releasePointerCapture(pointer)}
-  if(commit){saved=normalizeHudLayout(draft);savedElements=normalizeHudElements(draftElements);try{localStorage.setItem(key,JSON.stringify(saved));localStorage.setItem(elementKey,JSON.stringify(savedElements))}catch{}}
+  if(commit){
+   saved=normalizeHudLayout(draft);savedElements=normalizeHudElements(draftElements);
+   try{localStorage.setItem(key,JSON.stringify(saved));localStorage.setItem(elementKey,JSON.stringify(savedElements))}catch{}
+   document.dispatchEvent(new Event('sky-hud-saved'));
+  }
   draftElements=normalizeHudElements(savedElements);applyElements();
   draft=normalizeHudLayout(saved);active=false;layer.hidden=true;document.body.classList.remove('hud-editing');
   apply();
@@ -331,7 +349,7 @@ export function installHudLayoutEditor(roll){
  get('hudLayoutClose').onclick=()=>finish(true);
  get('hudCenterX').onclick=()=>center('x');get('hudCenterY').onclick=()=>center('y');
  get('hudLayoutCancel').onclick=()=>finish(false);
- get('hudLayoutReset').onclick=()=>{draft={};draftElements=normalizeHudElements();applyElements();select(null);apply();refresh()};
+ get('hudLayoutReset').onclick=()=>{draft=normalizeHudLayout(hudLayoutDefaults);draftElements=normalizeHudElements();applyElements();select(null);apply();refresh()};
  addEventListener('resize',()=>{apply();refresh()});
  if(typeof ResizeObserver==='function'){
   const observer=new ResizeObserver(()=>{apply();refresh()});
@@ -339,5 +357,13 @@ export function installHudLayoutEditor(roll){
  }
  apply();
  // The thermal widgets are shown by the game only in LWIR; their show/hide choice is read from here.
- return {get active(){return active},get elements(){return draftElements},refresh,cancel:()=>finish(false)};
+ function showRemote(profile){
+  remote=profile?normalizeHudShare(profile):null;
+  if(remote){roll.setElements(remote.elements);roll.setText(remote.text);}
+  else{applyElements();roll.setText(textSettings?.savedHudText);}
+  apply();
+ }
+ return {get active(){return active},get elements(){return remote?.elements??draftElements},
+  savedProfile:()=>normalizeHudShare({layout:saved,elements:savedElements,text:textSettings?.savedHudText}),
+  showRemote,refresh,cancel:()=>finish(false)};
 }

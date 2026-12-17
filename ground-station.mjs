@@ -81,7 +81,7 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
  server.on('error',e=>{listening=false;console.warn('Ground station unavailable: '+e.message);});
  server.on('listening',()=>{listening=true;console.log('Ground station: http://'+host+':'+server.address().port);});
  if(port>0)server.listen(port,host);
- return {server,issue:grants.issue,info:()=>({enabled:listening,port,publicUrl}),
+ return {server,issue:grants.issue,revokePlayer:grants.revoke,info:()=>({enabled:listening,port,publicUrl}),
   bindBrowser(req,res,id){
    if(!listening)return false;
    const grant=grants.issueAuto(id);if(!grant)return false;
