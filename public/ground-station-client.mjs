@@ -235,8 +235,8 @@ function drawPlaces(){
 function drawMissions(){
  for(const t of round?.targets??[]){
   const p=screen(t.x,t.z);if(p.x<-30||p.x>W()+30||p.y<-30||p.y>H()+30)continue;
-  const inactive=t.done||t.expired;
-  // Pin tip is the precise house coordinate. No footprint or radius overlay.
+  const inactive=t.done;
+  // The tip marks a fictional check-in waypoint.
   ctx.save();ctx.translate(p.x,p.y);ctx.beginPath();ctx.moveTo(0,0);
   ctx.bezierCurveTo(-4,-7,-10,-11,-10,-19);ctx.arc(0,-19,10,Math.PI,0);ctx.bezierCurveTo(10,-11,4,-7,0,0);ctx.closePath();
   ctx.fillStyle=inactive?'#596963':'#e17827';ctx.fill();ctx.strokeStyle='#182229';ctx.lineWidth=1.7;ctx.stroke();
@@ -244,16 +244,39 @@ function drawMissions(){
  }
 }
 function updateMissionList(r){
- round=r;const signature=JSON.stringify(r);if(signature===missionSignature)return;missionSignature=signature;
- const list=$('missionRows');list.replaceChildren();$('missionList').hidden=!r?.targets?.length;
- $('missionCount').textContent=r?r.targets.filter(t=>t.done).length+'/'+r.targets.length:'';
- for(const t of r?.targets??[]){const b=document.createElement('button');b.type='button';b.className=t.done||t.expired?'done':'';
-  b.textContent='任务 '+t.slot+' · '+t.points+' 分';const small=document.createElement('small');small.textContent='X '+Math.round(t.x)+'  Z '+Math.round(t.z)+(t.done?' · '+t.winner:t.expired?' · 已超时':'');b.append(small);
-  b.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};list.append(b);
- }redraw();
+ round=r;
+ const targets=r?.targets??[],byId=new Map([...$('missionEntries').children].map(b=>[b.dataset.waypoint,b]));
+ const signature=JSON.stringify(targets.map(t=>[t.id,t.slot,t.done]));
+ const changed=signature!==missionSignature;missionSignature=signature;
+ $('missionList').hidden=lobbyMap;
+ const count=targets.filter(t=>!t.done).length;
+ $('missionCount').textContent=count?count+' 个':'';
+ const hints={pair:'配对游戏后可查看附近航点。',waiting:'起飞后自动发布附近航点。',refreshing:'正在为附近空域补充航点。',outside:'请先朝本次起飞区域返回。'};
+ $('missionHint').textContent=count?'航点 '+r.radius+' 米内、离地 '+r.minAgl+'–'+r.maxAgl+' 米可打卡。':hints[r?.status]??'暂时无法读取航点。';
+ const entries=[];
+ for(const t of targets){
+  let b=byId.get(t.id);
+  if(!b){
+   b=document.createElement('button');b.type='button';b.dataset.waypoint=t.id;
+   b.append(document.createElement('span'),document.createElement('small'),document.createElement('small'));
+   b.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};
+  }
+  b.className=t.done?'done':'';
+  b.children[0].textContent='航点 '+t.slot+' · '+t.points+' 分';
+  const minutes=Math.max(0,Math.ceil((t.expires-Date.now())/60000));
+  const distance=t.distance<1000?t.distance+' 米':(t.distance/1000).toFixed(1)+' 公里';
+  b.children[1].textContent=t.done?(t.winner?'已完成 · '+t.winner:'已完成'):distance+' · '+(minutes?'剩 '+minutes+' 分钟':'已过期');
+  b.children[2].textContent='X '+Math.round(t.x)+' · Z '+Math.round(t.z);
+  entries.push(b);
+ }
+ if(changed){$('missionEntries').replaceChildren(...entries);redraw();}
 }
 $('missionToggle').onclick=()=>{const rows=$('missionRows');rows.hidden=!rows.hidden;$('missionToggle').setAttribute('aria-expanded',String(!rows.hidden));};
-async function pollMissions(){if(missionBusy)return;missionBusy=true;try{const r=await req('/api/missions');updateMissionList(r.round);}catch{}finally{missionBusy=false;}}
+async function pollMissions(){
+ if(missionBusy)return;missionBusy=true;
+ try{const r=await req('/api/missions',{credentials:explicitPair?'omit':'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});updateMissionList(r.round);}
+ catch{}finally{missionBusy=false;}
+}
 function draw(){
  ctx.clearRect(0,0,W(),H());ctx.fillStyle='#26352d';ctx.fillRect(0,0,W(),H());if(!bounds)return;
  const a=screen(bounds.minX,bounds.minZ),b=screen(bounds.maxX,bounds.maxZ),s=world.tileSize,list=visible();
@@ -327,6 +350,6 @@ try{
   status();redraw();
  };
  worker.onerror=()=>{workerReady=false;mapMessage='地图生成失败';status();};worker.postMessage({kind:'init',world,compact:lobbyMap});
- if(!lobbyMap){setInterval(poll,500);void poll();setInterval(pollMissions,1000);void pollMissions();}
+ if(!lobbyMap){setInterval(poll,500);void poll();setInterval(pollMissions,2000);void pollMissions();}
  addEventListener('resize',resize);
 }catch(e){mapMessage='地图加载失败';status();console.error(e);}

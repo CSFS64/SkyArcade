@@ -1,7 +1,23 @@
-# World missions and accounts
+# Scenic check-ins and accounts
 Run npm start, then open localhost:5180 and localhost:5181. Register or log in at the flight menu; existing idle guest data can be upgraded by registration. Guests can fly but cannot score. Registered display names are fixed to usernames. Passwords use salted scrypt, and login/register are rate limited. Login rotates the game token and ends any prior flight for the same account. Logout is available on the saved-account page and flight preparation/pause menu. It revokes the game session and ground station grants, stops the current flight, and preserves the account and score. No email/password recovery is included. Use HTTPS before public deployment.
-The server chooses three actual residential buildings in different fictional settlements each round. Arrival is checked against server-owned flight poses only: within 60 m horizontally and 20–250 m above the target ground (also at least 5 m above the building). Each target awards 100 points exactly once. A round closes when all targets are claimed or 20 real minutes elapse; the next starts after 10 seconds. Rounds, winners and scores persist in SQLite. Rankings use score descending then username ascending. Top 10 plus own rank are shown.
-Map pins point to exact building coordinates, with a compact clickable coordinate list. Fictional Ukrainian and Chinese settlement names are stable for the world seed/layout and zoom-filtered to avoid overlap.
-Customize mission-presentation.json: speaker, message, avatar, durationMs. Default avatar is public/mission-avatar.svg; alternatively place mission-avatar.png or mission-avatar.jpg in public and change avatar to the matching /mission-avatar.png or /mission-avatar.jpg. Configuration is read on polling; newly issued rounds display it.
+## Nearby scenic check-ins
+
+The server places fictional map waypoints around players in active flights, not on buildings. Newly placed waypoints use the 2–3, 4–8, 9–13, and over 13–16 km bands; the board tries to offer a mix and serves pilots with fewer nearby choices first. A game-only 16 km radius from this flight's starting point avoids placing markers far beyond the same trip. This allocation doesn't read or change the radio/graphics model. If a distance band is unavailable at a map edge, the scheduler uses another band; it doesn't create distant fillers. An empty server doesn't seed new waypoints.
+
+Shared waypoints replenish independently. Pair the Ground Station with the game, then open **附近航点** after takeoff. It shows the closest options, straight-line distance, time remaining, and clickable coordinates. Difficulty is not shown. Check in within 60 m horizontally at 20–250 m above the waypoint ground. The server checks its own flight poses. The first registered player to check in gets 100 points; guests can view and fly the route without scoring. Check-ins and scores persist in SQLite, and old scores are retained. Rankings still sort by score and username.
+
+Edit `mission-rules.json` and restart the server after changes. Set `SKY_MISSIONS_CONFIG` to use a separate local file instead of editing the tracked example.
+
+| Setting | Default | Accepted range |
+| --- | ---: | ---: |
+| `nearbyCount` | 4 | 1–8 |
+| `maxActive` | 64 | 1–256 (at least `nearbyCount`) |
+| `refreshSeconds` | 12 | 5–120 |
+| `lifetimeMinutes` | 24 | 8–90 |
+| `orphanSeconds` | 90 | 30–600 |
+
+`nearbyCount` is a display limit and replenishment goal, not a guarantee on a full board. The server retires waypoints that have been outside all active players' reachable areas for `orphanSeconds` while the server is occupied; recent locations are avoided on replenishment. The standalone map still shows stable fictional settlement names, but they are not used to place check-ins.
+
+Customize `mission-presentation.json`: `speaker`, `message`, `avatar`, `durationMs`. It is read when the game polls; notices for later check-ins are rate-limited. Default avatar is `public/mission-avatar.svg`; alternatively put `mission-avatar.png` or `mission-avatar.jpg` in `public` and point `avatar` at it.
 
 Entry order: click start → separate account login/registration (or explicit guest choice) → scene initialization and performance test → flight menu. Saved account sessions require only Continue; explicit logout is available on the account page and flight menu. Logging out after admission reloads the welcome screen; logging out before admission returns to the login form. The flight menu no longer embeds the credential form. The ranking is an unboxed text overlay on the original menu background.

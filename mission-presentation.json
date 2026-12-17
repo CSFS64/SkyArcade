@@ -1,6 +1,6 @@
 {
   "speaker": "世界任务中心",
-  "message": "新一轮飞行挑战已发布。请查看地面站任务坐标。",
+  "message": "附近有新的航点，可在地面站查看。",
   "avatar": "/mission-avatar.svg",
   "durationMs": 7000
 }

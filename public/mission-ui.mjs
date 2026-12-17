@@ -8,7 +8,7 @@ function setExitNotice(cause){try{if(cause)sessionStorage.setItem(exitNoticeKey,
 
 export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=false,onMode=()=>{},onLogout=()=>{},onLogoutError=()=>{},onSessionLoss=()=>{}}){
  const $=id=>document.getElementById(id);
- let account=null,authBusy=false,lastRound=null,pendingNotice=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false,checkBusy=false,exitMessage='';
+ let account=null,authBusy=false,lastCheckin=0,lastNoticeAt=0,pendingNotice=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false,checkBusy=false,exitMessage='';
  let resolveAdmission;const admission=new Promise(resolve=>{resolveAdmission=resolve;});
  const sessionKey=isolated?'sky.isolated.session':'sky.session',storage=()=>isolated?sessionStorage:localStorage;
  const saveToken=t=>{
@@ -105,10 +105,12 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
  $('missionPortrait').addEventListener('error',()=>{if(!$('missionPortrait').src.endsWith('/mission-avatar.svg'))$('missionPortrait').src='/mission-avatar.svg';});
  async function poll(){
   if(pollBusy)return;pollBusy=true;
-  try{const r=await api('/api/missions',undefined,false);
-   if(r.round?.id&&r.round.id!==lastRound){lastRound=r.round.id;pendingNotice=r.presentation;}
-   if(pendingNotice&&isFlying()){showNotice(pendingNotice);pendingNotice=null;}
-   if(Date.now()-rankAt>5000){rankAt=Date.now();void refreshRank();}
+  try{const r=await api('/api/missions'),now=Date.now();
+   if(['waiting','pair'].includes(r.round?.status)){lastCheckin=0;lastNoticeAt=0;pendingNotice=null;}
+   if(r.round?.status!=='ready')pendingNotice=null;
+   if(r.round?.started&&r.round.started>lastCheckin){lastCheckin=r.round.started;pendingNotice=r.presentation;}
+   if(pendingNotice&&isFlying()&&now-lastNoticeAt>=45000){showNotice(pendingNotice);pendingNotice=null;lastNoticeAt=now;}
+   if(now-rankAt>5000){rankAt=now;void refreshRank();}
   }catch{}finally{pollBusy=false;}
  }
  return {restore,poll,renderAccount,refreshRank,invalidateSession,account:()=>account,ready:()=>initialized,busy:()=>authBusy,admitted:()=>admitted,waitForAdmission:()=>admission};
