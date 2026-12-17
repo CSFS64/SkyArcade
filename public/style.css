@@ -305,3 +305,38 @@ dialog .settings-heading{position:sticky;top:0;z-index:3;display:flex;align-item
  #overlay[data-page="flight"] .menu-primary,#overlay[data-page="flight"] .menu-secondary{min-height:32px;padding-top:3px;padding-bottom:3px;margin:1px 0}
  #overlay[data-page="flight"] #padDiagnostic{margin-top:8px}
 }
+
+/* Cooperative flight: reuse the flight menu's unboxed terminal controls.
+   Switching pages replaces the action list, never the video or audio footer. */
+#overlay[data-page="team"]{--flight-menu-top:clamp(40px,16vh,150px)}
+#overlay[data-page="team"] .menu-shell{align-self:flex-start;margin-top:var(--flight-menu-top);max-height:calc(100dvh - var(--flight-menu-top) - 84px);padding-top:0;overflow-y:auto;scrollbar-width:none}
+#overlay[data-page="team"] .menu-title-lockup{padding-top:0;margin-bottom:clamp(18px,3.2vh,32px)}
+#overlay #openTeamMenu,#overlay #teamBack{gap:10px;padding-right:30px;flex-wrap:wrap}
+.team-meta{margin-left:auto;color:var(--ui-cyan);font:550 12px/1.4 "Microsoft YaHei",system-ui,sans-serif;letter-spacing:.06em;font-variant-numeric:tabular-nums;white-space:nowrap}
+#overlay :is(#openTeamMenu,#teamBack):is(:focus-visible,:hover,:active) .team-meta{color:inherit}
+#teamPanel{color:var(--ui-text);text-shadow:0 1px 3px #000,0 0 5px #000;animation:terminal-in .22s var(--ui-ease) both}
+#teamPanel form{margin:0}
+#teamPanel .team-hint,#teamStatus{font:13px/1.6 "Microsoft YaHei",system-ui,sans-serif;color:var(--ui-text);margin:0 0 13px;overflow-wrap:anywhere}
+#teamPanel .team-stats{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:18px;font:13px/1.5 system-ui}
+#teamPanel .team-stats strong{margin-left:6px;color:var(--ui-cyan);font:600 16px/1.4 "Consolas",monospace;white-space:nowrap}
+#teamPanel .field-label{margin:0 0 2px}
+#teamPanel .menu-name input{min-width:0;letter-spacing:.14em;font:600 clamp(18px,5.2vw,23px)/1.4 "Consolas",monospace;text-transform:uppercase}
+#teamPanel .menu-name input::placeholder{font:500 14px/1.4 "Microsoft YaHei",system-ui,sans-serif;letter-spacing:.04em;color:var(--ui-text);opacity:.85}
+#teamPanel #teamInvite{cursor:text;user-select:all;padding-right:4px}
+#teamCopy{width:auto;flex:none;border-radius:0;border:1px solid transparent;background:none;padding:7px 12px;color:var(--ui-cyan);font:600 14px/1.5 system-ui;text-shadow:inherit}
+#teamCopy:is(:hover,:focus-visible){color:var(--ui-yellow);border-color:currentColor;background:var(--ui-ink);outline:0}
+#teamStatus{color:var(--ui-cyan);margin:8px 0}
+#teamStatus:empty{display:none}
+#teamStatus[data-error="true"]{color:var(--ui-yellow)}
+#overlay #teamOpenLeave{width:auto;margin-top:12px;min-height:34px;padding-right:32px;font-size:13px}
+@media(max-height:680px){
+ #overlay[data-page="team"]{--flight-menu-top:clamp(20px,9vh,56px)}
+ #overlay[data-page="team"] .menu-title-lockup{margin-bottom:16px}
+ #overlay[data-page="team"] .menu-context{margin-bottom:10px}
+ #teamPanel .team-stats,#teamPanel .team-hint,#teamPanel .menu-name{margin-bottom:9px}
+}
+@media(max-width:420px){
+ #overlay #openTeamMenu{padding-right:22px;gap:4px}
+ #teamSummary{font-size:11px}
+ #teamPanel .menu-name input{letter-spacing:.08em}
+}

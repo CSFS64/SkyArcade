@@ -1,4 +1,4 @@
-import {makeMissionUI} from './mission-ui.mjs';
+import {makeMissionUI,makeTeamMenu} from './mission-ui.mjs';
 import {makeAircraftAvatar,makeWalkerAvatar,remoteSet} from './avatars.mjs';
 import {FLIGHT_HORIZONTAL_FOV} from './ground-overlay.mjs';
 import * as THREE from '/vendor/three.module.js';
@@ -105,38 +105,15 @@ function restore(p,instant=false){desiredPos.set(p.x,p.y,p.z);desiredRot.set(p.q
 const isolatedSession=new URLSearchParams(location.search).get('guest')==='1';
 function persistFlightToken(){try{if(isolatedSession)sessionStorage.setItem('sky.isolated.session',token);else localStorage.setItem('sky.session',token);}catch{}}
 const missionUI=makeMissionUI({api,isolated:isolatedSession,getToken:()=>token,setToken:t=>{token=t;},isJoined:()=>joined,isFlying:()=>joined&&!paused&&!launching&&!needsRestart,onMode:mode=>writeText('menuStage',mode==='register'?'账号注册':'账号登录'),onLogout:()=>{joined=false;clearInterval(netTimer);location.reload();},onLogoutError:message=>writeText('message','退出登录失败：'+message)});
-let currentTeam=null,teamBusy=false;
-function renderTeam(message){
- const locked=teamBusy||launching||(joined&&!needsRestart),t=currentTeam;
- $('teamStatus').textContent=message??(t?'队伍 '+t.code+' · '+t.count+'/'+t.limit+' 人 · 出生位 '+t.slot:'单人出生 · 共享世界');
- if(t)$('teamCode').value=t.code;
- $('teamCode').readOnly=!!t;$('teamCode').disabled=locked;
- $('teamCreate').hidden=$('teamJoin').hidden=!!t;$('teamLeave').hidden=!t;
- for(const id of ['teamCreate','teamJoin','teamLeave'])$(id).disabled=locked;
- if(t)$('teamPanel').open=true;
-}
-async function refreshTeam(){
- if(teamBusy)return;renderTeam();if(!token)return;
- teamBusy=true;renderTeam();let error;
- try{currentTeam=(await api('/api/team')).team;}
- catch(e){error=e.message;}
- finally{teamBusy=false;renderTeam(error);}
-}
-async function changeTeam(action){
- if(teamBusy||launching||(joined&&!needsRestart))return;
- teamBusy=true;renderTeam('正在更新队伍…');let error;
- try{
-  if(!token){const r=await api('/api/join',{name:$('name').value,prepare:true},false);token=r.token;local=r.player;persistFlightToken();}
-  const r=await api('/api/team',{action,code:$('teamCode').value});currentTeam=r.team;
-  if(!currentTeam)$('teamCode').value='';
- }catch(e){error=e.message;}
- finally{teamBusy=false;renderTeam(error);}
-}
-$('teamCreate').onclick=()=>changeTeam('create');
-$('teamJoin').onclick=()=>changeTeam('join');
-$('teamLeave').onclick=()=>changeTeam('leave');
-$('teamPanel').addEventListener('toggle',()=>{if($('teamPanel').open)void refreshTeam();});
-async function begin(reset=false,hold=false){const r=await api('/api/civilian/begin',{reset,hold,name:$('name').value});currentTeam=r.team??null;restore(r.state,true);scenery.acceptAmbient(r.ambient);if(r.station)gameVideoQuality?.setStation(r.station);gameVideoQuality?.reset();videoPreview.resetQuality();if(joined&&endAt===null)videoPreview.restart();compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));needsRestart=false;clearEndScreen();$('join').disabled=!canEnterWorld(preflightResult);}
+const teamMenu=makeTeamMenu({
+ api,getToken:()=>token,inFlight:()=>joined&&!needsRestart,showPage:showMenuPage,
+ prepare:async()=>{
+  if(token)return;
+  const r=await api('/api/join',{name:$('name').value,prepare:true},false);
+  token=r.token;local=r.player;persistFlightToken();
+ }
+});
+async function begin(reset=false,hold=false){const r=await api('/api/civilian/begin',{reset,hold,name:$('name').value});teamMenu.sync(r.team??null);restore(r.state,true);scenery.acceptAmbient(r.ambient);if(r.station)gameVideoQuality?.setStation(r.station);gameVideoQuality?.reset();videoPreview.resetQuality();if(joined&&endAt===null)videoPreview.restart();compass.setWeather(r.weather);(syncPeers(r.peers),walkerAvatars?.sync(r.walkers));needsRestart=false;clearEndScreen();$('join').disabled=!canEnterWorld(preflightResult);}
 async function join(){if(!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy())return false;const b=$('join');b.disabled=true;$('videoCheckRetry').disabled=true;try{const data=await api('/api/join',{token:token||undefined,name:$('name').value},false);token=data.token;local=data.player;acceptCrashes(data);persistFlightToken();await begin(false,launchHold);joined=true;missionUI.renderAccount();setPause(false);writeText('net','已连接');clearInterval(netTimer);netTimer=setInterval(network,50);return true;}catch(e){writeText('message',e.status===401?'会话失效，请刷新并重新登录':e.message||'起飞失败，请重试');console.error(e);return false;}finally{b.disabled=!canEnterWorld(preflightResult);$('videoCheckRetry').disabled=false;}}
 const prefKey='sky.controller.v2';
 let prefs=normalizeSettings();try{prefs=normalizeSettings(JSON.parse(localStorage.getItem(prefKey)||'{}'));}catch{}
@@ -287,7 +264,18 @@ function clearEndScreen(){
 }
 $('endRestart').onclick=()=>{if(endNoticeAt!==null&&!endMenu)openEndMenu()};
 function livePresentation(){return joined&&!needsRestart&&endAt===null&&!document.hidden;}
-function showMenuPage(page){const overlay=$('overlay');overlay.dataset.page=page;$('accountPage').hidden=page!=='account';$('videoPreflight').hidden=page!=='check';$('flightPreparation').hidden=page!=='flight';$('leaderboard').hidden=page!=='flight';if(page==='flight'){missionUI.renderAccount();void missionUI.refreshRank();void refreshTeam();}writeText('menuStage',page==='account'?'账号登录':page==='check'?'系统检测':'飞行准备');}
+function showMenuPage(page){
+ const overlay=$('overlay');
+ overlay.dataset.page=page;
+ $('accountPage').hidden=page!=='account';
+ $('videoPreflight').hidden=page!=='check';
+ $('flightPreparation').hidden=page!=='flight';
+ $('leaderboard').hidden=page!=='flight';
+ $('message').hidden=page==='team';
+ if(page==='flight'){missionUI.renderAccount();void missionUI.refreshRank();}
+ if(page!=='team')writeText('menuStage',page==='account'?'账号登录':page==='check'?'系统检测':joined&&!needsRestart?'飞行暂停':'飞行准备');
+ teamMenu.show(page);
+}
 const menuMotion=()=>!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 const uiWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const motionWait=ms=>uiWait(menuMotion()?ms:0);
@@ -396,7 +384,7 @@ async function waitForVideoFrame(){
  return false;
 }
 async function launchFlight(){
- if(launching||menuSwitching||teamBusy||!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy()||$('overlay').dataset.page!=='flight')return;
+ if(launching||menuSwitching||teamMenu.busy()||!canEnterWorld(preflightResult)||preflightBusy||!missionUI.ready()||missionUI.busy()||$('overlay').dataset.page!=='flight')return;
  launching=true;launchStarted=false;const o=$('overlay'),loader=$('flightLoading'),button=$('join');
  const wantsFilm=!joined||needsRestart;
  button.disabled=true;o.inert=true;o.classList.remove('menu-enter');o.classList.add('menu-leaving');
@@ -473,7 +461,7 @@ function handleAction(action,repeat=false){
  if(action==='thermalSwitch'){setThermalView(!thermalView);return;}
  if(action==='paletteNext'&&thermalView){sceneOutput.cycleThermalPalette();lastThermalOsd=-Infinity;}
 }
-function canUseBindings(){return joined&&!launching&&!menuSwitching&&!dialog.open&&!hudTextDialog.open&&!hudLayout.active&&!document.hidden;}
+function canUseBindings(){return joined&&!teamMenu.active()&&!launching&&!menuSwitching&&!dialog.open&&!hudTextDialog.open&&!hudLayout.active&&!document.hidden;}
 function pressBinding(binding,repeat=false){
  const action=actionForBinding(activeKeyMap(),binding);if(!action)return false;
  if(HOLD_ACTIONS.includes(action)){if(!paused&&!needsRestart&&!repeat)keys.add(binding);}else handleAction(action,repeat);
@@ -481,6 +469,10 @@ function pressBinding(binding,repeat=false){
 }
 addEventListener('keydown',e=>{
  if(launching||menuSwitching||missionUI.busy()||hudTextDialog.open)return;
+ if(teamMenu.active()){
+  if(e.code==='Escape'&&!e.isComposing){e.preventDefault();if(!e.repeat)teamMenu.back();}
+  return;
+ }
  if(hudLayout.active){if(e.code==='Escape'){e.preventDefault();hudLayout.cancel();}return;}
  if(!canUseBindings()||['INPUT','SELECT','TEXTAREA'].includes(e.target?.tagName))return;
  if(pressBinding(eventBinding(e,prefs.mode),e.repeat))e.preventDefault();

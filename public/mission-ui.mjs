@@ -70,3 +70,172 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
  }
  return {restore,poll,renderAccount,refreshRank,account:()=>account,ready:()=>initialized,busy:()=>authBusy,admitted:()=>admitted,waitForAdmission:()=>admission};
 }
+
+// The lobby uses the same menu shell as account, preflight and flight. A read
+// updates the summary, never opens a panel or changes the player's navigation.
+export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
+ const $=id=>document.getElementById(id);
+ const panel=$('teamPanel'),input=$('teamCode'),invite=$('teamInvite'),status=$('teamStatus');
+ const active=()=>!panel.hidden&&!$('overlay').hidden;
+ const titles={home:'多人联机',join:'加入队伍',member:'我的队伍',leave:'退出队伍'};
+ const groups={home:'teamChoices',join:'teamJoinForm',member:'teamRoster',leave:'teamConfirm'};
+ let team=null,view='home',writing=false,reading=false,known=false,readError='',epoch=0;
+ let copyTimer;
+ function notice(message='',error=false){
+  clearTimeout(copyTimer);
+  delete status.dataset.stale;
+  status.textContent=message;
+  status.dataset.error=String(error);
+ }
+ function focus(id){
+  if(!active())return;
+  $('menuShell').scrollTop=0;
+  $(id).focus({preventScroll:true});
+  $(id).scrollIntoView({block:'nearest'});
+ }
+ function render(){
+  const locked=inFlight(),selectable=known&&!locked;
+  $('teamSummary').textContent=!known?(readError?'未同步':'同步中…'):team?team.count+' / '+team.limit+' 人':'单飞';
+  if(!active())return;
+  $('menuStage').textContent=titles[view];
+  for(const [step,id] of Object.entries(groups))$(id).hidden=!known||step!==view||(step==='home'&&locked);
+  $('teamOpenLeave').hidden=!(view==='member'&&selectable);
+  $('teamRetry').hidden=known||!readError;
+  $('teamBackLabel').textContent=view==='join'?'返回多人联机':view==='leave'?'取消退出':locked?'返回暂停菜单':'返回飞行准备';
+  for(const id of ['teamCreate','teamOpenJoin','teamJoin','teamOpenLeave','teamLeave','teamBack'])$(id).disabled=writing;
+  input.readOnly=writing;
+  if(!known){notice(readError||'正在同步队伍…',!!readError);return;}
+  if(!team){
+   if(locked)notice('本次飞行结束后可以创建或加入队伍。');
+   return;
+  }
+  const count=team.count+' / '+team.limit;
+  if($('teamCount').textContent!==count)$('teamCount').textContent=count;
+  $('teamSlot').textContent=team.slot+' 号位';
+  if(invite.value!==team.code)invite.value=team.code;
+  $('teamHint').textContent=team.count===team.limit?'队伍已满。':'把邀请码发给队友，组队后可在同一区域起飞。';
+  $('teamLeaveHint').textContent=team.count===1?'你是最后一名队员。退出后，队伍将解散，邀请码也会失效。':'退出后将恢复单飞。你可以凭邀请码重新加入未满的队伍。';
+ }
+ function navigate(step,focusId){
+  view=step;
+  notice();
+  input.removeAttribute('aria-invalid');
+  render();
+  if(focusId)focus(focusId);
+ }
+ function back(){
+  if(writing)return;
+  if(view==='join'){navigate('home','teamOpenJoin');return;}
+  if(view==='leave'){navigate('member','teamOpenLeave');return;}
+  showPage('flight');
+  $('openTeamMenu').focus();
+ }
+ function sync(next){
+  // A delayed GET must not overwrite a mutation or the snapshot returned at takeoff.
+  epoch++;reading=false;
+  const changed=!known||team?.code!==next?.code;
+  team=next;known=true;readError='';
+  if(changed){
+   input.value='';
+   navigate(team?'member':'home',team||inFlight()?'teamBack':'teamCreate');
+  }else render();
+ }
+ function errorText(e){
+  if(e.status===401)return '会话已失效，请刷新页面重新登录。';
+  return e.status&&e.status<500&&!e.message.startsWith('/')?e.message:'未能连接队伍服务，请重试。';
+ }
+ async function refresh(){
+  if(reading||writing)return;
+  if(!getToken()){sync(null);return;}
+  const ticket=++epoch;
+  reading=true;readError='';render();
+  try{
+   const r=await api('/api/team');
+   if(ticket!==epoch)return;
+   const recovered=status.dataset.stale==='true';
+   sync(r.team);
+   if(recovered&&active()&&status.dataset.stale==='true')notice();
+  }catch(e){
+   if(ticket!==epoch)return;
+   reading=false;readError=errorText(e);render();
+   if(known&&active()&&view==='member'){
+    notice('人数更新失败，稍后自动重试。',true);status.dataset.stale='true';
+   }
+  }
+ }
+ async function change(action,code=''){
+  if(writing||!known||!active()||inFlight())return;
+  if(({create:'home',join:'join',leave:'leave'})[action]!==view)return;
+  epoch++;reading=false;writing=true;render();
+  notice({create:'正在创建队伍…',join:'正在加入队伍…',leave:'正在退出队伍…'}[action]);
+  try{
+   await prepare();
+   const r=await api('/api/team',{action,code});
+   writing=false;sync(r.team);
+   notice({create:'队伍已创建。',join:'已加入队伍。',leave:'已退出队伍。'}[action]);
+  }catch(e){
+   writing=false;render();notice(errorText(e),true);
+   if(action==='join'){focus('teamCode');input.select();}
+   else focus(action==='leave'?'teamBack':'teamCreate');
+  }
+ }
+ $('openTeamMenu').onclick=()=>showPage('team');
+ $('teamCreate').onclick=()=>change('create');
+ $('teamOpenJoin').onclick=()=>navigate('join','teamCode');
+ $('teamOpenLeave').onclick=()=>navigate('leave','teamBack');
+ $('teamLeave').onclick=()=>change('leave');
+ $('teamBack').onclick=back;
+ $('teamRetry').onclick=()=>{focus('teamBack');void refresh();};
+ const normalize=value=>value.normalize('NFKC').replace(/\s+/g,'').toUpperCase();
+ const valid=code=>/^[A-Z0-9]{8}$/.test(code);
+ input.oninput=()=>{input.removeAttribute('aria-invalid');notice();};
+ input.onpaste=e=>{
+  if(writing||!e.clipboardData)return;
+  const code=normalize(e.clipboardData.getData('text'));
+  if(valid(code)){e.preventDefault();input.value=code;input.oninput();}
+ };
+ $('teamJoinForm').onsubmit=e=>{
+  e.preventDefault();
+  if(writing||view!=='join')return;
+  const code=normalize(input.value);
+  if(!valid(code)){
+   input.setAttribute('aria-invalid','true');
+   notice('请输入 8 位邀请码，只能包含字母和数字。',true);
+   focus('teamCode');return;
+  }
+  input.value=code;
+  void change('join',code);
+ };
+ invite.onclick=()=>invite.select();
+ $('teamCopy').onclick=async()=>{
+  const code=team?.code;
+  if(!code)return;
+  try{
+   await navigator.clipboard.writeText(code);
+   if(!active()||view!=='member'||code!==team?.code)return;
+   notice('邀请码已复制。');
+   copyTimer=setTimeout(()=>notice(),2200);
+  }catch{
+   if(!active()||view!=='member'||code!==team?.code)return;
+   invite.focus();invite.select();
+   notice('已选中邀请码，请手动复制。');
+  }
+ };
+ function show(page){
+  panel.hidden=page!=='team';
+  if(page==='team'){
+   navigate(team?'member':'home',team||inFlight()||!known?'teamBack':'teamCreate');
+   void refresh();
+  }else if(page==='flight'){
+   input.value='';
+   render();void refresh();
+  }
+ }
+ // Keep the host's member count current without polling during gameplay, on
+ // other screens, or during entry of an invite code or a leave confirmation.
+ setInterval(()=>{
+  if(!team||document.hidden||$('overlay').hidden)return;
+  if((active()&&view==='member')||!$('flightPreparation').hidden)void refresh();
+ },5000);
+ return {show,sync,back,active,busy:()=>writing||(!known&&reading)};
+}
