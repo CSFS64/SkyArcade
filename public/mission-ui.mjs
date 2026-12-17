@@ -119,26 +119,32 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
 export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
  const $=id=>document.getElementById(id);
  const panel=$('teamPanel'),input=$('teamCode'),invite=$('teamInvite'),status=$('teamStatus');
- const overlay=$('overlay'),map=$('teamMap'),active=()=>!panel.hidden&&!overlay.hidden;
- const titles={home:'多人联机',join:'加入队伍',member:'我的队伍',spawn:'地面站 · 起飞点',leave:'退出队伍'};
- const groups={home:'teamChoices',join:'teamJoinForm',member:'teamRoster',spawn:'teamSpawn',leave:'teamConfirm'};
+ const overlay=$('overlay'),map=$('teamMap'),mapPane=$('teamSpawn'),mapStatus=$('teamMapStatus');
+ const active=()=>!panel.hidden&&!overlay.hidden;
+ const titles={home:'多人联机',join:'加入队伍',member:'我的队伍',leave:'退出队伍'};
+ const groups={home:'teamChoices',join:'teamJoinForm',member:'teamRoster',leave:'teamConfirm'};
  const modeNames={auto:'自动选点',manual:'自行选点',follow:'跟随房主'};
  let team=null,view='home',writing=false,reading=false,known=false,readError='',epoch=0;
  let copyTimer,mapReady=false;
+ const showingMap=()=>active()&&known&&!!team&&(view==='member'||view==='leave');
+ function mapNotice(message='',error=false){
+  mapStatus.textContent=message;mapStatus.dataset.error=String(error);
+ }
  function syncMap(){
-  const show=active()&&known&&team&&view==='spawn';
+  const show=showingMap();
+  mapPane.hidden=!show;
   if(!show){
-   if(map.hasAttribute('src'))map.removeAttribute('src');
+   if(map.hasAttribute('src')){map.removeAttribute('src');mapNotice();}
    mapReady=false;delete overlay.dataset.teamView;return;
   }
-  overlay.dataset.teamView='spawn';
+  overlay.dataset.teamView='roster';
   if(!map.hasAttribute('src'))map.src='/team-map/';
   if(!mapReady)return;
   const markers=(team.members??[]).flatMap(m=>{
    const p=m.current??m.planned;
    return p?[{x:p.x,z:p.z,self:m.self,host:m.host,name:m.name,live:!!m.current}]:[];
   });
-  map.contentWindow?.postMessage({type:'sky-team-map:state',enabled:!writing&&!inFlight(),markers},location.origin);
+  map.contentWindow?.postMessage({type:'sky-team-map:state',enabled:view==='member'&&!writing&&!inFlight(),markers},location.origin);
  }
  function notice(message='',error=false){
   clearTimeout(copyTimer);
@@ -161,7 +167,7 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   for(const [step,id] of Object.entries(groups))$(id).hidden=!known||step!==view||(step==='home'&&locked);
   $('teamOpenLeave').hidden=!(view==='member'&&selectable);
   $('teamRetry').hidden=known||!readError;
-  $('teamBackLabel').textContent=view==='join'?'返回多人联机':view==='spawn'?'返回我的队伍':view==='leave'?'取消退出':locked?'返回暂停菜单':'返回飞行准备';
+  $('teamBackLabel').textContent=view==='join'?'返回多人联机':view==='leave'?'取消退出':locked?'返回暂停菜单':'返回飞行准备';
   for(const id of ['teamCreate','teamOpenJoin','teamJoin','teamOpenLeave','teamLeave','teamBack'])$(id).disabled=writing;
   input.readOnly=writing;
   if(!known){notice(readError||'正在同步队伍…',!!readError);return;}
@@ -173,18 +179,18 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   if($('teamCount').textContent!==count)$('teamCount').textContent=count;
   $('teamSlot').textContent=team.slot+' 号位'+(team.host?' · 房主':'');
   const mode=modeNames[team.mode]??modeNames.auto,p=team.spawn;
-  $('teamSpawnLabel').textContent=mode;
   $('teamSpawnSummary').textContent=locked?'当前飞行尚未结束。地图可查看，起飞点将在下次起飞前开放调整。':
    mode+(p?' · X '+Math.round(p.x)+' / Z '+Math.round(p.z):' · 起飞时选定')+
    (team.mode==='manual'?' · 仅用于本次起飞':team.mode==='follow'?' · 和房主从同一区域起飞':'');
-  $('teamMapHelp').textContent=(locked?'':'点击地图即可选择或调整起飞点。')+'拖动平移，滚轮缩放。菱形是计划起飞点，圆点是队友当前的位置。';
-  $('teamSpawnOptions').hidden=locked;
+  const editing=!locked&&view==='member';
+  $('teamMapHelp').textContent=(editing?'点击地图选择起飞点。':'')+'可拖动、滚轮缩放。菱形是计划起飞点，圆点是队友当前位置。';
+  $('teamSpawnOptions').hidden=!editing;
   $('teamSpawnFollow').hidden=team.host===true;
   for(const [id,mode] of [['teamSpawnAuto','auto'],['teamSpawnFollow','follow']]){
    $(id).disabled=writing;$(id).setAttribute('aria-pressed',String(team.mode===mode));
   }
   if(invite.value!==team.code)invite.value=team.code;
-  $('teamHint').textContent=team.count===team.limit?'队伍已满。':'把邀请码发给队友，组队后可在同一区域起飞。';
+  $('teamHint').textContent=team.count===team.limit?'队伍已满。':'把邀请码发给队友，就能加入这个队伍。';
   $('teamLeaveHint').textContent=team.count===1?'你是最后一名队员。退出后，队伍将解散，邀请码也会失效。':'退出后将恢复单飞。你可以凭邀请码重新加入未满的队伍。';
  }
  function navigate(step,focusId){
@@ -198,7 +204,6 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   if(writing)return;
   if(view==='join'){navigate('home','teamOpenJoin');return;}
   if(view==='leave'){navigate('member','teamOpenLeave');return;}
-  if(view==='spawn'){navigate('member','teamOpenSpawn');return;}
   showPage('flight');
   $('openTeamMenu').focus();
  }
@@ -231,7 +236,7 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   }catch(e){
    if(ticket!==epoch)return;
    reading=false;readError=errorText(e);render();
-   if(known&&active()&&['member','spawn'].includes(view)){
+   if(known&&active()&&view==='member'){
     notice(e.status===401||e.status===409?readError:'队伍暂未同步，稍后自动重试。',true);
     status.dataset.stale='true';
    }
@@ -254,22 +259,21 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
   }
  }
  async function selectSpawn(mode,point={}){
-  if(writing||!team||!active()||view!=='spawn'||inFlight())return;
-  epoch++;reading=false;writing=true;render();notice('正在保存起飞点…');
+  if(writing||!showingMap()||view!=='member'||inFlight())return;
+  epoch++;reading=false;writing=true;render();mapNotice('正在保存起飞点…');
   try{
    const r=await api('/api/team',{action:'spawn',mode,x:point.x,z:point.z});
-   writing=false;sync(r.team);notice({auto:'已改为自动选点。',manual:'起飞点已保存，起飞前还可以调整。',follow:'下次将跟随房主起飞。'}[mode]);
-  }catch(e){writing=false;render();notice(errorText(e),true);}
+   writing=false;sync(r.team);mapNotice({auto:'已改为自动选点。',manual:'起飞点已保存，起飞前还可以调整。',follow:'下次将跟随房主起飞。'}[mode]);
+  }catch(e){writing=false;render();mapNotice(errorText(e),true);}
  }
  addEventListener('message',e=>{
-  if(e.origin!==location.origin||e.source!==map.contentWindow||view!=='spawn'||!active())return;
+  if(e.origin!==location.origin||e.source!==map.contentWindow||!showingMap())return;
   const d=e.data;
   if(d?.type==='sky-team-map:ready'){mapReady=true;syncMap();}
   else if(d?.type==='sky-team-map:back')back();
-  else if(d?.type==='sky-team-map:outside')notice('请在地图范围内选择起飞点。',true);
+  else if(d?.type==='sky-team-map:outside'&&view==='member')mapNotice('请在地图范围内选择起飞点。',true);
   else if(d?.type==='sky-team-map:pick'&&Number.isFinite(d.x)&&Number.isFinite(d.z))void selectSpawn('manual',d);
  });
- $('teamOpenSpawn').onclick=()=>{navigate('spawn','teamSpawnSummary');void refresh();};
  $('teamSpawnAuto').onclick=()=>selectSpawn('auto');
  $('teamSpawnFollow').onclick=()=>selectSpawn('follow');
  $('openTeamMenu').onclick=()=>showPage('team');
@@ -328,8 +332,8 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight}){
  // other screens, or during entry of an invite code or a leave confirmation.
  setInterval(()=>{
   if(!team||document.hidden||$('overlay').hidden)return;
-  if((active()&&view==='member')||!$('flightPreparation').hidden)void refresh();
+  if(!$('flightPreparation').hidden)void refresh();
  },5000);
- setInterval(()=>{if(team&&!document.hidden&&active()&&view==='spawn')void refresh();},2000);
+ setInterval(()=>{if(!document.hidden&&showingMap()&&view==='member')void refresh();},2000);
  return {show,sync,back,active,busy:()=>writing||(!known&&reading)};
 }

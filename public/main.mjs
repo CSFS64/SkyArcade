@@ -104,7 +104,11 @@ async function api(path,body,auth=true){
  throw error;
 }
 async function openGroundStation(){
- const feedback=text=>writeText($('overlay').dataset.page==='team'?'teamStatus':'message',text);
+ const feedback=text=>{
+  const id=$('teamSpawn').hidden?'message':'teamMapStatus';
+  if(id==='teamMapStatus')$(id).dataset.error='true';
+  writeText(id,text);
+ };
  const win=window.open('about:blank','_blank');if(!win){feedback('请允许浏览器打开新窗口');return;}
  win.opener=null;
  try{
