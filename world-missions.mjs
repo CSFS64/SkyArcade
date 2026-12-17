@@ -2,10 +2,10 @@ import {randomUUID,randomInt} from 'node:crypto';
 import {contains} from './public/world-pack.mjs';
 import {settlementCatalog} from './public/settlement-names.mjs';
 
-// All positions below are synthetic waypoints in the fictional game world.
-// Nothing here uses building locations, radio quality or flight control.
+// Fictional buildings only supply a recognizable map position. Check-in is still
+// the existing non-contact waypoint rule and uses neither roof height nor collision data.
 export const BANDS=Object.freeze([[2000,3000],[4000,8000],[9000,13000],[13001,16000]].map(Object.freeze));
-const RANGE=16000,MARGIN=200,SPACING=850,RECENT_MS=60*60_000,ATTEMPTS=24,SHOW_CLAIM_MS=45_000,SHOW_REFRESH_MS=25_000;
+const RANGE=16000,MARGIN=200,SPACING=850,RECENT_MS=60*60_000,SHOW_CLAIM_MS=45_000,SHOW_REFRESH_MS=25_000;
 export const DEFAULT_RULES=Object.freeze({
  nearbyCount:4,maxActive:64,refreshSeconds:12,lifetimeMinutes:24,orphanSeconds:90,
  points:100,radius:60,minAgl:20,maxAgl:250,
@@ -27,21 +27,43 @@ export function reached(p,t,rules=DEFAULT_RULES){
 
 export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=Date.now,rules=DEFAULT_RULES,random=randomInt}){
  rules=normalizeMissionRules(rules);
- const sites=settlementCatalog(world),usable=p=>placed(p)&&placed(p.origin)&&contains(world,p.x,p.z)&&contains(world,p.origin.x,p.origin.z);
- // Prior round data remains untouched; the points table is still shared with the existing leaderboard.
+ const landmarks=[],sites=settlementCatalog(world,landmarks);
+ const usable=p=>placed(p)&&placed(p.origin)&&contains(world,p.x,p.z)&&contains(world,p.origin.x,p.origin.z);
+ const tileSize=world.tileSize,cell=n=>Math.floor(n/tileSize),key=(x,z)=>x+','+z;
+ const mapLandmarks=new Map(),landmarksByTile=new Map();
+ for(const {buildingId,x,z} of landmarks){
+  const p={building_id:buildingId,x,z};if(!viable(world,p))continue;
+  const k=key(cell(x),cell(z));let list=landmarksByTile.get(k);
+  if(!list)landmarksByTile.set(k,list=[]);
+  list.push(p);mapLandmarks.set(buildingId,p);
+ }
+ // Retain old history and leaderboard points, but do not keep offering an old
+ // free-floating check-in after upgrading to building landmarks.
  db.exec(`CREATE TABLE IF NOT EXISTS mission_scores(player_id TEXT PRIMARY KEY,points INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS scenic_checkins(id TEXT PRIMARY KEY,revision TEXT NOT NULL,x REAL NOT NULL,z REAL NOT NULL,ground REAL NOT NULL,
-  created INTEGER NOT NULL,expires INTEGER NOT NULL,points INTEGER NOT NULL,winner TEXT,won_at INTEGER,retired INTEGER);
+  created INTEGER NOT NULL,expires INTEGER NOT NULL,points INTEGER NOT NULL,winner TEXT,won_at INTEGER,retired INTEGER,building_id TEXT);
  CREATE INDEX IF NOT EXISTS scenic_checkins_time ON scenic_checkins(revision,created);
  CREATE INDEX IF NOT EXISTS scenic_checkins_expiry ON scenic_checkins(revision,expires);`);
+ if(!db.prepare('PRAGMA table_info(scenic_checkins)').all().some(col=>col.name==='building_id'))
+  db.exec('ALTER TABLE scenic_checkins ADD COLUMN building_id TEXT');
+ db.exec('CREATE INDEX IF NOT EXISTS scenic_checkins_building ON scenic_checkins(revision,building_id,expires);');
  const load=db.prepare(`SELECT w.*,a.username AS winner_name FROM scenic_checkins w LEFT JOIN accounts a ON a.player_id=w.winner
-  WHERE w.revision=? AND w.expires>? AND w.retired IS NULL AND (w.winner IS NULL OR w.won_at>=?) ORDER BY w.created DESC LIMIT 1024`);
- const recent=db.prepare('SELECT x,z FROM scenic_checkins WHERE revision=? AND created>=? ORDER BY created DESC LIMIT 4096');
- const insert=db.prepare('INSERT INTO scenic_checkins VALUES(?,?,?,?,?,?,?,?,NULL,NULL,NULL)');
+  WHERE w.revision=? AND w.expires>? AND w.retired IS NULL AND w.building_id IS NOT NULL AND (w.winner IS NULL OR w.won_at>=?) ORDER BY w.created DESC LIMIT 1024`);
+ const recent=db.prepare('SELECT x,z FROM scenic_checkins WHERE revision=? AND building_id IS NOT NULL AND created>=? ORDER BY created DESC LIMIT 4096');
+ const insert=db.prepare(`INSERT INTO scenic_checkins(id,revision,x,z,ground,created,expires,points,building_id)
+  SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+   SELECT 1 FROM scenic_checkins WHERE revision=? AND building_id=? AND expires>? AND winner IS NULL AND retired IS NULL
+  )`);
  const retire=db.prepare('UPDATE scenic_checkins SET retired=? WHERE id=? AND winner IS NULL AND retired IS NULL');
  const claim=db.prepare('UPDATE scenic_checkins SET winner=?,won_at=? WHERE id=? AND winner IS NULL AND retired IS NULL AND expires>?');
  const score=db.prepare('INSERT INTO mission_scores VALUES(?,?) ON CONFLICT(player_id) DO UPDATE SET points=points+excluded.points');
- const started=now(),points=new Map(load.all(world.revision,started,started-SHOW_CLAIM_MS).map(p=>[p.id,{...p,height:0,relevant:started}]));
+ const started=now(),points=new Map();
+ db.prepare('UPDATE scenic_checkins SET retired=? WHERE revision=? AND building_id IS NULL AND expires>? AND winner IS NULL AND retired IS NULL').run(started,world.revision,started);
+ for(const p of load.all(world.revision,started,started-SHOW_CLAIM_MS)){
+  const landmark=mapLandmarks.get(p.building_id);
+  if(!landmark||landmark.x!==p.x||landmark.z!==p.z){if(!p.winner)retire.run(started,p.id);continue;}
+  points.set(p.id,{...p,height:0,relevant:started});
+ }
  const considered=new Map(),refreshes=new Map();
  let nextRefresh=-Infinity,turn=0,bandTurn=0;
  function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}
@@ -57,16 +79,26 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
    return false;
   }};
  }
- function pick(pilot,order,spatial){
-  const phase=random(1<<24)/(1<<24),radial=random(1<<24)/(1<<24);
+ function candidatesNear(pilot){
+  const buckets=[[],[],[],[]],origin=pilot.origin;
+  const minX=cell(Math.max(pilot.x,origin.x)-RANGE),maxX=cell(Math.min(pilot.x,origin.x)+RANGE);
+  const minZ=cell(Math.max(pilot.z,origin.z)-RANGE),maxZ=cell(Math.min(pilot.z,origin.z)+RANGE);
+  for(let z=minZ;z<=maxZ;z++)for(let x=minX;x<=maxX;x++){
+   for(const p of landmarksByTile.get(key(x,z))??[]){
+    if(d2(origin,p)>RANGE**2)continue;
+    const gap=d2(pilot,p),band=BANDS.findIndex(([min,max])=>gap>=min**2&&gap<=max**2);
+    if(band>=0)buckets[band].push(p);
+   }
+  }
+  return buckets;
+ }
+ function pick(buckets,order,spatial,occupied){
   for(const band of order){
-   const [min,max]=BANDS[band];
-   for(let i=0;i<ATTEMPTS;i++){
-    const angle=2*Math.PI*((phase+.61803398875*i)%1);
-    const radius=Math.sqrt(min**2+((radial+.41421356237*i)%1)*(max**2-min**2));
-    const p={x:Math.round((pilot.x+Math.cos(angle)*radius)/50)*50,z:Math.round((pilot.z+Math.sin(angle)*radius)/50)*50};
-    const gap=d2(pilot,p);
-    if(gap<min**2||gap>max**2||!viable(world,p)||!eligible(pilot,p)||spatial.near(p))continue;
+   const candidates=buckets[band];
+   while(candidates.length){
+    const i=random(candidates.length),p=candidates[i];
+    candidates[i]=candidates.at(-1);candidates.pop();
+    if(occupied.has(p.building_id)||spatial.near(p))continue;
     const ground=elevation(p.x,p.z);if(Number.isFinite(ground))return {...p,ground};
    }
   }
@@ -102,7 +134,7 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
    (b.count<rules.nearbyCount+2&&b.bands.filter(Boolean).length<desiredBands);
   let budget=Math.min(16,rules.maxActive-active.length);
   if(budget<=0||!board.some(needs))return;
-  const spatial=addRecent([...recent.all(world.revision,t-RECENT_MS),...active]);
+  const spatial=addRecent([...recent.all(world.revision,t-RECENT_MS),...active]),occupied=new Set(active.map(p=>p.building_id));
   // Persist a complete batch together. No one can claim or see it until it exists in the database.
   const issued=[],failed=new Set();
   for(let tries=0;tries<64&&budget>0;tries++){
@@ -110,18 +142,20 @@ export function makeMissions({db,world,elevation,accounts,readPilots=()=>[],now=
    const b=candidates[0];if(!b)break;considered.set(b.p.id,++turn);
    const first=b.count===0?0:bandTurn++%BANDS.length;
    const order=[0,1,2,3].sort((i,j)=>b.bands[i]-b.bands[j]||((i-first+4)%4)-((j-first+4)%4));
-   const position=pick(b.p,b.count<rules.nearbyCount?order:order.filter(i=>!b.bands[i]),spatial);
+   const position=pick(b.candidates??=candidatesNear(b.p),b.count<rules.nearbyCount?order:order.filter(i=>!b.bands[i]),spatial,occupied);
    if(!position){failed.add(b.p.id);continue;}
    const p={...position,id:randomUUID(),height:0,created:t,expires:t+rules.lifetimeMinutes*60_000,points:rules.points,winner:null,won_at:null,relevant:t};
-   spatial.add(p);issued.push(p);budget--;
+   spatial.add(p);occupied.add(p.building_id);issued.push(p);budget--;
    for(const other of board)credit(other,p);
   }
-  if(issued.length){
-   transaction(()=>{for(const p of issued)insert.run(p.id,world.revision,p.x,p.z,p.ground,p.created,p.expires,p.points);});
-   for(const p of issued)points.set(p.id,p);
+  const published=issued.length?transaction(()=>issued.filter(p=>insert.run(
+   p.id,world.revision,p.x,p.z,p.ground,p.created,p.expires,p.points,p.building_id,world.revision,p.building_id,t
+  ).changes)):[];
+  if(published.length){
+   for(const p of published)points.set(p.id,p);
    // Announce publication, not changes in which existing waypoints a pilot can see.
    const eventId=randomUUID();
-   for(const pilot of pilots)if(pilot.flightId&&issued.some(p=>eligible(pilot,p)))
+   for(const pilot of pilots)if(pilot.flightId&&published.some(p=>eligible(pilot,p)))
     refreshes.set(pilot.id,{id:eventId,at:t,flightId:pilot.flightId});
   }
  }
