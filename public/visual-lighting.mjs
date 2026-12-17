@@ -238,22 +238,40 @@ export const CONTACT_FRAGMENT = `
    }
    #include <colorspace_fragment>
  }`;
-export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
+export function makeSceneOutput(renderer,timed=(name,fn)=>fn(),{flightCoverage=false}={}){
  const opts=new URLSearchParams(location.search);
  const fallback={mode:'DIRECT',gradeSupported:false,thermalSupported:false,setGrade(){},setThermal(){return false;},setThermalAir(){},thermalInfo:()=>null,cycleThermalPalette:()=>null,render:(scene,camera)=>timed('scenePass',()=>renderer.render(scene,camera))};
  if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
  const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
- // Keep the HDR scene at exactly the browser drawing-buffer size.
- const target=new THREE.WebGLRenderTarget(Math.max(1,size.x),Math.max(1,size.y),{
+ const gl=renderer.getContext(),prior=renderer.getRenderTarget();
+ // The visible scene stays at the drawing-buffer resolution. Only sample edge
+ // coverage more than once, and only when both HDR colour and depth can resolve.
+ let coverage=[];
+ if(flightCoverage){
+  try{
+   const samples=format=>Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES)||[]);
+   const color=samples(gl.RGBA16F),depth=samples(gl.DEPTH_COMPONENT24);
+   coverage=[2,4].filter(n=>n<=renderer.capabilities.maxSamples&&color.includes(n)&&depth.includes(n));
+  }catch{} // The non-multisampled HDR path still works without the query.
+ }
+ let target=null,lastError;
+ for(const samples of [...coverage,0]){
+  const candidate=new THREE.WebGLRenderTarget(Math.max(1,size.x),Math.max(1,size.y),{
    type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,
-   magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false,samples:0});
- target.texture.colorSpace=THREE.LinearSRGBColorSpace;
- target.depthTexture=new THREE.DepthTexture(target.width,target.height,THREE.UnsignedIntType);
- target.depthTexture.minFilter=target.depthTexture.magFilter=THREE.NearestFilter;
- const prior=renderer.getRenderTarget();
- try{renderer.setRenderTarget(target);const gl=renderer.getContext();if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('HDR framebuffer incomplete');}
- catch(e){console.warn('Linear HDR unavailable; using direct rendering',e);target.dispose();return fallback;}
- finally{renderer.setRenderTarget(prior);}
+   magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false,samples,resolveDepthBuffer:true});
+  candidate.texture.colorSpace=THREE.LinearSRGBColorSpace;
+  candidate.depthTexture=new THREE.DepthTexture(candidate.width,candidate.height,THREE.UnsignedIntType);
+  candidate.depthTexture.minFilter=candidate.depthTexture.magFilter=THREE.NearestFilter;
+  try{
+   renderer.setRenderTarget(candidate);
+   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('HDR framebuffer incomplete');
+   target=candidate;
+  }catch(e){lastError=e;}
+  finally{renderer.setRenderTarget(prior);}
+  if(target)break;
+  candidate.dispose();
+ }
+ if(!target){console.warn('Linear HDR unavailable; using direct rendering',lastError);return fallback;}
  const passScene=new THREE.Scene(),passCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
  // Ambient occlusion: ?ao=0 or a saved preference turns it off (sceneOutput.setOcclusion persists it).
  let aoPref=null;try{aoPref=localStorage.getItem('skyarcade.ao');}catch{}
@@ -272,7 +290,7 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
    if(!on){thermalOn=false;return true;}
    try{thermalOut??=makeThermalOutput(renderer,timed);}catch(e){console.warn('Thermal output unavailable',e);thermalOut=null;return false;}
    thermalOut.reset(air);thermalOn=true;return true;
-  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,get occlusion(){return !!uniforms.occlusionEnabled.value;},setOcclusion(on){uniforms.occlusionEnabled.value=on?1:0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
+  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,get occlusion(){return !!uniforms.occlusionEnabled.value;},setOcclusion(on){uniforms.occlusionEnabled.value=on?1:0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},mode:'HDR'+(target.samples?' + MSAA '+target.samples+'x':'')+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
    uniforms.gradeEnabled.value=s.enabled?1:0;
    uniforms.gradeExposure.value=s.exposure;uniforms.gradeContrast.value=s.contrast;
    uniforms.gradeSaturation.value=s.saturation;uniforms.gradeWarmth.value=s.warmth;

@@ -229,7 +229,7 @@ export function applySceneryCloud(material,weather){
  material.customProgramCacheKey=()=>cache+'|scenery-cloud-v1';
  material.needsUpdate=true;
 }
-export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null){
+export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null,{flightCoverage=false}={}){
  const contact=SCENE_PROFILE.walk?makeStreetContact(THREE,SCENE_PROFILE.range):null;
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
  const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1,side:THREE.DoubleSide});
@@ -270,6 +270,39 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  };
  if(SCENE_PROFILE.walk)pavingMaterial(lifeMats.slab,!!surfaces.slab);
  const lampNight={value:0},thermalOn=weather?.light?.thermalOn||{value:0};
+ const stableDetails=flightCoverage&&!SCENE_PROFILE.walk;
+ const wire=lifeMats.wire,wireProjectedDiameter={value:0},wireViewport=new THREE.Vector4();
+ function updateWireMaterial(){
+  if(!stableDetails)return;
+  const visiblePass=!thermalOn.value;
+  if(wire.transparent===visiblePass)return;
+  wire.transparent=visiblePass;wire.depthWrite=!visiblePass;wire.needsUpdate=true;
+ }
+ function updateWireCoverage(r,_scene,c){
+  if(!wire.transparent)return;
+  // Use the span diameter as a conservative upper bound for both cable batches.
+  // The projected size is shared by the material, so it must be constant per camera/pass.
+  wireProjectedDiameter.value=c.isPerspectiveCamera
+   ? .036*Math.abs(c.projectionMatrix.elements[5])*r.getCurrentViewport(wireViewport).w*.5
+   : 1e6;
+ }
+ function makeStreetMesh(geometry,material){
+  const mesh=new THREE.Mesh(geometry,material);
+  if(stableDetails&&material===wire)mesh.onBeforeRender=updateWireCoverage;
+  return mesh;
+ }
+ if(stableDetails){
+  updateWireMaterial();
+  wire.onBeforeCompile=shader=>{
+   shader.uniforms.wireProjectedDiameter=wireProjectedDiameter;
+   shader.fragmentShader='uniform float wireProjectedDiameter;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`#ifndef OPAQUE
+    // Let tiny cables fade instead of flashing between solid and missing pixels.
+    diffuseColor.a *= smoothstep(.065,.35,wireProjectedDiameter/max(vViewPosition.z,1.0));
+    #endif
+    #include <opaque_fragment>`);
+  };
+  wire.customProgramCacheKey=()=>'subpixel-street-wire-v1';
+ }
  lifeMats.lamp.onBeforeCompile=sh=>{sh.uniforms.lampNight=lampNight;sh.fragmentShader='uniform float lampNight;\n'+sh.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance*=lampNight;');};
  lifeMats.lamp.customProgramCacheKey=()=>'street-lamp-v1';
  // Pools of lamp light on the ground: additive, follow the terrain, only at night and never in LWIR.
@@ -462,6 +495,28 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   skirtMat.customProgramCacheKey=()=> 'footing-height-v1';
  }
  if(contact)for(const m of [lifeMats.slab,lifeMats.paver,...Object.values(roadMats)])contact.receive(m);
+ if(stableDetails){
+  const buildingMaterials=new Set([...buildingArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material)));
+  for(const m of buildingMaterials){
+   if(!m?.isMeshStandardMaterial||!m.normalMap||!/roof/i.test(m.userData.thermalRole??m.name))continue;
+   const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+   m.onBeforeCompile=function(shader,r){
+    previous.call(this,shader,r);
+    shader.uniforms.roofInfrared=thermalOn;
+    shader.fragmentShader='uniform float roofInfrared;\n'+shader.fragmentShader.replace('#include <normal_fragment_maps>',`vec3 roofBaseNormal = normal;
+    #include <normal_fragment_maps>
+    #ifdef USE_NORMALMAP_TANGENTSPACE
+    // A pixel covering many roof grooves shouldn't alternate between their specular highlights.
+    if (roofInfrared < .5) {
+      vec2 du = dFdx(vNormalMapUv), dv = dFdy(vNormalMapUv);
+      float footprint = sqrt(max(dot(du,du),dot(dv,dv)));
+      normal = normalize(mix(normal,roofBaseNormal,.75*smoothstep(.012,.065,footprint)));
+    }
+    #endif`);
+   };
+   m.customProgramCacheKey=()=>key+'|visible-roof-footprint-v1';
+  }
+ }
  for(const m of [footingMat,skirtMat,trimMat,...Object.values(proxyMats),...Object.values(lifeMats),...Object.values(roadMats),...[...buildingArt,...yardArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
@@ -598,7 +653,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   contact?.update(p.x,p.z,selected);
  }
  function drop(key){contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {contact,drop,blocksWalk,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ return {contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[],above:contact?[]:null},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
@@ -747,7 +802,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   for(const [k,b] of Object.entries(life.batches)){
    if(!b.position.length)continue;
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
-   const patchy=k.startsWith('pv-'),m=new THREE.Mesh(g,k==='pv-road'?roadPatch(roadKey):lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain'&&k!=='mural'&&!patchy;m.receiveShadow=true;m.matrixAutoUpdate=false;if(patchy)m.renderOrder=PATCH_ORDER[k]||3;group.add(m);
+   const patchy=k.startsWith('pv-'),m=makeStreetMesh(g,k==='pv-road'?roadPatch(roadKey):lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain'&&k!=='mural'&&!patchy;m.receiveShadow=true;m.matrixAutoUpdate=false;if(patchy)m.renderOrder=PATCH_ORDER[k]||3;group.add(m);
   }
   // Light pools under the street lamps (a small grid that follows the ground).
   {const lamps=life.props.filter(p=>p.kind==='lamp');if(lamps.length){const pos=[],uv=[],idx=[],N=4,R=9;
@@ -770,7 +825,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    for(const [k,b] of Object.entries(houseLinks(world,v,life.links,walls))){
     if(!b.position.length)continue;const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
-    const m=new THREE.Mesh(g,lifeMats[k]);m.castShadow=k!=='wire';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);
+    const m=makeStreetMesh(g,lifeMats[k]);m.castShadow=k!=='wire';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);
    }
   }
   // Decorative front-garden plants, seating, containers and planters. 

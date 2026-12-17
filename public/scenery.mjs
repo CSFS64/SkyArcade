@@ -237,7 +237,7 @@ async function makeForest(macro,ground,scene,renderer,weather){
   }
  }};
 }
-export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn(),initialSpawn=world.spawn){
+export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn(),initialSpawn=world.spawn,{flightCoverage=false}={}){
  const streaming=world?.generator==='fictional-rolling-v1';let stream=null;
  const cloudTime={value:0};const sky=makeSky(light,cloudTime);scene.add(sky);const weather={time:cloudTime,glsl:cloudFunctions,light};
  const landMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});if(!streaming){const land=new THREE.Mesh(ground,landMaterial);land.castShadow=true;land.receiveShadow=true;scene.add(land);}
@@ -291,7 +291,7 @@ export function decorate(scene,renderer,ground,world,light,timed=(name,fn)=>fn()
     const [buildingArt,yardArt]=SCENE_PROFILE.walk
      ?await Promise.all([loadBuildingArt(renderer),loadYardArt()])
      :[await loadBuildingArt(renderer),await loadYardArt()];
-    forest=await makeStreamForest(world,scene,renderer,weather);stream=streamTerrain(scene,renderer,world,forest,detail,landNormal,weather,surfaces,grass,buildingArt,yardArt);await stream.initialize(initialSpawn.x,initialSpawn.z);
+    forest=await makeStreamForest(world,scene,renderer,weather);stream=streamTerrain(scene,renderer,world,forest,detail,landNormal,weather,surfaces,grass,buildingArt,yardArt,{flightCoverage});await stream.initialize(initialSpawn.x,initialSpawn.z);
   }else{const macro=await configureLand(landMaterial,renderer,loader);forest=await makeForest(macro,ground,scene,renderer,weather);}
   status.textContent=`Forest: ${forest.total.toLocaleString()} trees · LOD + reflective water`;
  })();
