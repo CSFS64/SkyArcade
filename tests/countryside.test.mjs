@@ -33,7 +33,7 @@ test('decorative parcels and garden trees remain deterministic and bounded',()=>
   const v=villageForTile(p,x,z);if(!v)continue;
   assert.equal(v.lotGroups.flat(2).length,v.lots.length);
   for(const lot of v.lots){assert.ok(lot.depth>=lot.setback+lot.houseDepth);assert.ok(lot.depth<=110);assert.ok(lot.width>0);}
-  for(const t of v.gardenTrees){trees++;assert.ok(t.height>=4&&t.height<=15);assert.ok(t.x>x*p.tileSize&&t.x<(x+1)*p.tileSize);assert.ok(t.z>z*p.tileSize&&t.z<(z+1)*p.tileSize);}
+  for(const t of v.gardenTrees){trees++;assert.ok(t.height>=4&&t.height<=(t.sp===2?25:t.sp===3?18.5:15));assert.ok(t.x>x*p.tileSize&&t.x<(x+1)*p.tileSize);assert.ok(t.z>z*p.tileSize&&t.z<(z+1)*p.tileSize);}
   for(const lot of v.lots){const q=v.point(lot.u,lot.front+lot.side*(lot.depth-3));const m=villageMask(v,q.x,q.z);if(m.garden>0)gardens++;assert.ok(m.yard>=0&&m.yard<=1);}
  }
  assert.ok(trees>0);assert.ok(gardens>0);

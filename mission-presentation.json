@@ -1,6 +1,30 @@
 {
   "speaker": "世界任务中心",
-  "message": "新一轮飞行挑战已发布。请查看地面站任务坐标。",
+  "message": "任务已刷新。",
   "avatar": "/mission-avatar.svg",
-  "durationMs": 7000
+  "durationMs": 7000,
+  "board": {
+    "title": "任务",
+    "count": "{count} 个",
+    "checkin": "航点 {radius} 米内、离地 {minAgl}–{maxAgl} 米可打卡。",
+    "pair": "配对游戏后可查看任务。",
+    "waiting": "起飞后可查看任务。",
+    "refreshing": "暂无可用任务。",
+    "outside": "请先朝本次起飞区域返回。",
+    "unavailable": "暂时无法读取任务。",
+    "waypoint": "航点 {slot} · {points} 分",
+    "meters": "{distance} 米",
+    "kilometers": "{distance} 公里",
+    "remaining": "{distance} · 剩 {minutes} 分钟",
+    "expired": "{distance} · 已过期",
+    "completed": "已完成",
+    "completedBy": "已完成 · {winner}",
+    "coordinates": "X {x} · Z {z}",
+    "waitingStations": "等待队员确定地面站。",
+    "noCommon": "暂没有符合当前地面站范围的新任务。",
+    "retained": "距地面站 {distance} · 保留至完成",
+    "unassigned": "这项任务尚未分配给你",
+    "neutralScore": "—",
+    "crewProgress": "队伍进度 {done}/{total}"
+  }
 }

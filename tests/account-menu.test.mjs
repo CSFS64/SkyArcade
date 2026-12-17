@@ -28,7 +28,8 @@ test('explicit logout is available before admission and in the flight menu',()=>
  assert.match(ui,/saveToken\(null\);account=null/);
  assert.match(ui,/if\(admitted\)\{onLogout\(\);return;\}/);
  assert.match(main,/onLogout:\(\)=>\{joined=false;clearInterval\(netTimer\);location.reload\(\);\}/);
- assert.match(server,/stopPlayer\(p.id\);groundStation.leaveBrowser\(req,res,p.id\);updateToken.run/);
+ assert.match(server,/if\(!rotateAccountSession\(p.id,'logout',supplied\)\)return invalidSession/);
+ assert.match(server,/stopPlayer\(p.id\);groundStation.leaveBrowser\(req,res,p.id\);return json\(res,200/);
 });
 
 test('rank display caps only the rank, not the score',()=>{

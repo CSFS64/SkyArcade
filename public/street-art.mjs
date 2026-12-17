@@ -5,8 +5,9 @@ import {nearGroundHeight,footingHeights,villageMask} from './countryside-layout.
 // Ranges are measured to the fixture, not the centre of a 60 m apartment block.
 export const STREET_LIMITS = {
  market: [5, 135], school: [3, 155], council: [3, 125], club: [3, 155], clinic: [3, 135],
+ cellar:[26,49], rainpipe:[16,86], blanket:[10,69], cycle:[6,49], marigolds:[10,52], sapling:[8,36],
  vestibule: [18, 76], notices: [12, 50], condenser: [26, 87],
- geranium: [26, 47], fretwork: [36, 62], mailbox: [16, 42]
+ geranium: [26, 47], fretwork: [36, 62], mailbox: [16, 42], flag: [4, 160]
 };
 
 export function streetFixtures(asset, random) {
@@ -25,6 +26,7 @@ export function streetFixtures(asset, random) {
   case 'sa-school':
    place('school',0,4.57);
    place('notices',-2.51,2.12);
+   place('flag',-12,9.85,3.4);
    break;
   case 'sa-club':
    place('club',0,7.75,2.41);
@@ -39,16 +41,31 @@ export function streetFixtures(asset, random) {
   case 'sa-council':
    place('council',0,4.15);
    place('notices',1.77,2.11);
+   place('flag',6,8.85,2.5);
    break;
-  case 'sa-panel5': case 'sa-panel5s': case 'sa-panel9': {
+  case 'sa-panel5': case 'sa-panel5s': case 'sa-panel9': case 'sa-panel12': case 'sa-tower16': case 'sa-brick5': case 'sa-house2': {
    const sections=asset.baseRects.slice(1);
    for(const porch of sections)place('vestibule',porch.x-mid);
-   const bays=Math.round(w/3.2),pitch=w/bays;
+   const bays=Math.round(w/3.2),pitch=w/bays,floors=asset.id==='sa-house2'?2:asset.id==='sa-tower16'?16:asset.id==='sa-panel12'?12:asset.id==='sa-panel9'?9:5,storey=asset.id==='sa-house2'?3.1:2.8;
    for(let i=0;i<bays;i++){
     const x=(i+.5)*pitch-w/2;
     if(sections.some(q=>Math.abs(q.x-mid-x)<1.65))continue;
+    if(asset.id.startsWith('sa-panel')||asset.id==='sa-tower16'){
+     if(i%2===0&&random(i+110)<.76)place('cellar',x,.37);
+    }
     if(random(i)<.36)place('geranium',x,1.55);
-    if(random(i+40)<.42)place('condenser',x,3.99+2.8*Math.floor(random(i+60)*3));
+    if(random(i+40)<.42)place('condenser',x,3.99+storey*Math.floor(random(i+60)*Math.min(floors>6?floors-1:3,floors-1)));
+   }
+   if(asset.id.startsWith('sa-panel')||asset.id==='sa-tower16'){
+    // The rear loggias in b_panel occupy every third bay starting at 1.
+    const wall=asset.baseRects[0];
+    for(const side of [-1,1])place('rainpipe',side*(w/2-.34),0,0,(.7+floors*storey)/14.7);
+    if(wall.d>0)for(let i=1;i<bays;i+=3){
+     if(random(140+i)>.28)continue;
+     const level=1+Math.floor(random(180+i)*Math.min(floors-1,4));
+     out.push({id:'blanket',x:mid+(i+.5)*pitch-w/2,y:.7+level*storey+1.025,
+      z:wall.z+wall.d/2+1.24,turn:Math.PI,scale:1});
+    }
    }
    break;
   }
@@ -87,10 +104,10 @@ const porches={
  'sa-club':[3,.7,[-6.25,-3.75,-1.25,1.25,3.75,6.25],1.6,.45],
  'sa-villa':[1,.6,[-1.7,1.7],1.15,.25]
 };
-const panelPorch=[1,.7,[],0,0],floorCache=new WeakMap();
+const panelPorch=[1,.7,[],0,0],floorCache=new WeakMap(),BLOCKS=['sa-panel5','sa-panel5s','sa-panel9','sa-panel12','sa-tower16','sa-brick5','sa-house2'];
 export function landing(a,i){
  if(!a.rects)return null;
- if(a.assetId.startsWith('sa-panel'))return i>0?panelPorch:null;
+ if(BLOCKS.includes(a.assetId))return i>0?panelPorch:null;
  const p=porches[a.assetId];
  return p?.[0]===i?p:null;
 }

@@ -1,9 +1,9 @@
 import * as THREE from '/vendor/three.module.js';
 // Shared breeze for vegetation (first person; the flight view keeps strength 0, so nothing moves there).
-// Deterministic from the world clock: every player sees the same gusts.
+// Use real seconds so the accelerated day cycle cannot speed up the breeze.
 export const WIND={windTime:{value:0},windDir:{value:new THREE.Vector2(.8,.6)},windStrength:{value:0}};
 export function updateWind(seconds){
- WIND.windTime.value=seconds%3600;
+ WIND.windTime.value=seconds;
  const a=.6+.35*Math.sin(seconds*.013)+.2*Math.sin(seconds*.0071+1.3);WIND.windDir.value.set(Math.cos(a),Math.sin(a));
  WIND.windStrength.value=.55+.25*Math.sin(seconds*.021)+.2*Math.sin(seconds*.057+2.1);
 }
@@ -11,9 +11,9 @@ export function updateWind(seconds){
 export const WIND_GLSL=`
 uniform float windTime;uniform vec2 windDir;uniform float windStrength;
 vec2 windAt(vec2 xz,float k,float phase){
- float wave=sin(windTime*1.9+dot(xz,windDir)*.42+phase)*.5+.5;
- float gust=sin(windTime*.7+dot(xz,windDir)*.11)*.5+.5;gust=gust*gust;
- float flutter=sin(windTime*7.3+phase*3.1+xz.x*1.7)*.12;
+ float wave=sin(windTime*1.18+dot(xz,windDir)*.42+phase)*.5+.5;
+ float gust=sin(windTime*.43+dot(xz,windDir)*.11)*.5+.5;gust=gust*gust;
+ float flutter=sin(windTime*4.9+phase*3.1+xz.x*1.7)*.075;
  return windDir*(wave*.55+gust*.75+flutter)*windStrength*k*k;
 }
 `;

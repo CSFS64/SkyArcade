@@ -2,15 +2,71 @@ import {mapBounds,validDraft,budgetedResolution} from './ground-map.mjs';
 import {contains} from './world-pack.mjs';
 import {headingVector,rayToEdge,cameraEdges,mapName,distanceLabel,coordinateLabel,nextFlightFocus} from './ground-overlay.mjs';
 const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d');
+const lobbyMap=location.pathname==='/team-map/',origin=location.origin;
+const explicitPair=new URLSearchParams(location.search).get('session')==='pair';
+const relay=(type,extra={})=>{if(lobbyMap&&parent!==window)parent.postMessage({type:'sky-team-map:'+type,...extra},origin);};
+let lobbySpots=[],pickEnabled=false,keyboardMarker=null,watchTargets=[],watchSignature='',watchBusy=false,watchMessage='',watchMessageTimer;
+if(lobbyMap){
+ document.body.classList.add('lobby-map');
+ cv.tabIndex=0;cv.setAttribute('aria-label','队伍起飞地图：拖动平移，滚轮缩放；方向键移动选点光标，回车保存位置');
+ addEventListener('message',e=>{
+  if(e.origin!==origin||e.source!==parent||e.data?.type!=='sky-team-map:state')return;
+  lobbySpots=Array.isArray(e.data.markers)?e.data.markers.slice(0,4):[];
+  pickEnabled=e.data.enabled===true;
+  listWatchables(e.data.canWatch===true?lobbySpots.filter(m=>m.live&&!m.self):[]);
+  cv.classList.toggle('picking',pickEnabled);
+  redraw();
+ });
+}
 let world,bounds,raster=null,center={x:0,z:0},zoom=1,baseScale=1,points=[],drawing=false,telemetry=null,token=null,busy=false,drag=null,frame=0,worker,workerReady=false,request=null,following=true,focusedFlight=null;
 let mapMessage='加载地图…',linkMessage='',tiles=new Map(),images=new Map(),failed=new Set(),bytes=0,touch=0;
-const CACHE_LIMIT=96*1024*1024;
+const CACHE_LIMIT=(lobbyMap?24:96)*1024*1024;
 let trail=null,sites=[],round=null,missionBusy=false,missionSignature='';
 const W=()=>cv.clientWidth,H=()=>cv.clientHeight,scale=()=>baseScale*zoom,dpr=()=>Math.min(2,devicePixelRatio||1);
 const screen=(x,z)=>({x:(x-center.x)*scale()+W()/2,y:(z-center.z)*scale()+H()/2});
 const local=(x,y)=>({x:center.x+(x-W()/2)/scale(),z:center.z+(y-H()/2)/scale()});
 const key=(x,z)=>x+','+z;
-function status(){$('status').textContent=mapMessage||linkMessage;}
+function status(){$('status').textContent=mapMessage||watchMessage||linkMessage;}
+function listWatchables(items){
+ watchTargets=items.filter(m=>typeof m.id==='string'&&[m.x,m.z].every(Number.isFinite));
+ const select=$('mapWatchPilot'),last=select.value;
+ const signature=JSON.stringify(watchTargets.map(m=>[m.id,mapName(m.name)]));
+ if(signature!==watchSignature){
+  watchSignature=signature;
+  select.replaceChildren(new Option('选择飞行员',''),...watchTargets.map(m=>new Option(mapName(m.name),m.id)));
+  if(watchTargets.some(m=>m.id===last))select.value=last;
+ }
+ $('mapWatch').hidden=!watchTargets.length;
+ $('mapWatchGo').disabled=watchBusy||!select.value;
+}
+function pickWatchMarker(x,y){
+ let picked=null,dist=22;
+ for(const m of watchTargets){
+  const q=screen(m.x,m.z),d=Math.hypot(q.x-x,q.y-y);
+  if(d<=dist){dist=d;picked=m.id;}
+ }
+ if(!picked)return false;
+ $('mapWatchPilot').value=picked;
+ $('mapWatchGo').disabled=watchBusy;
+ $('mapWatchGo').focus();redraw();return true;
+}
+function noticeWatch(message){
+ clearTimeout(watchMessageTimer);watchMessage=message;status();
+ watchMessageTimer=setTimeout(()=>{watchMessage='';status();},3800);
+}
+$('mapWatchPilot').onchange=()=>{$('mapWatchGo').disabled=watchBusy||!$('mapWatchPilot').value;redraw();};
+$('mapWatchGo').onclick=async()=>{
+ const pilot=$('mapWatchPilot').value;
+ if(watchBusy||!watchTargets.some(m=>m.id===pilot))return;
+ if(lobbyMap){relay('watch',{pilot});return;}
+ watchBusy=true;$('mapWatchGo').disabled=true;
+ try{
+  await req('/api/watch',{method:'POST',credentials:explicitPair?'omit':'same-origin',
+   headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify({pilot})});
+  noticeWatch('已发出观战请求，切回游戏查看。');
+ }catch(e){noticeWatch(e.status===409?'该队友不再可观战。':'未能发起观战，请重试。');}
+ finally{watchBusy=false;$('mapWatchGo').disabled=!$('mapWatchPilot').value;}
+}
 function setFollow(on){following=on;$('follow').setAttribute('aria-pressed',String(on));}
 function fit(){if(!bounds)return;setFollow(false);center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};zoom=1;redraw();}
 function resize(){const d=dpr(),w=Math.max(1,W()),h=Math.max(1,H());cv.width=Math.round(w*d);cv.height=Math.round(h*d);ctx.setTransform(cv.width/w,0,0,cv.height/h,0,0);if(bounds)baseScale=Math.min(w/(bounds.maxX-bounds.minX),h/(bounds.maxZ-bounds.minZ))*.98;redraw();}
@@ -24,7 +80,8 @@ function visible(){
 }
 function schedule(){
  if(!workerReady||request||!bounds)return;
- const s=world.tileSize,list=visible(),size=budgetedResolution(scale()*s*dpr(),list.length,CACHE_LIMIT);
+ const s=world.tileSize,list=visible(),cap=lobbyMap?1024:2048;
+ const size=Math.min(cap,budgetedResolution(scale()*s*dpr(),list.length,CACHE_LIMIT));
  if(!size)return;
  // Fill the center with previews, refine it first, then fill and refine the outer ring.
  const near=list.slice(0,4),outer=list.slice(4);
@@ -120,6 +177,47 @@ function drawAircraft(){
  for(const p of telemetry?.aircraft??[])aircraftMarker(p);
  if(telemetry?.state)aircraftMarker({...telemetry.state,name:telemetry.name},true,telemetry.status==='ended');
 }
+function drawSpawns(){
+ for(const m of lobbySpots){
+  if(!m||![m.x,m.z].every(Number.isFinite))continue;
+  const p=screen(m.x,m.z);if(p.x<0||p.x>W()||p.y<0||p.y>H())continue;
+  const color=m.self||$('mapWatchPilot').value===m.id?'#f9eb49':m.live?'#67e5ed':'#e7efef';
+  ctx.save();ctx.translate(p.x,p.y);ctx.lineWidth=2;ctx.strokeStyle='#14232d';ctx.fillStyle=color;
+  ctx.beginPath();
+  if(m.live)ctx.arc(0,0,5,0,Math.PI*2);
+  else{ctx.moveTo(0,-7);ctx.lineTo(7,0);ctx.lineTo(0,7);ctx.lineTo(-7,0);ctx.closePath();}
+  ctx.fill();ctx.stroke();ctx.restore();
+  const label=(m.self?'我':mapName(m.name))+(m.host?' · 房主':'')+(m.live?' · 飞行中':' · 起飞点');
+  mapLabel(label,p.x,p.y-15,color);
+ }
+ if(!pickEnabled||!keyboardMarker||document.activeElement!==cv)return;
+ const p=screen(keyboardMarker.x,keyboardMarker.z);
+ segment({x:p.x-10,y:p.y},{x:p.x+10,y:p.y},'#f9eb49',2);
+ segment({x:p.x,y:p.y-10},{x:p.x,y:p.y+10},'#f9eb49',2);
+}
+function selectSpawn(p){
+ if(!pickEnabled||!world)return;
+ const x=Math.round(p.x),z=Math.round(p.z);
+ if(contains(world,x,z))relay('pick',{x,z});
+ else relay('outside');
+}
+if(lobbyMap){
+ cv.addEventListener('focus',redraw);cv.addEventListener('blur',redraw);
+ cv.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();relay('back');return;}
+  if(!bounds)return;
+  if((e.key==='Enter'||e.key===' ')&&pickEnabled){e.preventDefault();selectSpawn(keyboardMarker??center);return;}
+  const directions={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]},direction=directions[e.key];
+  if(!direction)return;e.preventDefault();
+  const [dx,dz]=direction,units=(e.shiftKey?42:14)/scale();
+  const c=keyboardMarker??center;
+  keyboardMarker={x:Math.round(Math.max(bounds.minX,Math.min(bounds.maxX-1,c.x+dx*units))),
+   z:Math.round(Math.max(bounds.minZ,Math.min(bounds.maxZ-1,c.z+dz*units)))};
+  const p=screen(keyboardMarker.x,keyboardMarker.z);
+  if(p.x<15||p.x>W()-15||p.y<15||p.y>H()-15)center={...keyboardMarker};
+  redraw();
+ });
+}
 function drawPlaces(){
  const occupied=[],sc=scale();
  ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';
@@ -137,25 +235,50 @@ function drawPlaces(){
 function drawMissions(){
  for(const t of round?.targets??[]){
   const p=screen(t.x,t.z);if(p.x<-30||p.x>W()+30||p.y<-30||p.y>H()+30)continue;
-  const inactive=t.done||t.expired;
-  // Pin tip is the precise house coordinate. No footprint or radius overlay.
+  const inactive=t.done||t.closed;
+  // The tip marks a fictional check-in waypoint.
   ctx.save();ctx.translate(p.x,p.y);ctx.beginPath();ctx.moveTo(0,0);
   ctx.bezierCurveTo(-4,-7,-10,-11,-10,-19);ctx.arc(0,-19,10,Math.PI,0);ctx.bezierCurveTo(10,-11,4,-7,0,0);ctx.closePath();
   ctx.fillStyle=inactive?'#596963':'#e17827';ctx.fill();ctx.strokeStyle='#182229';ctx.lineWidth=1.7;ctx.stroke();
-  ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.fillText(t.done?'✓':String(t.slot),0,-19);ctx.restore();
+  ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.fillText(inactive?'✓':String(t.slot),0,-19);ctx.restore();
  }
 }
-function updateMissionList(r){
- round=r;const signature=JSON.stringify(r);if(signature===missionSignature)return;missionSignature=signature;
- const list=$('missionRows');list.replaceChildren();$('missionList').hidden=!r?.targets?.length;
- $('missionCount').textContent=r?r.targets.filter(t=>t.done).length+'/'+r.targets.length:'';
- for(const t of r?.targets??[]){const b=document.createElement('button');b.type='button';b.className=t.done||t.expired?'done':'';
-  b.textContent='任务 '+t.slot+' · '+t.points+' 分';const small=document.createElement('small');small.textContent='X '+Math.round(t.x)+'  Z '+Math.round(t.z)+(t.done?' · '+t.winner:t.expired?' · 已超时':'');b.append(small);
-  b.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};list.append(b);
- }redraw();
+function updateMissionList(r,copy={}){
+ const format=(key,values={})=>typeof copy?.[key]==='string'?copy[key].replace(/\{([A-Za-z]+)\}/g,(tag,name)=>Object.hasOwn(values,name)?String(values[name]):tag):'';
+ round=r;
+ const targets=r?.targets??[],byId=new Map([...$('missionEntries').children].map(b=>[b.dataset.waypoint,b]));
+ const signature=JSON.stringify(targets.map(t=>[t.id,t.slot,t.done,t.closed]));
+ const changed=signature!==missionSignature;missionSignature=signature;
+ $('missionList').hidden=lobbyMap;
+ const count=targets.filter(t=>t.assigned&&!t.done&&!t.closed).length;
+ $('missionTitle').textContent=format('title');
+ $('missionCount').textContent=count?format('count',{count}):'';
+ const status=['pair','waiting','refreshing','outside','waitingStations','noCommon'].includes(r?.status)?r.status:'unavailable';
+ $('missionHint').textContent=targets.some(t=>!t.closed)?format('checkin',{radius:r.radius,minAgl:r.minAgl,maxAgl:r.maxAgl}):format(status);
+ const entries=[];
+ for(const t of targets){
+  let b=byId.get(t.id);
+  if(!b){
+   b=document.createElement('button');b.type='button';b.dataset.waypoint=t.id;
+   b.append(document.createElement('span'),document.createElement('small'),document.createElement('small'),document.createElement('small'));
+   b.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};
+  }
+  b.className=t.done||t.closed?'done':'';
+  b.children[0].textContent=format('waypoint',{slot:t.slot,points:t.points??format('neutralScore')});
+  const distance=t.distance===null?'':t.distance<1000?format('meters',{distance:t.distance}):format('kilometers',{distance:(t.distance/1000).toFixed(1)});
+  b.children[1].textContent=t.done||t.closed?format('completed'):!t.assigned?format('unassigned'):format('retained',{distance});
+  b.children[2].textContent=format('coordinates',{x:Math.round(t.x),z:Math.round(t.z)});
+  b.children[3].textContent=r?.team&&t.teamTotal?format('crewProgress',{done:t.teamDone,total:t.teamTotal}):'';
+  entries.push(b);
+ }
+ if(changed){$('missionEntries').replaceChildren(...entries);redraw();}
 }
 $('missionToggle').onclick=()=>{const rows=$('missionRows');rows.hidden=!rows.hidden;$('missionToggle').setAttribute('aria-expanded',String(!rows.hidden));};
-async function pollMissions(){if(missionBusy)return;missionBusy=true;try{const r=await req('/api/missions');updateMissionList(r.round);}catch{}finally{missionBusy=false;}}
+async function pollMissions(){
+ if(missionBusy)return;missionBusy=true;
+ try{const r=await req('/api/missions',{credentials:explicitPair?'omit':'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});updateMissionList(r.round,r.presentation?.board);}
+ catch{}finally{missionBusy=false;}
+}
 function draw(){
  ctx.clearRect(0,0,W(),H());ctx.fillStyle='#26352d';ctx.fillRect(0,0,W(),H());if(!bounds)return;
  const a=screen(bounds.minX,bounds.minZ),b=screen(bounds.maxX,bounds.maxZ),s=world.tileSize,list=visible();
@@ -167,7 +290,7 @@ function draw(){
   const w=road.width*scale();if(w<.16)continue;path(road.points);ctx.lineWidth=Math.max(.28,w+Math.min(1.4,scale()*2.2));ctx.strokeStyle='#b7ac9160';ctx.stroke();ctx.lineWidth=Math.max(.23,w);ctx.strokeStyle=road.type===0?'#85847e':road.type===1/3?'#b6ae9c':'#a6977e';ctx.stroke();
  }}
  if(scale()>.045)for(const t of list){const v=tiles.get(key(t.x,t.z));if(v)for(const h of v.buildings)roof(h);}
- drawPlaces();drawRoute();drawMissions();drawAircraft();
+ drawPlaces();if(lobbyMap)drawSpawns();else{drawRoute();drawMissions();drawAircraft();}
  const units=Math.min(85,W()*.26)/scale(),power=10**Math.floor(Math.log10(units)),n=[1,2,5,10].filter(v=>v*power<=units).pop()||1,m=n*power;
  const sx=10,sy=H()-12;ctx.lineWidth=3.5;ctx.strokeStyle='#15231dcc';ctx.beginPath();ctx.moveTo(sx,sy-4);ctx.lineTo(sx,sy);ctx.lineTo(sx+m*scale(),sy);ctx.lineTo(sx+m*scale(),sy-4);ctx.stroke();ctx.lineWidth=1.6;ctx.strokeStyle='#fff';ctx.stroke();ctx.font='10px system-ui';ctx.fillStyle='#fff';ctx.strokeStyle='#17251c';ctx.lineWidth=2.4;const text=m>=1000?m/1000+' km':m+' m';ctx.strokeText(text,sx,sy-7);ctx.fillText(text,sx,sy-7);
 }
@@ -178,16 +301,28 @@ $('undo').onclick=()=>{points.pop();updateDraft();};$('clear').onclick=()=>{poin
 cv.addEventListener('wheel',e=>{if(!bounds)return;e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=local(x,y);zoom=Math.max(.65,Math.min(2/baseScale,zoom*Math.exp(-e.deltaY*.0015)));if(!following||!telemetry?.state){const q=local(x,y);center.x+=p.x-q.x;center.z+=p.z-q.z;}redraw();},{passive:false});
 cv.addEventListener('pointerdown',e=>{if(!bounds||e.button!==0)return;cv.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,cx:center.x,cz:center.z,moved:false};});
 cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>4)drag.moved=true;if(drag.moved){setFollow(false);cv.classList.add('dragging');center.x=drag.cx-dx/scale();center.z=drag.cz-dy/scale();redraw();}});
-cv.addEventListener('pointerup',e=>{if(!drag)return;if(drawing&&!drag.moved&&points.length<128){const r=cv.getBoundingClientRect(),p=local(e.clientX-r.left,e.clientY-r.top);if(contains(world,p.x,p.z)){points.push(p);updateDraft();}}drag=null;cv.classList.remove('dragging');});
+cv.addEventListener('pointerup',e=>{
+ if(!drag)return;
+ if(!drag.moved){
+  const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,p=local(x,y);
+  const picked=!drawing&&pickWatchMarker(x,y);
+  if(!picked&&lobbyMap){keyboardMarker=p;selectSpawn(p);redraw();}
+  else if(!picked&&drawing&&points.length<128&&contains(world,p.x,p.z)){points.push(p);updateDraft();}
+ }
+ drag=null;cv.classList.remove('dragging');
+});
 cv.addEventListener('pointercancel',()=>{drag=null;cv.classList.remove('dragging');});
 cv.addEventListener('contextmenu',e=>{if(!drawing)return;e.preventDefault();const r=cv.getBoundingClientRect();let nearest=-1,d=13;for(const [i,p] of points.entries()){const q=screen(p.x,p.z),v=Math.hypot(q.x-(e.clientX-r.left),q.y-(e.clientY-r.top));if(v<d){d=v;nearest=i;}}if(nearest>=0){points.splice(nearest,1);updateDraft();}});
 async function req(path,options={}){const r=await fetch(path,{...options,signal:AbortSignal.timeout(5000)});if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});return r.json();}
-function clearTelemetry(){telemetry=null;$('follow').disabled=true;redraw();}
+function clearTelemetry(){telemetry=null;$('follow').disabled=true;listWatchables([]);redraw();}
 async function poll(){
- if(busy)return;busy=true;
+ if(busy)return;
+ if(explicitPair&&!token){linkMessage='地面站未配对，请从游戏重新打开。';status();return;}busy=true;
  try{const query=new URLSearchParams();if(trail){query.set('trailId',trail.id);query.set('trailEpoch',String(trail.epoch));query.set('trailCount',String(trail.points.length));}
- const t=await req('/api/telemetry?'+query,{credentials:'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
+ const t=await req('/api/telemetry?'+query,{credentials:explicitPair?'omit':'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});if(t.revision!==world.revision){clearTelemetry();linkMessage='世界已切换，请刷新';status();return;}
  telemetry=t;
+ const eligible=new Set(t.watchable??[]);
+ listWatchables((t.aircraft??[]).filter(p=>eligible.has(p.id)));
  const delta=t.trail;
  if(!delta)trail=null;
  else if(delta.from===0)trail={id:delta.id,epoch:delta.epoch,points:delta.points};
@@ -198,13 +333,15 @@ async function poll(){
  if(focus.focus){setFollow(true);zoom=Math.max(zoom,Math.min(W(),H())/3500/baseScale);center={x:p.x,z:p.z};}
  if(p&&following&&!drag)center={x:p.x,z:p.z};
  linkMessage=t.status==='ended'?'飞行结束':!p||t.status==='held'?'等待起飞':'';status();redraw();
- }catch(e){clearTelemetry();linkMessage=e.status===401?'等待起飞…':'连接中断';status();if(e.status===401){token=null;trail=null;focusedFlight=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
+ }catch(e){clearTelemetry();linkMessage=e.status===401?(explicitPair?'已解除配对，请从游戏重新打开。':'等待起飞…'):'连接中断';status();if(e.status===401){token=null;trail=null;focusedFlight=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
 }
 try{
- ({world,sites}=await req('/api/world'));sites=sites||[];bounds=mapBounds(world);resize();center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};redraw();
+ ({world,sites}=await req(lobbyMap?'/api/team/map':'/api/world'));sites=sites||[];bounds=mapBounds(world);resize();center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};redraw();
+ if(!lobbyMap){
  try{const p=JSON.parse(localStorage.getItem('sky.ground.draft.'+world.revision)||'[]');if(validDraft(world,p))points=p;token=sessionStorage.getItem('sky.ground.token');}catch{}
  updateDraft();$('add').disabled=false;const code=new URLSearchParams(location.hash.slice(1)).get('pair');if(code){history.replaceState(null,'',location.pathname+location.search);token=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}try{({token}=await req('/api/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})}));try{sessionStorage.setItem('sky.ground.token',token);}catch{}}catch{linkMessage='配对失败';}}
  if(!token&&!linkMessage)linkMessage='等待起飞…';status();
+ }else relay('ready');
  worker=new Worker('/ground-map-worker.mjs',{type:'module'});
  worker.onmessage=({data:m})=>{
   if(m.kind==='raster'){if(raster)raster.width=raster.height=1;raster=imageFrom(m.data,m.width,m.height);workerReady=true;mapMessage='';}
@@ -214,6 +351,7 @@ try{
   else if(m.kind==='error'){mapMessage='地图生成失败';workerReady=false;console.warn(m.message);}
   status();redraw();
  };
- worker.onerror=()=>{workerReady=false;mapMessage='地图生成失败';status();};worker.postMessage({kind:'init',world});
- setInterval(poll,500);void poll();setInterval(pollMissions,1000);void pollMissions();addEventListener('resize',resize);
+ worker.onerror=()=>{workerReady=false;mapMessage='地图生成失败';status();};worker.postMessage({kind:'init',world,compact:lobbyMap});
+ if(!lobbyMap){setInterval(poll,500);void poll();setInterval(pollMissions,2000);void pollMissions();}
+ addEventListener('resize',resize);
 }catch(e){mapMessage='地图加载失败';status();console.error(e);}

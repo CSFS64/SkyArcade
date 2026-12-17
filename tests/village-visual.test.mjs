@@ -50,7 +50,7 @@ test('facade UV repeat is metric and independent of roof triangle orientation',(
 test('facade base shading is restrained and reaches neutral albedo above base',()=>{assert.equal(facadeAmbient(-1,3),.79);assert.equal(facadeAmbient(0,3),.79);assert.equal(facadeAmbient(.65,3),1);assert.ok(facadeAmbient(.3,3)> .79&&facadeAmbient(.3,3)<1);});
 
 test('existing surface overlay fades at its edges without changing its geometry',()=>{assert.equal(edgeBlend(0,10,4),1);assert.equal(edgeBlend(2,10,4),0);assert.equal(edgeBlend(0,0,4),0);assert.ok(edgeBlend(1.7,10,4)>.4&&edgeBlend(1.7,10,4)<.6);});
-test('visual footing strip follows sampled ground and leaves each structure footprint separate',()=>{const r={x:3,z:7,w:8,d:4},m=visualSkirt(r,5,(x,z)=>x*.15+z*.1,(x,z)=>({x,z}));assert.ok(m.vertices.length>24);assert.equal(m.uv.length,m.vertices.length/3*2);assert.ok(m.indices.every(i=>i>=0&&i<m.vertices.length/3));for(let i=0;i<m.vertices.length;i+=6){assert.equal(m.vertices[i+1],5);assert.ok(m.vertices[i+4]<5);assert.equal(m.vertices[i],m.vertices[i+3]);assert.equal(m.vertices[i+2],m.vertices[i+5]);}});
+test('visual footing strip follows sampled ground and leaves each structure footprint separate',()=>{const r={x:3,z:7,w:8,d:4},m=visualSkirt(r,5,(x,z)=>x*.15+z*.1,(x,z)=>({x,z}));assert.ok(m.vertices.length>24);assert.equal(m.uv.length,m.vertices.length/3*2);assert.ok(m.indices.every(i=>i>=0&&i<m.vertices.length/3));/* the last four vertices are the top cap */for(let i=m.vertices.length-12;i<m.vertices.length;i+=3)assert.equal(m.vertices[i+1],5);for(let i=0;i<m.vertices.length-12;i+=6){assert.equal(m.vertices[i+1],5);assert.ok(m.vertices[i+4]<5);assert.equal(m.vertices[i],m.vertices[i+3]);assert.equal(m.vertices[i+2],m.vertices[i+5]);}});
 
 test('supplied color maps use linear reference luminance and restrained material tint',()=>{
  assert.equal(srgbToLinear(0),0);assert.equal(srgbToLinear(1),1);assert.ok(Math.abs(srgbToLinear(.5)-.21404114)<1e-6);
@@ -77,7 +77,7 @@ test('Blender village kit: every variant loads from the glb with real geometry, 
  for(const a of library.assets.values()){
   assert.equal(a.kit,true,a.id+' from the kit');
   assert.ok(a.size.x>8&&a.size.x<27&&a.size.z>6&&a.size.z<22&&a.size.y>3&&a.size.y<11,a.id+' size '+a.size.toArray());
-  assert.ok(tris(a.parts)>2500&&tris(a.parts)<26000,a.id+' near budget');assert.ok(tris(a.lodParts)<400,a.id+' far budget');
+  assert.ok(tris(a.parts)>2500&&tris(a.parts)<32000,a.id+' near budget (bevelled edges)');assert.ok(tris(a.lodParts)<400,a.id+' far budget');
   assert.ok(a.baseRects.length>=1&&a.baseRects.length<=6);assert.ok(a.parts.length<=9,a.id+' draw calls '+a.parts.length);
   for(const r of a.baseRects)assert.ok([r.x,r.z,r.w,r.d].every(Number.isFinite)&&r.w>0&&r.d>0&&Math.abs(r.x)<a.size.x/2+.5&&Math.abs(r.z)<a.size.z/2+.5);
   const f=a.anchors.front;assert.ok(f.x1>f.x0&&f.eave>2&&f.eave<a.size.y&&f.z<0,a.id+' front anchor');

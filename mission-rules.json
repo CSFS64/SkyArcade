@@ -1,0 +1,12 @@
+{
+  "nearbyCount": 4,
+  "maxActive": 64,
+  "refreshSeconds": 12,
+  "inactiveHours": 6,
+  "pointsByBand": [
+    100,
+    150,
+    225,
+    325
+  ]
+}

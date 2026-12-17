@@ -7,7 +7,6 @@ export const YARD_ART=Object.freeze([
  {id:'wooden_bucket_01',height:.36,kind:'container'},
  {id:'wooden_crate_01',height:.55,kind:'container'},
  {id:'wooden_crate_02',height:.48,kind:'container'},
- {id:'painted_wooden_bench',height:.48,kind:'seat'},
  // Yard life of a rural homestead: rain barrels, a gas cylinder, plastic chairs, a table, bins, a ladder.
  {id:'Barrel_01',height:.9,kind:'barrel'},
  {id:'barrel_03',height:.9,kind:'barrel'},

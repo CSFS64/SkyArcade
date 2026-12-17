@@ -50,7 +50,7 @@ test('tutorial links select corresponding local HTML sections',()=>{
 test('standard client blocks failed startup and has no silent compatibility admission',()=>{
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const main=read('public/main.mjs'),preview=read('public/video-preview.mjs');
- assert.match(main,/async function join\(\)\{if\(!canEnterWorld\(preflightResult\)\|\|preflightBusy\|\|!missionUI\.ready\(\)\|\|missionUI\.busy\(\)\)return false/);
+ assert.match(main,/function canLaunchNow\(\)\{return !joined&&!watching&&!watchPending&&!launching&&!menuSwitching&&canEnterWorld\(preflightResult\)&&!preflightBusy&&missionUI\.ready\(\)&&!missionUI\.busy\(\)/);
  assert.match(main,/finally\{preflightBusy=false;\$\('join'\)\.disabled=!canEnterWorld\(preflightResult\)/);
  assert.match(main,/requireAvc:true/);
  assert.match(main,/\$\('enterWorld'\)\.onclick=\(\)=>\{if\(!canEnterWorld\(preflightResult\)\|\|preflightBusy\)return/);

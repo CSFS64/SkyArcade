@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,WALK_SPEED,RUN_SPEED} from '../public/visit-motion.mjs';
+import {settlementArrival,chooseSettlement,walkGround,blocksResident,stepResident,moveIntent,WALK_SPEED,RUN_SPEED} from '../public/visit-motion.mjs';
 import {villageForTile} from '../public/countryside-layout.mjs';
 const pack=()=>JSON.parse(readFileSync(new URL('../worlds/temperate-plains/manifest.json',import.meta.url),'utf8'));
 test('random visitor starts on dry terrain in a settlement, and can choose a different one',()=>{
@@ -31,4 +31,18 @@ test('visitor page is isolated from flight sessions and uses streaming and share
  assert.match(server,/const visitMode=process\.argv\.includes\('--visit'\)/);assert.match(server,/if\(visitMode&&req\.method==='POST'&&path==='\/api\/visit\/ambient'\)/);
  assert.match(client,/scenery\.isTileReady/);assert.match(client,/\/api\/clock/);assert.doesNotMatch(client,/\/api\/civilian\/|\/api\/join/);
  assert.match(server,/\/api\/visit\/ambient/);assert.match(server,/visitors\.size>=32/);
+});
+
+test('direct settlement links are stable, respect map bounds and keep the normal random route',()=>{
+ const w=pack(),site=settlementArrival(w,4,5);
+ assert.equal(site.key,'4,5');
+ assert.equal(site.type,'town');
+ assert.equal(site.y,walkGround(w,site.x,site.z));
+ assert.equal(blocksResident(w,site.x,site.z),false);
+ assert.deepEqual(settlementArrival(w,4,5),site);
+ assert.equal(settlementArrival(w,-8,-5).key,'-8,-5');
+ assert.equal(settlementArrival(w,4.7,5),null);
+ assert.equal(settlementArrival(w,w.bounds.maxX+1,0),null);
+ assert.equal(settlementArrival({...w,generator:'legacy-island-v1'},4,5),null);
+ assert.notEqual(chooseSettlement(w,site.key,()=>.47)?.key,site.key);
 });

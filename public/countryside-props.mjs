@@ -1,18 +1,21 @@
+import {makeStreetContact} from './street-contact.mjs';
+import {streetFinish,turfUniforms} from './summer-surfaces.mjs';
 import {makeClaims,circle} from './placement.mjs';
 import {STREET_LIMITS,streetFixtures} from './street-art.mjs';
-import {windMaterial} from './wind.mjs';
+import {windMaterial,WIND} from './wind.mjs';
+import {GROUND_AREAS,GROUND_AREAS_VERSION,setGroundAreas,groundCover} from './ground-areas.mjs';
 import * as THREE from '/vendor/three.module.js';
 import {GLTFLoader} from '/vendor/addons/loaders/GLTFLoader.js';
 import {SimplifyModifier} from '/vendor/addons/modifiers/SimplifyModifier.js';
 import {mergeGeometries} from '/vendor/addons/utils/BufferGeometryUtils.js';
 import {YARD_ART} from './yard-art.mjs';
 import {ROAD_SURFACES,roadVisual} from './road-art.mjs';
-import {visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,INTERIOR_NIGHT} from './village-visual.mjs';
+import {parkedFinish,visualFamily,selectVisual,edgeBlend,visualSkirt,FAMILIES,SCENE_PROFILE,WALK_LOD,walkDetailDistance,INTERIOR_NIGHT,mapReference,KIT_UV_SPAN} from './village-visual.mjs';
 import {makeOriginalVillageArt} from './village-original-art.mjs';
 import {makeSettlementArt} from './settlement-art.mjs';
 import {isPaved,isHomestead,SETTLEMENT_PROXIES} from './settlement-catalog.mjs';
 import {makeProxyBuffers,appendProxy,boundsProxy} from './building-proxy.mjs';
-import {villageLife,houseLinks,LIFE_TILES,populateYard} from './village-life.mjs';
+import {villageLife,houseLinks,LIFE_TILES,populateYard,PROP_KINDS,PATCH_MATERIALS} from './village-life.mjs';
 import {picketPixels,chainPixels,leafyPixels,cornPixels,slabPixels,paverPixels} from './life-textures.mjs';
 import {BUILDING_ASSETS,buildingURL,buildingScale,batchBuildingParts,bakePartMatrices} from './building-assets.mjs';
 import { elevation, vegetation, contains } from './world-pack.mjs';
@@ -104,7 +107,11 @@ export async function loadYardArt(){
    if(!parts.length||parts.length>12||triangles>28000||size.y<.001||!Number.isFinite(size.y))throw Error('Prop outside detail budget: '+triangles+' triangles');
    const origin=new THREE.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z);
    for(const part of parts)part.matrix.premultiply(origin);
-   out.push({...a,parts,scale:a.height/size.y});console.info('Yard art loaded:',a.id,triangles);
+   // Low rosettes can be several times wider than they are tall.
+   // Keep a single weed from spreading across a whole gate or footway.
+   const herb=SCENE_PROFILE.walk&&a.kind==='weed'&&!a.id.startsWith('shrub');
+   const scale=Math.min(a.height/size.y,herb?.58/Math.max(size.x,size.z):Infinity);
+   out.push({...a,parts,scale});console.info('Yard art loaded:',a.id,triangles);
   }catch(e){if(a!==shrubFallback)console.warn('Optional yard art:',a.id,e.message);else console.info('Yard art over budget; trying low-poly shrub fallback:',a.id);if(root)root.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material]){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}}});}
  }
  if(shrubFallback){
@@ -116,14 +123,86 @@ export async function loadYardArt(){
   const {scene}=await loader.loadAsync('/assets/models/village-kit/street.glb');
   scene.updateMatrixWorld(true);
   for(const id of Object.keys(STREET_LIMITS)){
+   if(id==='flag')continue; // cloth, from props.glb
    const part=scene.getObjectByName(id);
    if(!part?.isMesh)throw Error('Missing street mesh '+id);
+   if(id==='sapling'){
+    part.material=part.material.clone();
+    windMaterial(part.material,{amp:.09,height:2.1});
+   }
    part.material.map.anisotropy=8;
    out.push({id,kind:'street',scale:1,parts:[{geometry:part.geometry,material:part.material,matrix:part.matrixWorld.clone()}]});
   }
  }
+ // Blender street furniture (scripts/blender/street-props.py): materials are assigned per surface role in
+ // makeCountryside, where the surface textures are known.
+ try{
+  const {MeshoptDecoder}=await import('/vendor/addons/libs/meshopt_decoder.module.js');await MeshoptDecoder.ready;
+  const {scene}=await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(PROPS_URL);scene.updateMatrixWorld(true);
+  for(const id of [...PROP_KINDS,'flag']){
+   const node=scene.getObjectByName(id);if(!node){console.warn('Missing street prop',id);continue;}
+   const parts=[];node.traverse(o=>{if(o.isMesh)parts.push({geometry:o.geometry,material:o.material,matrix:o.matrixWorld.clone(),role:String(o.material?.name||'paint').replace(/\.\d+$/,'')});});
+   out.push({id,kind:id==='flag'?'street':'prop',scale:1,parts,blender:true});
+  }
+ }catch(e){console.warn('Optional street props unavailable:',e.message);}
  return out;
 }
+export const PROPS_URL='/assets/models/village-kit/props.glb';
+// Instances kept near the camera and how far each kind is drawn.
+const PROP_LIMITS={'mailbox-a':[30,60],'mailbox-b':[30,60],'mailbox-c':[30,60],kiosk:[4,200],goal:[8,150],hoop:[8,150],domino:[12,110],bench:[40,90],'bench-plain':[40,80],urn:[30,70],bins:[10,170],swing:[8,150],slide:[8,150],carousel:[8,150],climber:[8,150],sandbox:[8,150],bars:[8,150],
+ 'garage-a':[40,230],'garage-b':[40,230],'garage-c':[40,230],busstop:[3,230],memorial:[2,270],well:[12,130],'lamp-arm':[60,210],lamppost:[40,260],'branch-a':[60,45],'branch-b':[60,45],stump:[30,60]};
+// GLSL value noise shared by the ground patches and the road edges.
+const EDGE_NOISE=`
+float edgeHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float edgeNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(edgeHash(i),edgeHash(i+vec2(1,0)),f.x),mix(edgeHash(i+vec2(0,1)),edgeHash(i+vec2(1,1)),f.x),f.y);}
+`;
+// One photographic repeat contains 4 x 4 slabs. Interpolate the metric strip
+// coordinates across bends and ramps, keeping the outer joints at the edges.
+// The existing colour stream holds [courses across, metres per course, seed].
+// Zero courses mark the vertical and horizontal faces of the kerbstones.
+function pavingMaterial(m,photo){
+ if(!photo)m.map.repeat.set(2,2); // fallback atlas is 2 x 2
+ m.normalScale.setScalar(.72);
+ m.onBeforeCompile=sh=>{
+  sh.uniforms.pavingRange=SCENE_PROFILE.range;
+  sh.vertexShader='attribute vec3 color;varying vec3 vPaving;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vPaving=color;');
+  sh.fragmentShader='uniform float pavingRange;varying vec3 vPaving;\n'+EDGE_NOISE+
+   sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    vec2 grid=vMapUv*${photo?'4.':'2.'};
+    vec2 scale=fwidth(grid);
+    bool kerb=vPaving.x<.5;
+    vec2 metres=grid*vPaving.y;
+    // Quantize before hashing: interpolation noise in a nominally constant seed
+    // would otherwise amplify into a moving pattern on oblique slabs.
+    float seed=floor(vPaving.z*81.+.5);
+    float closePaving=1.-smoothstep(9.,41.,length(vViewPosition)/pavingRange);
+    float luma=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+    vec3 stone=mix(diffuseColor.rgb,luma*vec3(1.105,1.04,.947),.78);
+    diffuseColor.rgb=stone*${photo?'1.54':'1.'};
+    if(closePaving>0.){
+     vec2 id=floor(grid)+seed;
+     vec2 margin=abs(fract(grid+.5)-.5);
+     float age=edgeHash(id);
+     float chips=edgeNoise(metres*26.+seed);
+     float patina=edgeNoise(metres*1.63+seed);
+     float recess=.009+.008*chips;
+     vec2 aa=clamp(scale,.001,.15);
+     vec2 groove=(1.-smoothstep(vec2(.0),aa+recess,margin))*min(vec2(1.),vec2(.021)/aa);
+     float joint=kerb?groove.x:max(groove.x,groove.y);
+     float verge=kerb?0.:1.-smoothstep(.0,.25,(vPaving.x-grid.y)*vPaving.y+.095*(patina-.5));
+     float gutter=kerb?0.:1.-smoothstep(.0,.18,metres.y);
+     float dirt=clamp(.46*joint+.27*verge+.21*gutter,0.,1.);
+     float detail=1.-smoothstep(.06,.22,length(scale));
+     vec3 worn=diffuseColor.rgb*(1.+(.18*(age-.5)+.17*(chips-.5))*detail+.16*(patina-.5));
+     worn*=1.-vec3(.77,.88,.98)*dirt;
+     float moss=smoothstep(.49,.74,patina)*min(1.,joint+verge);
+     worn=mix(worn,vec3(.074,.079,.036),.42*moss);
+     diffuseColor.rgb=mix(diffuseColor.rgb,worn,closePaving);
+    }`);
+ };
+ m.customProgramCacheKey=()=> 'pavement-courses-v1-'+photo;
+}
+
 // Match existing sky/terrain illumination using one generic material hook.
 export function applySceneryCloud(material,weather){
  if(!weather||!material?.isMeshStandardMaterial||material.userData.sceneryCloud)return;
@@ -150,7 +229,8 @@ export function applySceneryCloud(material,weather){
  material.customProgramCacheKey=()=>cache+'|scenery-cloud-v1';
  material.needsUpdate=true;
 }
-export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null){
+export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null,{flightCoverage=false}={}){
+ const contact=SCENE_PROFILE.walk?makeStreetContact(THREE,SCENE_PROFILE.range):null;
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
  const footingMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.foundation||null,normalMap:surfaces.foundationNormal||null,roughnessMap:surfaces.foundationRough||null,roughness:1,side:THREE.DoubleSide});
  const trimMat=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.wood||null,normalMap:surfaces.woodNormal||null,roughnessMap:surfaces.woodRough||null,roughness:.95});
@@ -188,7 +268,41 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   // Street lamp lenses: grey by day, glowing sodium-white at night.
   lamp:new THREE.MeshStandardMaterial({color:0x9a9c9e,emissive:0xffc98a,emissiveIntensity:7,roughness:.3})
  };
+ if(SCENE_PROFILE.walk)pavingMaterial(lifeMats.slab,!!surfaces.slab);
  const lampNight={value:0},thermalOn=weather?.light?.thermalOn||{value:0};
+ const stableDetails=flightCoverage&&!SCENE_PROFILE.walk;
+ const wire=lifeMats.wire,wireProjectedDiameter={value:0},wireViewport=new THREE.Vector4();
+ function updateWireMaterial(){
+  if(!stableDetails)return;
+  const visiblePass=!thermalOn.value;
+  if(wire.transparent===visiblePass)return;
+  wire.transparent=visiblePass;wire.depthWrite=!visiblePass;wire.needsUpdate=true;
+ }
+ function updateWireCoverage(r,_scene,c){
+  if(!wire.transparent)return;
+  // Use the span diameter as a conservative upper bound for both cable batches.
+  // The projected size is shared by the material, so it must be constant per camera/pass.
+  wireProjectedDiameter.value=c.isPerspectiveCamera
+   ? .036*Math.abs(c.projectionMatrix.elements[5])*r.getCurrentViewport(wireViewport).w*.5
+   : 1e6;
+ }
+ function makeStreetMesh(geometry,material){
+  const mesh=new THREE.Mesh(geometry,material);
+  if(stableDetails&&material===wire)mesh.onBeforeRender=updateWireCoverage;
+  return mesh;
+ }
+ if(stableDetails){
+  updateWireMaterial();
+  wire.onBeforeCompile=shader=>{
+   shader.uniforms.wireProjectedDiameter=wireProjectedDiameter;
+   shader.fragmentShader='uniform float wireProjectedDiameter;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`#ifndef OPAQUE
+    // Let tiny cables fade instead of flashing between solid and missing pixels.
+    diffuseColor.a *= smoothstep(.065,.35,wireProjectedDiameter/max(vViewPosition.z,1.0));
+    #endif
+    #include <opaque_fragment>`);
+  };
+  wire.customProgramCacheKey=()=>'subpixel-street-wire-v1';
+ }
  lifeMats.lamp.onBeforeCompile=sh=>{sh.uniforms.lampNight=lampNight;sh.fragmentShader='uniform float lampNight;\n'+sh.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance*=lampNight;');};
  lifeMats.lamp.customProgramCacheKey=()=>'street-lamp-v1';
  // Pools of lamp light on the ground: additive, follow the terrain, only at night and never in LWIR.
@@ -198,11 +312,212 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  poolMat.userData.noThermal=true;
  lifeMats.lamp.userData.thermalClass=THERMAL_CLASS.ELECTRONICS;
  for(const [k,m] of Object.entries(lifeMats)){if(k==='lamp')continue;m.userData.thermalClass=k==='concrete'||k==='slab'||k==='paver'?THERMAL_CLASS.CONCRETE:k==='sheet'||k==='metal'||k==='chain'||k==='wire'?THERMAL_CLASS.ROOF:THERMAL_CLASS.WALL;if(k==='sheet'||k==='metal'||k==='wire')m.userData.thermalMetalEps=.3;}
+ // Weathering on fences, posts and street steel: soil splashed up the bottom, rust runs from the top, sun-faded
+ // patches, a little variation per panel. UV v is metres up the face (x the tile scale), u metres along.
+ for(const [k,rust,fade] of [['picket',.35,.4],['sheet',.6,.35],['chain',.5,.2],['wood',.15,.35],['metal',.55,.2]]){const m=lifeMats[k],[tu,tv]=LIFE_TILES[k]||[1,1],prev=m.onBeforeCompile;
+  m.onBeforeCompile=function(sh,r){prev.call(this,sh,r);
+   sh.vertexShader='varying vec2 vWear;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vWear=uv*vec2('+tu.toFixed(3)+','+tv.toFixed(3)+');');
+   sh.fragmentShader='varying vec2 vWear;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+   {float al=vWear.x,h=vWear.y;
+    float splash=1.-smoothstep(.06,.32+.22*edgeNoise(vec2(al*2.7,3.)),h);
+    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.55,.47,.38),splash*.65);
+    float runs=smoothstep(.62,.9,edgeNoise(vec2(al*7.3,h*.45+al*.2)))*(.4+.6*edgeNoise(vec2(al*.6,7.)));
+    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.44,.3),runs*${rust.toFixed(2)});
+    float fade=smoothstep(.5,.85,edgeNoise(vec2(al*.4,h*.5)+13.));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.3,.45,.25)))*1.1,fade*${fade.toFixed(2)});
+    diffuseColor.rgb*=.88+.2*edgeNoise(vec2(floor(al/2.5)*3.7,1.));}`);};
+  const key=m.customProgramCacheKey();m.customProgramCacheKey=()=>key+'|wear-v1';}
  // Paint multipliers (linear): whitewash, pale blue, mint, ochre, pink, light grey, sky blue; roofs: slate, green, red-brown, blue, brown.
  const WALL_PAINT=[[1,1,1],[1,1,1],[.74,.86,1.06],[.82,.98,.86],[1.05,.93,.68],[1.04,.86,.82],[.9,.9,.88],[.7,.82,1.02]];
  const ROOF_PAINT=[[1,1,1],[1,1,1],[.5,.78,.55],[.95,.52,.42],[.55,.66,.98],[.78,.62,.5],[.85,.86,.88]];
  const LICENSED_PROXY={'brick-house':{wall:0x9c6e58,roof:0x6e6a66},'wood-house':{wall:0x7f6c58,roof:0x6f7a74},'farm-house':{wall:0xb0a08e,roof:0x8a5a48},'apartment-small':{wall:0xc8c0b0,roof:0x5e5c58},'apartment-block':{wall:0xb9b1a5,roof:0x5e5c58}};
- const skirtMat=footingMat;for(const m of [footingMat,trimMat,...Object.values(proxyMats),...Object.values(lifeMats),...Object.values(roadMats),...[...buildingArt,...yardArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
+ // Old roads have stretches of intact aggregate. Reuse the matching
+ // clean photograph and its mips for both streets and courtyard drives.
+ function resurfacing(key,m){
+  if(!SCENE_PROFILE.walk||!m.map)return null;
+  const base=key==='roadCracked'?surfaces.roadConcrete:key==='roadWorn'||key==='patchAsphalt'?surfaces.roadClean:null;
+  if(!base)return null;
+  m.normalScale.setScalar(.38);
+  return base;
+ }
+ function repairShader(sh,base){
+  if(!base)return;
+  sh.uniforms.intactRoad={value:base};
+  sh.fragmentShader='uniform sampler2D intactRoad;\n'+sh.fragmentShader;
+ }
+ // ---- Ground patches from street life (pv-*): paving, asphalt, concrete aprons, playground sand, trodden
+ // litter. The edge is cut by noise into soil and grass, with leaves along it (see PATCH_MATERIALS).
+ const PATCH_TEX={'pv-paver':'paver','pv-asphalt':'patchAsphalt','pv-concrete':'concrete','pv-sand':'dirt','pv-litter':'litter','pv-dirt':'dirt'};
+ const PATCH_TINT={'pv-paver':[1,1,1],'pv-asphalt':[1.05,1.05,1.05],'pv-concrete':[1.5,1.85,2.3],'pv-sand':[1.6,1.5,1.45],'pv-litter':[1,1,1],'pv-dirt':[.95,.9,.85],'pv-road':[1,1,1]};
+ // Fixed draw order (all are blended without depth writes): later ones cover earlier ones where they overlap,
+ // the same from every view. Litter < sand < trodden earth < aprons < paving < asphalt < street-surface drives.
+ const PATCH_ORDER={'pv-litter':5,'pv-sand':6,'pv-dirt':7,'pv-concrete':8,'pv-paver':9,'pv-asphalt':10,'pv-road':11};
+ function patchMaterial(k,key){
+  const tex=surfaces[key]||null,leaves=k==='pv-litter'?.3:k==='pv-sand'?.8:k==='pv-dirt'?.7:k==='pv-road'?.72:.62,holes=k==='pv-dirt'?.68:.74;
+  const m=new THREE.MeshStandardMaterial({color:new THREE.Color(...PATCH_TINT[k]),map:tex,normalMap:surfaces[key+'Normal']||null,roughnessMap:surfaces[key+'Rough']||null,roughness:1,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-6});
+  const base=resurfacing(key,m);
+  if(contact&&k==='pv-concrete')m.color.setRGB(.87,1.04,1.23);
+  if(!tex)m.color.set(k==='pv-asphalt'||k==='pv-road'?0x4a4a48:k==='pv-sand'?0xb8a27c:k==='pv-litter'?0x5a4a32:k==='pv-dirt'?0x6b5a44:0x9c988e);
+  m.onBeforeCompile=sh=>{
+   repairShader(sh,base);
+   sh.vertexShader='attribute vec3 color;\nvarying vec3 vPatch;varying vec3 vPatchW;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vPatch=color;vPatchW=(modelMatrix*vec4(transformed,1.)).xyz;');
+   sh.uniforms.summerRange=SCENE_PROFILE.range;
+   sh.fragmentShader='uniform float summerRange;varying vec3 vPatch;varying vec3 vPatchW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+   {vec2 w=vPatchW.xz;float e=(vPatch.y-.5)*3.;
+    float n=edgeNoise(w*.85+vPatch.z*37.)*.6+edgeNoise(w*2.6)*.28+edgeNoise(w*7.3)*.12;
+    float thr=(n-.5)+.08,cov=smoothstep(thr-.07,thr+.07,e);
+    float band=1.-smoothstep(thr,thr+.22+.4*edgeNoise(w*3.1+7.),e);
+    float leaf=smoothstep(${leaves.toFixed(2)},${(leaves+.08).toFixed(2)},edgeNoise(w*8.7+3.)*.7+edgeNoise(w*21.)*.3)*max(band,.22);
+    vec3 soil=vec3(.15,.12,.085)*(.75+.5*edgeNoise(w*5.3));
+    vec3 leafc=mix(vec3(.26,.16,.07),vec3(.40,.31,.12),edgeNoise(w*13.));
+    float outside=(1.-cov)*smoothstep(thr-.45-.25*edgeNoise(w*2.2),thr,e)*smoothstep(.3,.5,edgeNoise(w*4.2+5.));
+    diffuseColor.rgb*=vPatch.x*(.86+.24*edgeNoise(w*.31+vPatch.z*9.));
+    diffuseColor.rgb=mix(diffuseColor.rgb,soil,max(band*.7,outside));
+    diffuseColor.rgb=mix(diffuseColor.rgb,leafc,leaf*.75);
+    ${SCENE_PROFILE.walk?streetFinish(key,!!base):''}
+    float holes=smoothstep(${holes.toFixed(2)},${(holes+.06).toFixed(2)},edgeNoise(w*5.7+11.))*(1.-smoothstep(thr+.2,thr+.8,e));
+    ${SCENE_PROFILE.walk&&k==='pv-litter'?`
+    // The signed edge is in metres. Break up the fringe with the same
+    // stationary noise as the other patches, leaving gaps for the sod.
+    float mulch=smoothstep(-.26,1.32,e+.92*(.46-n));
+    float fragments=smoothstep(.32,.72,edgeNoise(w*3.1+vPatch.z));
+    diffuseColor.rgb=mix(soil,diffuseColor.rgb*vec3(.61,.59,.54),.78);
+    diffuseColor.a*=mulch*(.48+.37*fragments);
+    `:`diffuseColor.a*=max(cov*(1.-holes),outside*.8);`}
+    }`);
+  };
+  m.customProgramCacheKey=()=>'patch-v3-'+k+'-'+key;
+  contact?.receive(m);
+  m.userData.thermalClass=k==='pv-sand'||k==='pv-litter'||k==='pv-dirt'?THERMAL_CLASS.SOIL:k==='pv-asphalt'||k==='pv-road'?THERMAL_CLASS.ASPHALT:THERMAL_CLASS.CONCRETE;
+  return m;
+ }
+ for(const k of PATCH_MATERIALS)if(k!=='pv-road')lifeMats[k]=patchMaterial(k,PATCH_TEX[k]);
+ // Gable murals (scripts/murals.py atlas): sun-faded paint over the panel joints, flaking off to the concrete
+ // (most near the bottom), dark sealant lines and grime run down from each floor joint. The vertex colour is
+ // data: [gable panel widths, floors, seed] (see village-life).
+ {const m=new THREE.MeshStandardMaterial({color:0xffffff,map:surfaces.murals||null,roughness:.93,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-4});
+  if(!surfaces.murals)m.color.set(0x8a8478);
+  m.onBeforeCompile=sh=>{
+   sh.vertexShader='attribute vec3 color;\nvarying vec3 vMur;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vMur=color;');
+   sh.fragmentShader='varying vec3 vMur;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+   {vec2 mp=vec2(vMur.x*3.25,vMur.y*2.8);float s=vMur.z*91.;vec3 conc=vec3(.55,.53,.48),c=diffuseColor.rgb;
+    float l=dot(c,vec3(.3,.55,.15)),fade=.3+.3*edgeNoise(mp*.12+s)+.12*clamp(vMur.y/14.,0.,1.);
+    c=mix(c,vec3(l)*1.02+.05,fade*.55);c=mix(c,conc,fade*.2);
+    float n=edgeNoise(mp*1.1+s)*.55+edgeNoise(mp*3.7+s*2.)*.3+edgeNoise(mp*12.)*.15,amt=.3+.14*(1.-smoothstep(1.,3.2,vMur.y));
+    float peel=smoothstep(1.-amt-.015,1.-amt+.015,n),rim=smoothstep(1.-amt-.06,1.-amt-.015,n)*(1.-peel);
+    c=mix(c,c*.72,rim*.6);c=mix(c,conc*(.85+.25*edgeNoise(mp*6.)),peel);
+    float jx=abs(fract(vMur.x+.5)-.5)*3.25,jy=abs(fract(vMur.y+.5)-.5)*2.8,jd=min(jx,jy);
+    c=mix(c,vec3(.15,.14,.13),(1.-smoothstep(.012,.035,jd))*.8);
+    c*=1.-.14*(1.-smoothstep(.03,.3,jd))*edgeNoise(mp*9.);
+    float runs=smoothstep(.55,.95,edgeNoise(vec2(mp.x*4.3,mp.y*.22)+s))*(1.-smoothstep(0.,2.2,(1.-fract(vMur.y))*2.8));
+    c*=1.-.3*runs;diffuseColor.rgb=c;}`);};
+  m.customProgramCacheKey=()=>'gable-mural-v1';m.userData.thermalClass=THERMAL_CLASS.CONCRETE;lifeMats.mural=m;}
+ const roadPatchMats=new Map(),roadPatch=key=>{if(!roadPatchMats.has(key)){const m=patchMaterial('pv-road',key);applySceneryCloud(m,weather);roadPatchMats.set(key,m);}return roadPatchMats.get(key);};
+ // Road ribbons: the vertex alpha runs 0 at the edge to 1 inside; cut it with noise and darken a soil band, so
+ // verges are ragged instead of an even fade.
+ for(const [k,m] of Object.entries(roadMats)){if(k==='roadDamage')continue;const soil=k==='gravel'||k==='dirt'?'.25':'.55',prev=m.onBeforeCompile,key=m.customProgramCacheKey();
+  const base=resurfacing(k,m);
+  m.onBeforeCompile=function(sh,r){prev.call(this,sh,r);repairShader(sh,base);
+   sh.vertexShader='varying vec3 vRoadW;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vRoadW=(modelMatrix*vec4(transformed,1.)).xyz;');
+   sh.uniforms.summerRange=SCENE_PROFILE.range;
+   sh.fragmentShader='uniform float summerRange;varying vec3 vRoadW;\n'+EDGE_NOISE+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+   #ifdef USE_COLOR_ALPHA
+   {float a0=vColor.a;vec2 w=vRoadW.xz;float n=edgeNoise(w*.7)*.55+edgeNoise(w*2.3)*.3+edgeNoise(w*6.1)*.15;
+    float thr=.08+.62*n,cov=smoothstep(thr-.05,thr+.05,a0),band=1.-smoothstep(thr,thr+.3,a0);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.13,.09)*(.75+.5*edgeNoise(w*4.7)),band*${soil});
+    ${SCENE_PROFILE.walk?streetFinish(k,!!base):''}
+    diffuseColor.a=min(1.,diffuseColor.a/max(a0,.004))*cov;}
+   #endif`);};
+  const finish=SCENE_PROFILE.walk?k:soil;
+  m.customProgramCacheKey=()=>key+'|road-edge-v2-'+finish;m.needsUpdate=true;}
+ // ---- Blender street furniture: one material per surface role; UVs unpacked from metres to texture repeats.
+ const PROP_TEX={concrete:['concrete',[2,2]],stone:['concrete',[1.4,1.4]],granite:['concrete',[1,1]],brick:['brick',[2,2]],wood:['wood',[1.2,1.2]],bark:['wood',[.7,.7]],felt:['asphalt',[1.5,1.5]],sand:['dirt',[1.5,1.5]]};
+ const propMats=new Map();
+ function propMaterial(role){
+  if(propMats.has(role))return propMats.get(role);
+  const t=PROP_TEX[role],key=t?.[0],map=key?surfaces[key]||null:null;
+  const cfg={paint:{roughness:.6,metalness:.25,roughnessMap:surfaces.concreteRough||null},steel:{roughness:.42,metalness:.7},plastic:{roughness:.55},rubber:{roughness:.92},leaf:{roughness:.8},tile:{roughness:.25,envMapIntensity:1},
+   gold:{roughness:.35,metalness:.8},granite:{roughness:.3,envMapIntensity:1.1},lens:{roughness:.3,emissive:0xffc98a,emissiveIntensity:7},glass:{roughness:.05,metalness:.1,transparent:true,opacity:.32,depthWrite:false,envMapIntensity:1.4},cloth:{roughness:.9,side:THREE.DoubleSide},concrete:{roughness:.95},stone:{roughness:.85}}[role]||{};
+  const m=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.85,metalness:0,envMapIntensity:.7,...cfg});
+  if(map){m.map=map;m.normalMap=surfaces[key+'Normal']||null;m.roughnessMap=surfaces[key+'Rough']||m.roughnessMap;m.normalScale.set(.6,.6);m.color.setScalar(Math.min(8,1/Math.max(.02,mapReference(key))));}
+  if(role==='lens'){m.onBeforeCompile=sh=>{sh.uniforms.lampNight=lampNight;sh.fragmentShader='uniform float lampNight;\n'+sh.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance*=lampNight;');};m.customProgramCacheKey=()=>'prop-lens-v1';}
+  if(role==='cloth'){
+   // The flag turns about its pole to trail downwind and ripples along its length (origin at the hoist).
+   m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,WIND);
+    sh.vertexShader=`uniform float windTime;uniform vec2 windDir;uniform float windStrength;
+float flagAngle(){
+#ifdef USE_INSTANCING
+ mat3 m=mat3(modelMatrix*instanceMatrix);
+#else
+ mat3 m=mat3(modelMatrix);
+#endif
+ vec3 wl=transpose(m)*vec3(windDir.x,0.,windDir.y);return atan(wl.z,wl.x);}
+vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y,s*p.x+c*p.z);}
+`+sh.vertexShader.replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\n float flagA=flagAngle();objectNormal=flagRot(objectNormal,flagA);')
+     .replace('#include <begin_vertex>',`#include <begin_vertex>
+ {float u=clamp((position.x-.05)/1.5,0.,1.),st=max(windStrength,.45),t=windTime;
+  float wave=(sin(u*6.5-t*7.)*.1+sin(u*13.-t*11.3+position.y*2.7)*.035)*u*st;
+  vec3 p=transformed;p.z+=wave;p.y-=(1.-min(st,1.))*u*u*.35;p.x*=1.-.05*u*abs(sin(u*6.5-t*7.));
+  transformed=flagRot(p,flagA);}`);};
+   m.customProgramCacheKey=()=>'prop-cloth-v1';
+  }
+  m.userData.thermalClass=['paint','steel','gold','felt'].includes(role)?THERMAL_CLASS.ROOF:['concrete','stone','granite','brick','tile'].includes(role)?THERMAL_CLASS.CONCRETE:role==='lens'?THERMAL_CLASS.ELECTRONICS:
+   role==='cloth'||role==='leaf'?THERMAL_CLASS.CANOPY:role==='sand'?THERMAL_CLASS.SOIL:THERMAL_CLASS.WALL;
+  if(['paint','steel','gold'].includes(role))m.userData.thermalMetalEps=.35;
+  applySceneryCloud(m,weather);propMats.set(role,m);return m;
+ }
+ for(const a of yardArt){if(!a.blender||a.prepared)continue;a.prepared=true;
+  a.parts=a.parts.map(p=>{const src=p.geometry.attributes,n=src.position.count,[tu,tv]=PROP_TEX[p.role]?.[1]||[1,1],v=new THREE.Vector3(),nm=new THREE.Matrix3().getNormalMatrix(p.matrix);
+   const pos=new Float32Array(n*3),nor=new Float32Array(n*3),uv=new Float32Array(n*2),col=new Float32Array(n*3);
+   for(let i=0;i<n;i++){v.fromBufferAttribute(src.position,i).applyMatrix4(p.matrix);pos[i*3]=v.x;pos[i*3+1]=v.y;pos[i*3+2]=v.z;
+    v.fromBufferAttribute(src.normal,i).applyMatrix3(nm).normalize();nor[i*3]=v.x;nor[i*3+1]=v.y;nor[i*3+2]=v.z;
+    if(src.uv){uv[i*2]=(src.uv.getX(i)-.5)*KIT_UV_SPAN/tu;uv[i*2+1]=(src.uv.getY(i)-.5)*KIT_UV_SPAN/tv;}
+    col[i*3]=src.color?src.color.getX(i):1;col[i*3+1]=src.color?src.color.getY(i):1;col[i*3+2]=src.color?src.color.getZ(i):1;}
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('normal',new THREE.BufferAttribute(nor,3));g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.setAttribute('color',new THREE.BufferAttribute(col,3));
+   if(p.geometry.index)g.setIndex(new THREE.BufferAttribute(Uint32Array.from(p.geometry.index.array),1));g.computeBoundingSphere();p.geometry.dispose();
+   return {geometry:g,material:propMaterial(p.role),matrix:new THREE.Matrix4()};});}
+ // Halo round each street lamp at night (billboards; additive; scaled a little with distance).
+ const glowMat=new THREE.ShaderMaterial({uniforms:{lampNight,thermalOn},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+  vertexShader:'attribute vec3 center;varying vec2 vUv;varying float vFar;void main(){vUv=position.xy;vec4 mv=viewMatrix*vec4(center,1.);float d=max(1.,-mv.z);mv.xy+=position.xy*(1.1+d*.018);vFar=clamp(d/400.,0.,1.);gl_Position=projectionMatrix*mv;}',
+  fragmentShader:'uniform float lampNight,thermalOn;varying vec2 vUv;varying float vFar;void main(){float r2=dot(vUv,vUv);float a=(exp(-r2*9.)*.9+exp(-r2*2.2)*.16)*lampNight*(1.-thermalOn)*(1.-.5*vFar);if(a<.002)discard;gl_FragColor=vec4(vec3(1.,.68,.36)*a*1.6,1.);}'});
+ glowMat.userData.noThermal=true;
+ // Building skirts continue the plinth into the ground: plain grey concrete, not rubble stone.
+ const skirtMat=new THREE.MeshStandardMaterial({color:new THREE.Color().setScalar(Math.min(4,.3/Math.max(.02,mapReference('concrete')))),map:surfaces.concrete||null,normalMap:surfaces.concreteNormal||null,roughnessMap:surfaces.concreteRough||null,roughness:1,side:THREE.DoubleSide});
+ skirtMat.userData.thermalClass=THERMAL_CLASS.CONCRETE;
+ if(contact){
+  // Height above the sampled terrain, including on stepped foundations.
+  skirtMat.onBeforeCompile=sh=>{
+   sh.vertexShader='attribute float aboveSoil;varying float vHeight;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vHeight=aboveSoil;');
+   sh.fragmentShader='varying float vHeight;\n'+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    float splash=1.-smoothstep(.025,.38,vHeight);
+    diffuseColor.rgb*=1.-vec3(.39,.41,.43)*splash*(1.-smoothstep(14.,48.,length(vViewPosition)));`);
+  };
+  skirtMat.customProgramCacheKey=()=> 'footing-height-v1';
+ }
+ if(contact)for(const m of [lifeMats.slab,lifeMats.paver,...Object.values(roadMats)])contact.receive(m);
+ if(stableDetails){
+  const buildingMaterials=new Set([...buildingArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material)));
+  for(const m of buildingMaterials){
+   if(!m?.isMeshStandardMaterial||!m.normalMap||!/roof/i.test(m.userData.thermalRole??m.name))continue;
+   const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+   m.onBeforeCompile=function(shader,r){
+    previous.call(this,shader,r);
+    shader.uniforms.roofInfrared=thermalOn;
+    shader.fragmentShader='uniform float roofInfrared;\n'+shader.fragmentShader.replace('#include <normal_fragment_maps>',`vec3 roofBaseNormal = normal;
+    #include <normal_fragment_maps>
+    #ifdef USE_NORMALMAP_TANGENTSPACE
+    // A pixel covering many roof grooves shouldn't alternate between their specular highlights.
+    if (roofInfrared < .5) {
+      vec2 du = dFdx(vNormalMapUv), dv = dFdy(vNormalMapUv);
+      float footprint = sqrt(max(dot(du,du),dot(dv,dv)));
+      normal = normalize(mix(normal,roofBaseNormal,.75*smoothstep(.012,.065,footprint)));
+    }
+    #endif`);
+   };
+   m.customProgramCacheKey=()=>key+'|visible-roof-footprint-v1';
+  }
+ }
+ for(const m of [footingMat,skirtMat,trimMat,...Object.values(proxyMats),...Object.values(lifeMats),...Object.values(roadMats),...[...buildingArt,...yardArt,...generatedArt()].flatMap(a=>[...a.parts,...(a.lodParts||[])].map(p=>p.material))])applySceneryCloud(m,weather);
  function ribbon(batches,point,length,width,material,raise,lod=0){
   if(length<1)return;const data=batches.get(material)||{vertices:[],uv:[],indices:[],colors:[]};batches.set(material,data);
   const {vertices,uv,indices,colors}=data,base=vertices.length/3,n=Math.max(1,Math.ceil(length/(length>60?4:2))),cols=5;
@@ -257,16 +572,19 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  const NEAR=[{ids:['nettle_plant','weed_plant_02','dandelion_01','shrub_04'],caps:[32,48,48,6],range:28,shadow:false},
   {ids:PARKED_CARS.map(id=>'parked-'+id),caps:PARKED_CARS.map(()=>10),range:170,shadow:true}];
  // The detailed yard models travel with the camera. Never draw them on every distant lot.
- const yardIds=yardArt.filter(a=>!['street','weed'].includes(a.kind)).map(a=>a.id);
+ const yardIds=yardArt.filter(a=>!['street','weed','prop'].includes(a.kind)).map(a=>a.id);
  const streetIds=SCENE_PROFILE.walk?Object.keys(STREET_LIMITS):[];
  const YARDS=NEAR.push({ids:yardIds,caps:yardIds.map(()=>12),range:62,shadow:true})-1;
  const STREET=NEAR.push({ids:streetIds,caps:streetIds.map(id=>STREET_LIMITS[id][0]),
-  ranges:streetIds.map(id=>STREET_LIMITS[id][1]),range:155,shadow:true})-1;
+  ranges:streetIds.map(id=>STREET_LIMITS[id][1]),range:160,shadow:true})-1;
+ const propIds=yardArt.filter(a=>a.kind==='prop').map(a=>a.id);
+ const PROPS=NEAR.push({ids:propIds,caps:propIds.map(id=>PROP_LIMITS[id]?.[0]??10),ranges:propIds.map(id=>PROP_LIMITS[id]?.[1]??120),range:270,shadow:true})-1;
  const tileNear=NEAR.map(()=>new Map()),nearMatrix=new THREE.Matrix4(),nearPos=new THREE.Vector3(),nearQuat=new THREE.Quaternion(),nearScale=new THREE.Vector3(),nearUp=new THREE.Vector3(0,1,0);
  let nearSets=null,nearAt=null,nearTime=-Infinity,nearDirty=false;
  const tiltF=new THREE.Vector3(),tiltR=new THREE.Vector3(),tiltU=new THREE.Vector3(),tiltM=new THREE.Matrix4(),tiltQ=new THREE.Quaternion();
  let parkedArt=[];
  function makeNearSets(){nearSets=NEAR.map(cfg=>cfg.ids.map((id,i)=>{const asset=yardArt.find(a=>a.id===id)||parkedArt.find(a=>a.id===id);if(!asset)return null;
+  if(cfg===NEAR[1]&&SCENE_PROFILE.walk)for(const p of asset.parts){parkedFinish(p.material);applySceneryCloud(p.material,weather);}
   if(cfg===NEAR[0]&&SCENE_PROFILE.walk)for(const p of asset.parts)windMaterial(p.material,{amp:.16,height:1}); // weeds sway
   const meshes=asset.parts.map(p=>{const m=new THREE.InstancedMesh(p.geometry,p.material,cfg.caps[i]);m.count=0;m.frustumCulled=false;m.castShadow=cfg.shadow;m.receiveShadow=true;m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return m;});
   return {asset,meshes};}));}
@@ -309,35 +627,42 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
  function updateNear(camera,seconds){
   const p=camera.position;if(!nearDirty&&nearAt&&seconds-nearTime<.4&&Math.hypot(p.x-nearAt.x,p.z-nearAt.z)<3)return;
   if(!nearSets)makeNearSets();nearAt={x:p.x,z:p.z};nearTime=seconds;nearDirty=false;
+  const selected=contact?[]:null;
   const high=p.y-nearGroundHeight(world,p.x,p.z)>60;
   for(const updates of buildingLODs.values())for(const update of updates)update(p);
   updateGardens(p,high);
-  for(let n=0;n<NEAR.length;n++){const cfg=NEAR[n],sets=nearSets[n],picks=cfg.ids.map(()=>[]),r2=cfg.range*cfg.range;
-   if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2&&(!cfg.ranges||d<cfg.ranges[arr[i+5]]**2))picks[arr[i+5]]?.push(d,i,arr);}
+  for(let n=0;n<NEAR.length;n++){const cfg=NEAR[n],sets=nearSets[n],picks=cfg.ids.map(()=>[]);
+   const quality=n===1||n===PROPS?1:SCENE_PROFILE.range.value,r2=(cfg.range*quality)**2;
+   if(!high||n===1)for(const arr of tileNear[n].values())for(let i=0;i<arr.length;i+=6){const dx=arr[i]-p.x,dz=arr[i+2]-p.z,d=dx*dx+dz*dz;if(d<r2&&(!cfg.ranges||d<(cfg.ranges[arr[i+5]]*quality)**2))picks[arr[i+5]]?.push(d,i,arr);}
    for(let t=0;t<cfg.ids.length;t++){const set=sets[t];if(!set)continue;const list=picks[t],count=Math.min(list.length/3,cfg.caps[t]),order=Array.from({length:list.length/3},(_,k)=>k);
     if(order.length>count)order.sort((a,b)=>list[a*3]-list[b*3]);
     for(let k=0;k<count;k++){const j=order[k]*3,arr=list[j+2],i=list[j+1];nearPos.set(arr[i],arr[i+1],arr[i+2]);nearQuat.setFromAxisAngle(nearUp,arr[i+3]+(set.asset.yaw||0));
+     if(selected&&(n===1||n===PROPS||n===STREET)&&list[j]<32*32){
+      selected.push(n===1?'car':set.asset.id,arr[i],arr[i+2],arr[i+3]);
+     }
      if(n===1){// Parked cars sit on all four wheels: pitch and roll from the ground.
       const yaw=arr[i+3],fx=Math.sin(yaw),fz=Math.cos(yaw),rx=fz,rz=-fx,hl=1.3,hw=.75,x=arr[i],z=arr[i+2],g=(a,b)=>nearGroundHeight(world,a,b);
       const fl=g(x+fx*hl-rx*hw,z+fz*hl-rz*hw),fr=g(x+fx*hl+rx*hw,z+fz*hl+rz*hw),bl=g(x-fx*hl-rx*hw,z-fz*hl-rz*hw),br=g(x-fx*hl+rx*hw,z-fz*hl+rz*hw);
       tiltF.set(fx*2*hl,(fl+fr-bl-br)/2,fz*2*hl).normalize();tiltR.set(rx*2*hw,(fr+br-fl-bl)/2,rz*2*hw).normalize();tiltU.crossVectors(tiltF,tiltR).normalize();tiltR.crossVectors(tiltU,tiltF).normalize();
-      nearQuat.setFromRotationMatrix(tiltM.makeBasis(tiltR,tiltU,tiltF)).multiply(tiltQ.setFromAxisAngle(nearUp,set.asset.yaw||0));nearPos.y=(fl+fr+bl+br)/4+.02;}nearScale.setScalar(set.asset.scale*arr[i+4]);nearMatrix.compose(nearPos,nearQuat,nearScale);
+      nearQuat.setFromRotationMatrix(tiltM.makeBasis(tiltR,tiltU,tiltF)).multiply(tiltQ.setFromAxisAngle(nearUp,set.asset.yaw||0));nearPos.y=(fl+fr+bl+br)/4+.02;}nearScale.setScalar(set.asset.scale*arr[i+4]);if(set.asset.id==='rainpipe')nearScale.set(1,arr[i+4],1);nearMatrix.compose(nearPos,nearQuat,nearScale);
      for(let m=0;m<set.meshes.length;m++)set.meshes[m].setMatrixAt(k,dummy.matrix.multiplyMatrices(nearMatrix,set.asset.parts[m].matrix));}
     for(const m of set.meshes){m.count=count;m.visible=count>0;m.instanceMatrix.needsUpdate=true;
-     if(count&&n>=YARDS){m.frustumCulled=true;m.computeBoundingSphere();}}
+     if(count&&(n>=YARDS||SCENE_PROFILE.walk)){m.frustumCulled=true;m.computeBoundingSphere();if(n===0)m.boundingSphere.radius+=.4;}}
    }
   }
+  contact?.update(p.x,p.z,selected);
  }
- function drop(key){walkTiles.delete(key);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {drop,blocksWalk,updateNear,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ function drop(key){contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ return {contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
-  const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[]},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
+  const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[],above:contact?[]:null},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
   if(t.lod===0)scenicRibbons(ribbons,t);
   if(!v){flushRibbons(group,ribbons);if(group.children.length){scene.add(group);chunks.set(key,group);}return;}
   group.userData.village=true;
+  const variant=hash(t.x,t.z,world.seed+901),roadKey=villageRoadType(world,v)===1/3?(variant<.65?'roadConcrete':'roadCracked'):(variant<.55?'roadWorn':'roadClean');
   if(t.lod===0){
-   const variant=hash(t.x,t.z,world.seed+901),road=roadMats[villageRoadType(world,v)===1/3?(variant<.65?'roadConcrete':'roadCracked'):(variant<.55?'roadWorn':'roadClean')];
+   const road=roadMats[roadKey];
    for(const row of v.rows){
     const mid=(row.start+row.end)/2,point=(u,off)=>v.point(u+mid,v.rowAt(row,u+mid)+off);
     ribbon(ribbons,point,row.end-row.start,row.width+2.6,roadMats.gravel,.007);
@@ -367,7 +692,9 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);placed.set(a,{asset,y});
    if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
-    for(const r of asset.baseRects){const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform),offset=skirts.vertices.length/3;
+    for(const r of asset.baseRects){
+     const mesh=visualSkirt(r,y+.012,(x,z)=>nearGroundHeight(world,x,z,t.lod),transform,skirts.above);
+     const offset=skirts.vertices.length/3;
      for(const x of mesh.vertices)skirts.vertices.push(x);for(const x of mesh.uv)skirts.uv.push(x);for(const i of mesh.indices)skirts.indices.push(i+offset);}
    }else if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});
   }
@@ -377,19 +704,20 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     const c=Math.cos(home.angle),s=Math.sin(home.angle);
     const random=i=>hash(Math.round(home.x),Math.round(home.z),world.seed+730+i);
     for(const f of streetFixtures(asset,random)){
-     fixtures.push(home.x+c*f.x+s*f.z,y+f.y,home.z-s*f.x+c*f.z,home.angle,f.scale,streetIds.indexOf(f.id));
+     fixtures.push(home.x+c*f.x+s*f.z,y+f.y,home.z-s*f.x+c*f.z,home.angle+(f.turn||0),f.scale,streetIds.indexOf(f.id));
     }
    }
    if(fixtures.length){tileNear[STREET].set(key,new Float32Array(fixtures));nearDirty=true;}
   }
-  if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
+  if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));if(skirts.above)g.setAttribute('aboveSoil',new THREE.Float32BufferAttribute(skirts.above,1));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
   const combined=new THREE.Matrix4(),tint=new THREE.Color();
   for(const [asset,homes] of models){
    // A house's static transform is identical for every material batch.
    const authored=asset.id.startsWith('original-'),transforms=homes.map(a=>{
     dummy.position.set(a.x,a.groundY,a.z);dummy.rotation.set(0,a.angle+asset.yaw,0);dummy.scale.setScalar(asset.scale);dummy.updateMatrix();
     // Owners paint plastered walls and metal roofs: per-house colour multipliers (instance colours).
-    const wall=a.kind==='house'?WALL_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+611)*WALL_PAINT.length)]:null;
+    const panel=SCENE_PROFILE.walk&&a.kind==='apartment'?[[1,.982,.937],[.93,.962,.981],[.98,.948,.907],[.962,.979,.942]][Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+610)*4)]:null;
+    const wall=a.kind==='house'?WALL_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+611)*WALL_PAINT.length)]:panel;
     const roof=a.kind==='house'||a.kind==='outbuilding'?ROOF_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+612)*ROOF_PAINT.length)]:null;
     const plank=wall&&hash(Math.round(a.x),Math.round(a.z),world.seed+613)<.75?wall.map(c=>c*2.3):null;
     return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint,wall,roof,plank};
@@ -425,12 +753,12 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
     continue;
    }
    const near=batchParts(asset.parts),far=batchParts(asset.lodParts);
-   const range=asset.id.startsWith('sa-')?185:120;
+   const range=asset.id.startsWith('sa-')?WALK_LOD.apartment:WALK_LOD.house;
    if(!buildingLODs.has(key))buildingLODs.set(key,[]);
    buildingLODs.get(key).push(p=>{
     let changed=false;
     for(let i=0;i<homes.length;i++){
-     const h=homes[i],a=transforms[i],limit=range+(a.near?12:0);
+     const h=homes[i],a=transforms[i],limit=walkDetailDistance(range,SCENE_PROFILE.range.value,a.near,WALK_LOD.buildingHysteresis);
      const close=(p.x-h.x)**2+(p.z-h.z)**2<limit*limit;
      if(a.near!==close){a.near=close;changed=true;}
     }
@@ -442,7 +770,9 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   const decorate=(prepared=null)=>{
   const drive=new Map();
    for(const lot of v.lots){
-    // Paved forecourts in front of blocks and public buildings, a trodden yard at farms, paths to homes.
+    // Courtyards, forecourts and the ways into homesteads are street-life patches; farms keep a trodden yard.
+    if(lot.kind!=='farm'&&lot.kind!=='industry')continue;
+    // A trodden yard at farms, paths to homes.
     const paved=isPaved(lot.kind),farm=lot.kind==='farm'||lot.kind==='industry',length=lot.setback+(farm?lot.houseDepth*.5:1),mid=lot.front+lot.side*length/2;
     const point=(along,off)=>v.point(lot.u+off,mid+lot.side*along);
     const width=farm?Math.min(lot.width-4,lot.houseWidth+6):paved?Math.min(14,Math.max(4,lot.houseWidth*.45)):lot.kind==='villa'?3.4:2.6;
@@ -451,24 +781,39 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   flushRibbons(group,drive);
   // Fences, gates, poles, wires, gas pipes, wells, woodpiles (village-life.mjs), merged per material.
   const life=prepared||villageLife(world,v,{walk:SCENE_PROFILE.walk});
+  contact?.add(key,placed,v.gardenTrees||[],life.obstacles||[]);
   if(life.obstacles?.length){
    const solid=makeClaims(5);
    for(const shape of life.obstacles)solid.add('solid',shape);
    walkTiles.set(key,solid);
   }
+  if(streetIds.length){
+   const extras=life.props.filter(p=>streetIds.includes(p.kind));
+   if(extras.length){
+    const arr=Array.from(tileNear[STREET].get(key)||[]);
+    for(const p of extras)arr.push(p.x,p.y,p.z,p.angle,p.scale??1,streetIds.indexOf(p.kind));
+    tileNear[STREET].set(key,new Float32Array(arr));nearDirty=true;
+   }
+  }
   if(life.weeds?.length){tileNear[0].set(key,life.weeds);nearDirty=true;}
+  if(life.areas?.length)setGroundAreas(key,life.areas);
+  {const list=life.props.filter(p=>propIds.includes(p.kind));if(list.length){const arr=new Float32Array(list.length*6);list.forEach((p,i)=>arr.set([p.x,p.y,p.z,p.angle,1,propIds.indexOf(p.kind)],i*6));tileNear[PROPS].set(key,arr);nearDirty=true;}}
   {const cars=life.props.filter(p=>p.kind==='car');if(cars.length){const arr=new Float32Array(cars.length*6);cars.forEach((c,i)=>arr.set([c.x,c.y,c.z,c.angle,1,Math.min(PARKED_CARS.length-1,Math.floor(c.r*PARKED_CARS.length))],i*6));tileNear[1].set(key,arr);nearDirty=true;}}
   for(const [k,b] of Object.entries(life.batches)){
    if(!b.position.length)continue;
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
-   const m=new THREE.Mesh(g,lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);
+   const patchy=k.startsWith('pv-'),m=makeStreetMesh(g,k==='pv-road'?roadPatch(roadKey):lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain'&&k!=='mural'&&!patchy;m.receiveShadow=true;m.matrixAutoUpdate=false;if(patchy)m.renderOrder=PATCH_ORDER[k]||3;group.add(m);
   }
   // Light pools under the street lamps (a small grid that follows the ground).
   {const lamps=life.props.filter(p=>p.kind==='lamp');if(lamps.length){const pos=[],uv=[],idx=[],N=4,R=9;
    for(const l of lamps){const base=pos.length/3;for(let j=0;j<=N;j++)for(let i=0;i<=N;i++){const x=l.x+(i/N-.5)*2*R,z=l.z+(j/N-.5)*2*R;pos.push(x,nearGroundHeight(world,x,z)+.06,z);uv.push(i/N,j/N);}
     for(let j=0;j<N;j++)for(let i=0;i<N;i++){const a=base+j*(N+1)+i;idx.push(a,a+N+1,a+1,a+1,a+N+1,a+N+2);}}
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeBoundingSphere();
-   const m=new THREE.Mesh(g,poolMat);m.renderOrder=2;m.matrixAutoUpdate=false;group.add(m);}}
+   const m=new THREE.Mesh(g,poolMat);m.renderOrder=2;m.matrixAutoUpdate=false;group.add(m);
+   const gp=[],gc=[],gi=[];for(const l of lamps){const b=gp.length/3;for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,1]]){gp.push(x,y,0);gc.push(l.x,l.y-.04,l.z);}gi.push(b,b+1,b+2,b,b+2,b+3);}
+   const hg=new THREE.BufferGeometry();hg.setAttribute('position',new THREE.Float32BufferAttribute(gp,3));hg.setAttribute('center',new THREE.Float32BufferAttribute(gc,3));hg.setIndex(gi);
+   hg.boundingSphere=new THREE.Sphere().setFromPoints(lamps.map(l=>new THREE.Vector3(l.x,l.y,l.z)));hg.boundingSphere.radius+=12;
+   const halo=new THREE.Mesh(hg,glowMat);halo.renderOrder=9;halo.matrixAutoUpdate=false;group.add(halo);}}
   // House connections against the real street-facing wall of each placed model.
   if(life.links?.length){
    const walls=life.links.map(l=>{const lot=v.lots[l.lot];if(!lot)return null;
@@ -480,7 +825,7 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
    for(const [k,b] of Object.entries(houseLinks(world,v,life.links,walls))){
     if(!b.position.length)continue;const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
-    const m=new THREE.Mesh(g,lifeMats[k]);m.castShadow=k!=='wire';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);
+    const m=makeStreetMesh(g,lifeMats[k]);m.castShadow=k!=='wire';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);
    }
   }
   // Decorative front-garden plants, seating, containers and planters. 
@@ -498,7 +843,8 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   };
   batch(group,footings,footingMat);scene.add(group);chunks.set(key,group);if(t.lod===0)decorations.set(key,{group,run:decorate}); // fences and yard life only on the nearest tiles
  },dispose(){
-  for(const k of [...chunks.keys()])drop(k);for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}for(const m of gardenSets||[]){scene.remove(m);m.geometry.dispose();m.material.map?.dispose();m.material.dispose();m.dispose();}unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of [...Object.values(proxyMats),...Object.values(lifeMats)]){for(const t of [m.map,m.normalMap,m.roughnessMap])t?.dispose();m.dispose();}poolMat.dispose();for(const m of Object.values(roadMats))m.dispose();
+  contact?.dispose();
+  for(const k of [...chunks.keys()])drop(k);for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}for(const m of gardenSets||[]){scene.remove(m);m.geometry.dispose();m.material.map?.dispose();m.material.dispose();m.dispose();}unit.dispose();trimMat.dispose();footingMat.dispose();for(const m of [...Object.values(proxyMats),...Object.values(lifeMats)]){for(const t of [m.map,m.normalMap,m.roughnessMap])t?.dispose();m.dispose();}poolMat.dispose();glowMat.dispose();for(const m of roadPatchMats.values())m.dispose();skirtMat.dispose();for(const m of propMats.values())m.dispose();for(const m of Object.values(roadMats))m.dispose();
   const geometries=new Set(),materials=new Set(),textures=new Set();
   for(const a of [...buildingArt,...yardArt,...generatedArt()])for(const p of [...a.parts,...(a.lodParts||[])]){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}
   for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();
@@ -522,17 +868,42 @@ export function makeGroundCover(scene,world,grass=null){
  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geo.setIndex(indices);
  // Grass cards take the ground's lighting (normals up), not the dark side-lit look of vertical quads.
  geo.setAttribute('normal',new THREE.Float32BufferAttribute(new Float32Array(points.length).map((_,i)=>i%3===1?1:0),3));
- const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.FrontSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;if(SCENE_PROFILE.walk)windMaterial(mat,{amp:.22,height:1});const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
+ const mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.FrontSide,map:grass,alphaTest:grass?0.40:0});mat.userData.thermalClass=THERMAL_CLASS.GRASS;
+ if(SCENE_PROFILE.walk){
+  if(grass){
+   // Use the same dry/live ground as the nearby blades. Recover the tuft's
+   // relative lightness without multiplying dark baked grass by a second green.
+   mat.onBeforeCompile=sh=>{
+    Object.assign(sh.uniforms,turfUniforms(scene));
+    sh.vertexShader='uniform sampler2D turfMask;uniform vec3 turfWindow;varying float vDry;\n'+sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+     vec2 root=instanceMatrix[3].xz;
+     vec4 sod=texture2D(turfMask,(root-turfWindow.xy+.5)*turfWindow.z);
+     float blend=(1.-smoothstep(18.,29.,length(root-cameraPosition.xz)))*step(.001,turfWindow.z);
+     transformed*=mix(1.,smoothstep(.08,.52,sod.a),blend);
+     vDry=blend*sod.r;`);
+    sh.fragmentShader='varying float vDry;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+     float value=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+     vec3 leaf=mix(vec3(.124,.136,.064),vec3(.241,.192,.095),vDry);
+     diffuseColor.rgb=leaf*clamp(.69+value*4.2,.69,1.56);`);
+   };
+   mat.customProgramCacheKey=()=>'summer-tuft-v1';
+  }
+  windMaterial(mat,{amp:.22,height:1});
+ }
+ const cap=13000,mesh=new THREE.InstancedMesh(geo,mat,cap),d=new THREE.Object3D(),color=new THREE.Color();
  mesh.count=0;mesh.visible=false;mesh.receiveShadow=true;mesh.castShadow=false;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(mesh);
- let last='',lastCount=0;
+ let last='',lastCount=0,seen=-1;
  return {get count(){return lastCount;},update(camera){const x=camera.position.x,z=camera.position.z,h=elevation(world,x,z);if(camera.position.y-h>90||!contains(world,x,z)){mesh.visible=false;last='';lastCount=0;return;}
-  const step=1.65,ix=Math.floor(x/step),iz=Math.floor(z/step),key=`${Math.floor(ix/10)},${Math.floor(iz/10)}`;if(key===last)return;last=key;let count=0;const cx=Math.floor(ix/10)*10,cz=Math.floor(iz/10)*10,villages=new Map();
+  const step=1.65,ix=Math.floor(x/step),iz=Math.floor(z/step),key=`${Math.floor(ix/10)},${Math.floor(iz/10)}`;if(key===last&&seen===GROUND_AREAS_VERSION.value)return;last=key;seen=GROUND_AREAS_VERSION.value;let count=0;
+  // Street-life patches (paving keeps clumps off, litter under trees thins them).
+  const near=[];for(const list of GROUND_AREAS.values())for(let i=0;i<list.length;i+=6){const r=Math.max(list[i+2],list[i+3]);if(Math.abs(list[i]-x)<r+100&&Math.abs(list[i+1]-z)<r+100)near.push(...list.subarray(i,i+6));}
+  const areas=new Float32Array(near);const cx=Math.floor(ix/10)*10,cz=Math.floor(iz/10)*10,villages=new Map();
   for(let j=-56;j<=56&&count<cap;j++)for(let i=-56;i<=56&&count<cap;i++){if(i*i+j*j>56*56)continue;const gx=cx+i,gz=cz+j,px=(gx+hash(gx,gz,world.seed+350))*step,pz=(gz+hash(gx,gz,world.seed+351))*step;
    if(!contains(world,px,pz))continue;const tx=Math.floor(px/world.tileSize),tz=Math.floor(pz/world.tileSize),tile=`${tx},${tz}`;if(world.tiles?.[tile]?.albedo||world.tiles?.[tile]?.vegetation)continue;
    const py=nearGroundHeight(world,px,pz);if(py<3)continue;const forest=vegetation(world,px,pz);if(!villages.has(tile))villages.set(tile,villageForTile(world,tx,tz));const f=surfaceAt(world,px,pz,fieldAt(world,px,pz),py,forest,villages.get(tile));
    // Grass in yards too, but not on paved courts, vegetable beds or roads.
    if(f.road>.18||f.court>.3||f.garden>.35||forest>.92||f.kind===2&&f.verge<.25&&f.yard<.3)continue;
-   const chance=f.yard>.65?.62:f.verge>.3?.98:forest>.45?.70:f.kind===3||f.kind===5?.93:f.kind===0?.84:f.kind===1?.57:.45;if(hash(gx,gz,world.seed+352)>chance)continue;
+   const cover=areas.length?groundCover(px,pz,areas):0,chance=(f.yard>.65?.62:f.verge>.3?.98:forest>.45?.70:f.kind===3||f.kind===5?.93:f.kind===0?.84:f.kind===1?.57:.45)*(cover>=1?0:1-cover);if(hash(gx,gz,world.seed+352)>chance)continue;
    const r=hash(gx,gz,world.seed+353);d.position.set(px,py-.06,pz);d.rotation.set(0,r*Math.PI*2,0);const scale=(f.kind===0?.70+r*.40:f.kind===1?.45+r*.45:.75+r*.85)*(f.yard>.65?.55:1);
    d.scale.set(scale,scale*(f.kind===0?1.15:.65+r*.60),scale);d.updateMatrix();mesh.setMatrixAt(count,d.matrix);color.setHex(grass?(f.kind===1?0xd8d0a0:r>.5?0xb8dc96:0xa4c07a):(f.kind===1?0xa89b65:r>.5?0x717c43:0x8a8951)).multiplyScalar(grass?1.3:1);mesh.setColorAt(count++,color);
   }

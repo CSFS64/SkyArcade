@@ -66,9 +66,9 @@ const ANCHORS={'sa-villa':{front:{x0:-6,x1:6,z:-5,eave:6.6}}};
 // Blender-built versions (scripts/blender/settlement-kit.py, node 'sk-<id>' in village-kit.glb) of the
 // buildings people walk past; the rest (church, farm, elevator, tower) stay procedural. Wall and roof
 // paint per asset; untextured parts share the vertex-coloured detail material.
-const KIT_WALL={'sa-panel5':['panel',0xd8d4ca],'sa-panel5s':['panel',0xd4d0c4],'sa-panel9':['panel',0xe0dcd2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
+const KIT_WALL={'sa-panel12':['panel',0xcdcac2],'sa-tower16':['panel',0xc8c7c0],'sa-brick5':['brick',0xc9b3a2],'sa-house2':['plaster',0xe6d4a4],'sa-panel5':['panel',0xd8d4ca],'sa-panel5s':['panel',0xd4d0c4],'sa-panel9':['panel',0xe0dcd2],'sa-school':['plaster',0xe2d2a6],'sa-clinic':['plaster',0xe6e6df],
  'sa-club':['plaster',0xe5cf98],'sa-shop':['plaster',0xd9dfe0],'sa-church':['plaster',0xf1efe8],'sa-barn':['plaster',0xc9c6bb],'sa-hangar':['metalRoof',0xb7b9b3],'sa-store':['plaster',0xb3afa4],'sa-elevator':['panel',0xcac5b9],'sa-tower':['plaster',0xd8d4c8],'sa-council':['brick',0xc9b8a5],'sa-villa':['brick',0xc9b8a5],'sa-kitchen':['plaster',0xe9e6da],'sa-shed':['wood',0x8f7f69]};
-const KIT_ROOF={'sa-church':0x6c8a74,'sa-barn':0xaaa89f,'sa-hangar':0xb7b9b3,'sa-store':0xa3a59e,'sa-school':0x7d9480,'sa-council':0x8a4d3c,'sa-villa':0x6f3b2e,'sa-club':0x9b9d97,'sa-kitchen':0xa8a59b,'sa-shed':0x8c705d,'sa-panel5s':0xaeaca4};
+const KIT_ROOF={'sa-brick5':0x8c8f8a,'sa-house2':0x7f8380,'sa-church':0x6c8a74,'sa-barn':0xaaa89f,'sa-hangar':0xb7b9b3,'sa-store':0xa3a59e,'sa-school':0x7d9480,'sa-council':0x8a4d3c,'sa-villa':0x6f3b2e,'sa-club':0x9b9d97,'sa-kitchen':0xa8a59b,'sa-shed':0x8c705d,'sa-panel5s':0xaeaca4};
 const KIT_PLAIN={trim:0xeeebe2,frame:0xe8e6df,sill:0x9aa0a2,metal:0x8d9295,door:0x5a4836,dark:0x3d3a36,seam:0x8e8b82,sign:0x2f5aa8,flag:0x2d62b4,balcA:0xd2d0c8,balcB:0xb7c4c8,balcC:0xc8c3a8};
 export function makeSettlementArt(surfaces={},kit=null){
  const materials=new Map(),result=new Map();
@@ -222,6 +222,11 @@ export function makeSettlementArt(surfaces={},kit=null){
   'sa-panel5':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel5'),{floors:5}),
   'sa-panel5s':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel5s'),{floors:5,pitched:true}),
   'sa-panel9':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel9'),{floors:9,tall:true}),
+  'sa-panel12':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-panel12'),{floors:12,tall:true}),
+  'sa-tower16':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-tower16'),{floors:16,tall:true}),
+  // Without the Blender kit these two fall back to plain panel volumes of the same footprint.
+  'sa-brick5':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-brick5'),{floors:5,pitched:true}),
+  'sa-house2':panelBlock(SETTLEMENT_ASSETS.find(a=>a.id==='sa-house2'),{floors:2,pitched:true}),
   'sa-school':({box,hip,gable,baseRects})=>{
    const F=facadeMat('school'),roof=mat('metalRoof',0x7d9480,'metalRoof'),H=.6+3*3.6;
    baseRects.push({x:0,z:-8,w:54,d:14},{x:0,z:7,w:20,d:16});
@@ -347,11 +352,12 @@ export function makeSettlementArt(surfaces={},kit=null){
   // Per-asset material instances, as for the procedural assets (thermal building frames are per material).
   const own=new Map(),local=m=>{if(!own.has(m)){const c=m.clone();c.userData={...m.userData};own.set(m,c);}return own.get(m);};
   const [wk,wc]=KIT_WALL[asset.id]||['plaster',0xd8d4c8],wall=mat(wk,wc,wk==='panel'?'plaster':wk),roof=mat('metalRoof',KIT_ROOF[asset.id]??0xa3a59e,'metalRoof'),eave=mat('wood',0x8a7b6c,'wood');
-  const tex={wall,roof,ridge:roof,base:plinth,concrete,bitumen,boards:wk==='wood'?wall:eave,fascia:eave,soffit:eave,chimney:mat('brick',0xb07a66,'brick'),glass,gold,steel};
+  const tex={wall,roof,ridge:roof,base:plinth,concrete:mat('panel',0xd6d1c6,'concrete'),bitumen,boards:wk==='wood'?wall:eave,fascia:eave,soffit:eave,chimney:mat('brick',0xb07a66,'brick'),glass,gold,steel};
   // First-person shading on the per-asset clones (no-ops in the flight view).
-  const shade={wall:m=>weatherMaterial(m),roof:m=>weatherMaterial(m,{kind:1,strength:.8}),ridge:m=>weatherMaterial(m,{kind:1,strength:.8}),base:m=>weatherMaterial(m,{kind:2,strength:.7}),
-   concrete:m=>weatherMaterial(m,{kind:2,strength:.7}),boards:m=>weatherMaterial(m,{strength:.7}),chimney:m=>weatherMaterial(m,{kind:2,strength:.8}),glass:m=>interiorGlass(m)};
-  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:(shade[role]||(m=>m))(local(tex[role]))}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
+  const residential=asset.kind==='apartment'?asset:null;
+  const shade={wall:m=>weatherMaterial(m,{residential,panel:wk==='panel'}),roof:m=>weatherMaterial(m,{kind:1,strength:.8}),ridge:m=>weatherMaterial(m,{kind:1,strength:.8}),base:m=>weatherMaterial(m,{kind:2,strength:.7,residential}),
+   concrete:m=>weatherMaterial(m,{kind:2,strength:.7,residential}),boards:m=>weatherMaterial(m,{strength:.7}),chimney:m=>weatherMaterial(m,{kind:2,strength:.8}),glass:m=>interiorGlass(m)};
+  const k=kitParts(THREE,mergeGeometries,kit,name,role=>tex[role]?{material:(shade[role]||(m=>m))(local(tex[role])),ao:role==='wall'?.35:role==='concrete'?.6:1}:KIT_PLAIN[role]!==undefined?{material:local(detail),color:kitColor(KIT_PLAIN[role])}:null);
   if(!k)return null;
   return {id:asset.id,kit:true,scale:1,yaw:0,footprint:{x:asset.width,z:asset.depth},...k,anchors:k.anchors||ANCHORS[asset.id]};
  }

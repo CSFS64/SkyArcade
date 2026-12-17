@@ -76,14 +76,12 @@ export function marketArrival(world){
  if(!(y>.15)||blocksResident(world,x,z))return null;
  return {x,y,z,yaw:Math.atan2(x-h.x,z-h.z),pitch:.16,key:tx+','+tz,tx,tz,type:v.type,homes:v.homes.length};
 }
-export function chooseSettlement(world,previous=null,rand=Math.random){
- if(world.generator!=='fictional-rolling-v1')return null;
- const b=world.bounds,nx=b.maxX-b.minX+1,nz=b.maxZ-b.minZ+1,count=nx*nz;
- const seen=new Set();
- function at(i){
-  if(seen.has(i))return null;seen.add(i);
-  const tx=b.minX+i%nx,tz=b.minZ+Math.floor(i/nx),key=tx+','+tz;
-  if(key===previous)return null;
+// A shareable visit uses the same arrival and collision rules as a random walk.
+// Choose the verge before the central junction so a repeat visit faces into town.
+export function settlementArrival(world,tx,tz,rand=()=>.24){
+  const b=world.bounds,key=tx+','+tz;
+  if(world.generator!=='fictional-rolling-v1'||!Number.isInteger(tx)||!Number.isInteger(tz)||
+     tx<b.minX||tz<b.minZ||tx>b.maxX||tz>b.maxZ)return null;
   const v=villageForTile(world,tx,tz);if(!v||!v.homes.length)return null;
   const row=v.rows.find(r=>r.main);if(!row)return null;
   const centre=Number.isFinite(v.centreU)?v.centreU:0;
@@ -98,6 +96,16 @@ export function chooseSettlement(world,previous=null,rand=Math.random){
    }
   }
   return null;
+}
+export function chooseSettlement(world,previous=null,rand=Math.random){
+ if(world.generator!=='fictional-rolling-v1')return null;
+ const b=world.bounds,nx=b.maxX-b.minX+1,nz=b.maxZ-b.minZ+1,count=nx*nz;
+ const seen=new Set();
+ function at(i){
+  if(seen.has(i))return null;seen.add(i);
+  const tx=b.minX+i%nx,tz=b.minZ+Math.floor(i/nx),key=tx+','+tz;
+  if(key===previous)return null;
+  return settlementArrival(world,tx,tz,rand);
  }
  for(let i=0;i<Math.min(96,count*2);i++){const a=at(Math.min(count-1,Math.floor(rand()*count)));if(a)return a;}
  const offset=Math.min(count-1,Math.floor(rand()*count));

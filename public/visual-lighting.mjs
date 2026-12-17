@@ -18,13 +18,27 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  const oldMargin='margin = 0.25 * pow( closestEdge, 2.0 );';
  const widerFade=chunk.includes(oldMargin);
  if(widerFade)THREE.ShaderChunk.lights_fragment_begin=chunk.replace(oldMargin,'margin = max( 0.04, 0.25 * pow( closestEdge, 2.0 ) );');
- function updateFrustums(){csm.updateFrustums();if(widerFade)for(const l of csm.lights){const c=l.shadow.camera;const pad=walk?[4,18,90][csm.lights.indexOf(l)]??90:220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;c.updateProjectionMatrix();}}
- updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){l.shadow.normalBias=walk?.035:.12;l.shadow.radius=walk?2.5:1.5;if(shadowDebug)l.shadow.intensity=0;}
+ function updateFrustums(){
+  csm.updateFrustums();
+  for(const [i,l] of csm.lights.entries()){
+   const c=l.shadow.camera;
+   if(widerFade){const pad=walk?[4,18,90][i]??90:220;c.left-=pad;c.right+=pad;c.top+=pad;c.bottom-=pad;}
+   if(walk){
+    // Retain caster margin; normalize world-space bias for each shadow footprint.
+    const width=c.right-c.left,height=c.top-c.bottom,texel=Math.max(width,height)/csm.shadowMapSize;
+    c.far=csm.lightMargin+Math.hypot(width,height)+100;
+    l.shadow.bias=-Math.max(.12,texel*1.6)/(c.far-c.near);
+    l.shadow.normalBias=Math.max(.055,texel*.75);
+   }
+   c.updateProjectionMatrix();
+  }
+ }
+ updateFrustums();const shadowDebug=new URLSearchParams(location.search).get('shadow')==='0';for(const l of csm.lights){if(!walk)l.shadow.normalBias=.12;l.shadow.radius=walk?2.5:1.5;if(shadowDebug)l.shadow.intensity=0;}
  const materials=new WeakSet(),direction=new THREE.Vector3(),sunColor=new THREE.Color(),haze=new THREE.Color(),night=new THREE.Color(0x101b31),dayHaze=new THREE.Color(0x92aec8),warmHaze=new THREE.Color(0xd5b69d),warmSun=new THREE.Color(0xffb46e),whiteSun=new THREE.Color(0xfff2dc);
  // LWIR view (T key). Surfaces write their apparent temperature (degC/100) instead of lit colour.
  const thermal={thermalOn:{value:0},thermalAir:{value:.12},thermalBase:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalNight:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalInterior:{value:THERMAL_INTERIOR_C/100},thermalSolar:{value:new Float32Array(THERMAL_CLASS_COUNT)},thermalHeat:{value:0},thermalSun:{value:direction},thermalDirect:{value:0},thermalSunI:{value:1},thermalSkyHorizon:{value:0},thermalSkyZenith:{value:-.45},thermalSkyCloud:{value:.05},thermalSunHot:{value:3}};
  const shared={direction:{value:direction},day:{value:1},direct:{value:1},sunColor:{value:sunColor},haze:{value:haze},...thermal};
- let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null;
+ let lastShadow=-Infinity,thermalActive=false,lastClimate=-Infinity,climate=null,coverageSamples=0;
  // Materials may tag themselves with userData.thermalClass (see THERMAL_CLASS); untagged ones are classified by colour.
  function thermalPatch(shader,m){
   if(!shader.fragmentShader.includes('#include <opaque_fragment>'))return;
@@ -37,14 +51,18 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
   if(framed)shader.vertexShader=THERMAL_VERTEX_PARS+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n'+THERMAL_VERTEX_MAIN);
   shader.fragmentShader=THERMAL_PARS_CLASSES+THERMAL_PARS_SKY+thermalMaterialPars(framed)+shader.fragmentShader.replace('#include <opaque_fragment>','#include <opaque_fragment>\n'+thermalSurfaceGLSL(terrain));
  }
- function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
- const airUniforms={airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
+ function register(){scene.traverse(o=>{if(o.isLine||o.isPoints){o.visible=!thermalActive;return;}if(!o.isMesh)return;for(const m of (Array.isArray(o.material)?o.material:[o.material])){if(!m||materials.has(m))continue;materials.add(m);
+ // Fractional coverage for thin cutout foliage and fences in the multisampled walk target.
+ if(walk&&coverageSamples>0&&m.alphaTest>0&&!m.transparent)m.alphaToCoverage=true;
+ const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+ const airUniforms={airWalk:walk?shared.day:{value:0},airSunDirection:shared.direction,airSunColor:shared.sunColor,airSunDirect:shared.direct,airThermal:thermal.thermalOn,...thermal};
  if(m.isShaderMaterial&&m.fog)Object.assign(m.uniforms,airUniforms);
  if(m.isMeshStandardMaterial||m.isMeshLambertMaterial||m.isMeshPhongMaterial){csm.setupMaterial(m);const setup=m.onBeforeCompile;m.onBeforeCompile=function(shader,r){setup.call(this,shader,r);previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);thermalPatch(shader,m);};m.customProgramCacheKey=()=>key+'|visual-csm-air-v2|thermal-v2';m.addEventListener('dispose',()=>csm.shaders.delete(m));}
  else if(m.fog){m.onBeforeCompile=function(shader,r){previous.call(this,shader,r);Object.assign(shader.uniforms,airUniforms);};m.customProgramCacheKey=()=>key+'|visual-air-v2';}
  m.needsUpdate=true;}});}
 
- function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient;hemi.color.set(0xaac6ed);hemi.groundColor.set(0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
+ function update(epochMs,seconds){const s=solarState(epochMs);direction.set(...s.direction);shared.day.value=s.day;shared.direct.value=s.direct;sunColor.copy(whiteSun).lerp(warmSun,s.warm*.9);haze.copy(night).lerp(dayHaze,s.day).lerp(warmHaze,s.twilight*.40);scene.fog.color.copy(haze);scene.background.copy(haze);hemi.intensity=s.ambient+(walk?.052*s.day:0);
+ hemi.color.set(walk?0xb8cfe8:0xaac6ed);hemi.groundColor.set(walk?0x8c805f:0x76634b);scene.environmentIntensity=.45*s.day;renderer.toneMappingExposure=.95;
  if(thermalActive){
   // LWIR: surfaces emit their temperature; the lit result is only used to find sun and shadow.
   // Fog and background become the air temperature (the fog chunk drops sun scattering itself).
@@ -61,7 +79,7 @@ export function makeVisualLighting(scene,camera,renderer,{walk=false}={}){
  camera.updateMatrixWorld(true);csm.lightDirection.copy(direction);csm.lightDirection.y=Math.max(.035,csm.lightDirection.y);csm.lightDirection.normalize().negate();csm.update();renderer.shadowMap.needsUpdate=true;lastShadow=seconds;}
  return s;}
  function setThermal(on){if(on===thermalActive)return;thermalActive=on;thermal.thermalOn.value=on?1:0;climate=null;if(!on)lastShadow=-Infinity;}
- return {shared,update,register,setThermal,get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},invalidateShadows:()=>{lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
+ return {shared,update,register,setThermal,setCoverageSamples(n){coverageSamples=walk?n:0;},get thermalClimate(){return climate;},resize:()=>{updateFrustums();lastShadow=-Infinity;},invalidateShadows:()=>{lastShadow=-Infinity;},shadowMaps:()=>csm.lights.filter(l=>l.shadow.map).length};
 }
 
 // Linear HDR scene output, with contact occlusion from the actual scene depth.
@@ -76,7 +94,12 @@ export const AO_FRAGMENT = `
  uniform mat4 inverseProjection;
  uniform mat4 projection;
  varying vec2 screenUV;
- vec3 viewPosition(vec2 uv,float d){vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);return v.xyz/v.w;}
+ vec3 viewPosition(vec2 uv,float d){
+   #ifdef WALK_DEPTH_PIXELS
+   vec2 depthSize=vec2(textureSize(sceneDepth,0));
+   uv=(clamp(floor(uv*depthSize),vec2(0.),depthSize-1.)+.5)/depthSize;
+   #endif
+   vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);return v.xyz/v.w;}
  void main(){
    float depth=texture2D(sceneDepth,screenUV).r;
    if(depth>=.999999){gl_FragColor=vec4(1.0);return;}
@@ -111,7 +134,7 @@ export const AO_FRAGMENT = `
 export const CONTACT_FRAGMENT = `
  uniform sampler2D sceneColor;
  uniform sampler2D sceneDepth;
- uniform sampler2D aoTexture;
+ uniform sampler2D aoTexture;uniform float contactEnabled;
  uniform vec2 resolution;
  uniform mat4 inverseProjection;
  uniform float occlusionEnabled;
@@ -129,6 +152,10 @@ export const CONTACT_FRAGMENT = `
  uniform float gradeTime;
  varying vec2 screenUV;
  vec3 viewPosition(vec2 uv, float d) {
+   #ifdef WALK_DEPTH_PIXELS
+   vec2 depthSize=vec2(textureSize(sceneDepth,0));
+   uv=(clamp(floor(uv*depthSize),vec2(0.),depthSize-1.)+.5)/depthSize;
+   #endif
    vec4 v=inverseProjection*vec4(uv*2.0-1.0,d*2.0-1.0,1.0);
    return v.xyz/v.w;
  }
@@ -174,10 +201,12 @@ export const CONTACT_FRAGMENT = `
    }
    if(occlusionEnabled>.5&&depth<.999999){
      // Edge-aware 3x3 blur of the half-resolution AO (weights fall off with view-depth difference).
-     vec2 st=2.0/resolution;float zc=length(P),sum=0.0,wsum=0.0;
+     vec2 st=2.0/resolution;float zc=length(P),sum=0.0,sumC=0.0,wsum=0.0;
      for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 o=vec2(float(i),float(j))*st;float dz=abs(length(viewPosition(screenUV+o,texture2D(sceneDepth,screenUV+o).r))-zc);
-       float w=exp(-dz*dz/(.0016*zc*zc+.01))*(i==0&&j==0?2.0:1.0);sum+=texture2D(aoTexture,screenUV+o).r*w;wsum+=w;}
+       float w=exp(-dz*dz/(.0016*zc*zc+.01))*(i==0&&j==0?2.0:1.0);vec4 a=texture2D(aoTexture,screenUV+o);sum+=a.r*w;sumC+=a.g*w;wsum+=w;}
      color*=sum/max(wsum,1e-4);
+     // First person: contact shadows toward the sun (green channel), on top of the occlusion.
+     if(contactEnabled>.5)color*=sumC/max(wsum,1e-4);
    }
    if(gradeEnabled>.5){
      if(gradeSharpness>0.001 || gradeSoftness>0.001){
@@ -209,22 +238,40 @@ export const CONTACT_FRAGMENT = `
    }
    #include <colorspace_fragment>
  }`;
-export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
+export function makeSceneOutput(renderer,timed=(name,fn)=>fn(),{flightCoverage=false}={}){
  const opts=new URLSearchParams(location.search);
  const fallback={mode:'DIRECT',gradeSupported:false,thermalSupported:false,setGrade(){},setThermal(){return false;},setThermalAir(){},thermalInfo:()=>null,cycleThermalPalette:()=>null,render:(scene,camera)=>timed('scenePass',()=>renderer.render(scene,camera))};
  if(opts.get('hdr')==='0'||!renderer.extensions.has('EXT_color_buffer_float'))return fallback;
  const size=new THREE.Vector2();renderer.getDrawingBufferSize(size);
- // Keep the HDR scene at exactly the browser drawing-buffer size.
- const target=new THREE.WebGLRenderTarget(Math.max(1,size.x),Math.max(1,size.y),{
+ const gl=renderer.getContext(),prior=renderer.getRenderTarget();
+ // The visible scene stays at the drawing-buffer resolution. Only sample edge
+ // coverage more than once, and only when both HDR colour and depth can resolve.
+ let coverage=[];
+ if(flightCoverage){
+  try{
+   const samples=format=>Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER,format,gl.SAMPLES)||[]);
+   const color=samples(gl.RGBA16F),depth=samples(gl.DEPTH_COMPONENT24);
+   coverage=[2,4].filter(n=>n<=renderer.capabilities.maxSamples&&color.includes(n)&&depth.includes(n));
+  }catch{} // The non-multisampled HDR path still works without the query.
+ }
+ let target=null,lastError;
+ for(const samples of [...coverage,0]){
+  const candidate=new THREE.WebGLRenderTarget(Math.max(1,size.x),Math.max(1,size.y),{
    type:THREE.HalfFloatType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,
-   magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false,samples:0});
- target.texture.colorSpace=THREE.LinearSRGBColorSpace;
- target.depthTexture=new THREE.DepthTexture(target.width,target.height,THREE.UnsignedIntType);
- target.depthTexture.minFilter=target.depthTexture.magFilter=THREE.NearestFilter;
- const prior=renderer.getRenderTarget();
- try{renderer.setRenderTarget(target);const gl=renderer.getContext();if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('HDR framebuffer incomplete');}
- catch(e){console.warn('Linear HDR unavailable; using direct rendering',e);target.dispose();return fallback;}
- finally{renderer.setRenderTarget(prior);}
+   magFilter:THREE.LinearFilter,depthBuffer:true,stencilBuffer:false,samples,resolveDepthBuffer:true});
+  candidate.texture.colorSpace=THREE.LinearSRGBColorSpace;
+  candidate.depthTexture=new THREE.DepthTexture(candidate.width,candidate.height,THREE.UnsignedIntType);
+  candidate.depthTexture.minFilter=candidate.depthTexture.magFilter=THREE.NearestFilter;
+  try{
+   renderer.setRenderTarget(candidate);
+   if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('HDR framebuffer incomplete');
+   target=candidate;
+  }catch(e){lastError=e;}
+  finally{renderer.setRenderTarget(prior);}
+  if(target)break;
+  candidate.dispose();
+ }
+ if(!target){console.warn('Linear HDR unavailable; using direct rendering',lastError);return fallback;}
  const passScene=new THREE.Scene(),passCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
  // Ambient occlusion: ?ao=0 or a saved preference turns it off (sceneOutput.setOcclusion persists it).
  let aoPref=null;try{aoPref=localStorage.getItem('skyarcade.ao');}catch{}
@@ -232,7 +279,7 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
  const aoTarget=new THREE.WebGLRenderTarget(Math.max(1,size.x>>1),Math.max(1,size.y>>1),{type:THREE.UnsignedByteType,format:THREE.RGBAFormat,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,depthBuffer:false});
  const aoUniforms={sceneDepth:{value:target.depthTexture},resolution:{value:new THREE.Vector2(Math.max(1,size.x>>1),Math.max(1,size.y>>1))},inverseProjection:{value:new THREE.Matrix4()},projection:{value:new THREE.Matrix4()}};
  const aoScene=new THREE.Scene(),aoQuad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:aoUniforms,depthTest:false,depthWrite:false,vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:AO_FRAGMENT}));aoQuad.frustumCulled=false;aoScene.add(aoQuad);
- const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},aoTexture:{value:aoTarget.texture},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
+ const uniforms={sceneColor:{value:target.texture},sceneDepth:{value:target.depthTexture},aoTexture:{value:aoTarget.texture},contactEnabled:{value:0},resolution:{value:size.clone()},inverseProjection:{value:new THREE.Matrix4()},occlusionEnabled:{value:aoOn},bounceEnabled:{value:opts.get('gi')==='0'?0:1}};
  Object.assign(uniforms,{gradeEnabled:{value:0},gradeExposure:{value:0},gradeContrast:{value:1},gradeSaturation:{value:1},gradeWarmth:{value:0},gradeVignette:{value:0},gradeGrain:{value:0},gradeSharpness:{value:0},gradeSoftness:{value:0},gradeColorShift:{value:0},gradeTime:{value:0}});
  const material=new THREE.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,toneMapped:true,
   vertexShader:'varying vec2 screenUV;void main(){screenUV=uv;gl_Position=vec4(position.xy,0.0,1.0);}',fragmentShader:CONTACT_FRAGMENT});
@@ -243,7 +290,7 @@ export function makeSceneOutput(renderer,timed=(name,fn)=>fn()){
    if(!on){thermalOn=false;return true;}
    try{thermalOut??=makeThermalOutput(renderer,timed);}catch(e){console.warn('Thermal output unavailable',e);thermalOut=null;return false;}
    thermalOut.reset(air);thermalOn=true;return true;
-  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,get occlusion(){return !!uniforms.occlusionEnabled.value;},setOcclusion(on){uniforms.occlusionEnabled.value=on?1:0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},mode:'HDR'+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
+  },setThermalAir(air){thermalOut?.setAir(air);},thermalInfo:()=>thermalOut&&thermalOn?thermalOut.info():null,cycleThermalPalette:()=>thermalOut?.cycle()??null,get occlusion(){return !!uniforms.occlusionEnabled.value;},setOcclusion(on){uniforms.occlusionEnabled.value=on?1:0;try{localStorage.setItem('skyarcade.ao',on?'1':'0');}catch{}},mode:'HDR'+(target.samples?' + MSAA '+target.samples+'x':'')+(uniforms.occlusionEnabled.value?' + AO':'')+(uniforms.bounceEnabled.value?' + SS BOUNCE':''),stats,gradeSupported:true,setGrade(s,now){
    uniforms.gradeEnabled.value=s.enabled?1:0;
    uniforms.gradeExposure.value=s.exposure;uniforms.gradeContrast.value=s.contrast;
    uniforms.gradeSaturation.value=s.saturation;uniforms.gradeWarmth.value=s.warmth;

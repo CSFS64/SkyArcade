@@ -8,7 +8,7 @@ import {STREET_LIMITS,streetFixtures,landing,approach,baseHeight} from '../publi
 import {paneBounds,originalVariant} from '../public/village-visual.mjs';
 import {villageForTile} from '../public/countryside-layout.mjs';
 import {marketArrival,blocksResident,blocksHome,walkGround} from '../public/visit-motion.mjs';
-import {makeKit} from '../public/village-life.mjs';
+import {makeKit,PROP_KINDS} from '../public/village-life.mjs';
 
 const model=id=>validateBuildingGLB(readFileSync(new URL('../public/assets/models/village-kit/'+id+'.glb',import.meta.url)));
 const world=JSON.parse(readFileSync(new URL('../worlds/temperate-plains/manifest.json',import.meta.url)));
@@ -17,7 +17,9 @@ test('embedded Blender assets match the walking batches and near-tree budgets',(
  const g=model('street');
  assert.equal(g.materials.length,1);
  assert.equal(g.images.length,1);
- assert.deepEqual(g.nodes.map(n=>n.name).sort(),Object.keys(STREET_LIMITS).sort());
+ assert.deepEqual(g.nodes.map(n=>n.name).sort(),Object.keys(STREET_LIMITS).filter(id=>id!=='flag').sort()); // the cloth flag is in props.glb
+ {const b=readFileSync(new URL('../public/assets/models/village-kit/props.glb',import.meta.url)),json=JSON.parse(b.subarray(20,20+b.readUInt32LE(12)));const names=json.nodes.map(n=>n.name);
+  for(const id of [...PROP_KINDS,'flag'])assert.ok(names.includes(id),id);assert.ok(json.extensionsUsed.includes('EXT_meshopt_compression'));}
  for(const mesh of g.meshes){
   assert.equal(mesh.primitives.length,1);
   const p=mesh.primitives[0];

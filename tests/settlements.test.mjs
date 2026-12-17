@@ -43,7 +43,7 @@ test('villages get a centre and a collective farm; towns get blocks, public buil
   if(v.homes.some(h=>h.assetId==='sa-barn'))s.farm++;
   if(v.type==='town'){
    const blocks=v.homes.filter(h=>h.kind==='apartment');if(blocks.length>=4)s.blocks++;
-   if(blocks.some(h=>h.assetId==='sa-panel9'))s.tall++;
+   if(blocks.some(h=>['sa-panel9','sa-panel12','sa-tower16'].includes(h.assetId)))s.tall++;
    if(v.homes.some(h=>h.assetId==='sa-elevator'))s.elevator++;
    if(v.homes.some(h=>h.kind==='villa'))s.villa++;
    for(const c of v.homes.filter(h=>h.kind==='public'||h.kind==='church'))assert.ok(Math.abs(c.u-v.centreU)<170,c.assetId+' '+(c.u-v.centreU));
@@ -59,7 +59,7 @@ test('gardens only on homesteads; blocks, public buildings and farms get paved o
  each(v=>{
   for(const lot of v.lots){
    const q=v.point(lot.u,lot.front+lot.side*(lot.depth-4)),m=villageMask(v,q.x,q.z);
-   if(isPaved(lot.kind)){assert.equal(m.garden,0);const f=v.point(lot.u+Math.min(4,lot.width/3),lot.front+lot.side*Math.max(1.5,lot.setback*.5)),n=villageMask(v,f.x,f.z);if(n.court>.4)paved++;}
+   if(isPaved(lot.kind)){assert.equal(m.garden,0);if(lot.kind==='apartment')continue;/* courtyards: street-life patches */const f=v.point(lot.u+Math.min(4,lot.width/3),lot.front+lot.side*Math.max(1.5,lot.setback*.5)),n=villageMask(v,f.x,f.z);if(n.court>.4)paved++;}
    else if(isHomestead(lot.kind)&&lot.style>.2&&m.garden>.3)garden++;
   }
  });

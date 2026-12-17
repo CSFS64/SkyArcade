@@ -16,11 +16,14 @@ def extend(M, other, xf=lambda p: p, rename=None):
         M.faces.append(([i + base for i in idx], uvs, M.mat(key), sm))
 
 
+DOOR_STYLES = ('door', 'double', 'glassdoor', 'gate')
+
+
 class Block:
     """A building made of rectangular volumes with real openings, roofs, porches and details."""
 
     def __init__(s):
-        s.M, s.F, s.rects, s.front = Mesh(), Mesh(), [], None
+        s.M, s.F, s.rects, s.front, s.doors = Mesh(), Mesh(), [], None, []
 
     @staticmethod
     def sides(x, z, w, d, y0):
@@ -107,8 +110,34 @@ class Block:
         if front: s.front = {'x0': x - w / 2, 'x1': x + w / 2, 'z': z - d / 2, 'eave': y0 + h}
         for k, (o, U, N, L) in enumerate(s.sides(x, z, w, d, y0)):
             hs = holes(k, L) if holes else []
+            # A door wins over any window it overlaps; doors at floor level above the ground get steps (finish()).
+            doors = [q for q in hs if q[4] in DOOR_STYLES]
+            hs = [q for q in hs if q[4] in DOOR_STYLES or not any(q[0] < dq[1] + .15 and q[1] > dq[0] - .15 and q[2] < dq[3] and q[3] > dq[2] for dq in doors)]
+            for dq in doors:
+                if dq[2] < .05 and y0 > .12 and dq[4] != 'gate': s.doors.append((o, U, N, (dq[0] + dq[1]) / 2, dq[1] - dq[0], y0))
             s.wall_face(wall, o, U, N, L, h, [q[:4] for q in hs], depth, cell, jamb or wall)
             for q in hs: s.opening(o, U, N, *q, depth=depth)
+
+    def finish(s):
+        """Steps and a landing under every raised door that no porch serves (back and side doors)."""
+        M = s.M
+        for (o, U, N, cu, w, y0) in s.doors:
+            c = add(add(o, mul(U, cu)), mul(N, .5))
+            if any(abs(c[0] - r['x']) < r['w'] / 2 + .05 and abs(c[2] - r['z']) < r['d'] / 2 + .05 for r in s.rects[1:]): continue
+            P = lambda u, dn, y=0: add(add(o, mul(U, u)), add(mul(N, dn), (0, y - o[1], 0)))
+            yaw = math.atan2(N[0], N[2])
+            n = max(1, round(y0 / .16)); rise = y0 / n; lw = w + .7
+            M.box('concrete', P(cu, .55, y0 / 2), (lw, y0, 1.1), yaw, skip=('-y',))
+            for i in range(1, n):
+                M.box('concrete', P(cu, 1.1 + .3 * i - .15, (y0 - rise * i) / 2), (w + .3, y0 - rise * i, .3), yaw, skip=('-y',))
+            total = 1.1 + .3 * (n - 1)
+            if y0 > .45:
+                for sg in (-1, 1):
+                    a, b = P(cu + sg * (lw / 2 - .06), .1, y0 + .9), P(cu + sg * (lw / 2 - .06), total - .1, rise + .9)
+                    M.cyl('metal', a, b, .022, seg=5)
+                    for q, hh in ((a, y0), (b, rise)): M.cyl('metal', q, (q[0], q[1] - .9 - hh + .02, q[2]), .022, seg=5)
+            M.box('concrete', P(cu, .45, y0 + 2.45), (w + .6, .12, .9), yaw)
+        s.doors = []  # (not added to rects: footprints, entrances and approach stairs stay as authored)
 
     def band(s, key, x, z, w, d, y, h, proj):
         s.M.box(key, (x, y, z), (w + 2 * proj, h, d + 2 * proj), skip=('-y',) if h > .3 else ())
@@ -265,7 +294,6 @@ def b_council(a):
     B.porch(0, -D / 2, 4.4, 1.9, y0, canopy=(y0 + 3.1, 2.0), columns=2)
     B.roof(0, 0, W, D, y0 + 2 * fh, 2.4, .6, hip=True)
     B.M.cyl('metal', (6, 0, -D / 2 - 2.5), (6, 9, -D / 2 - 2.5), .05, seg=6, cell=3)
-    B.M.box('flag', (6.7, 8.2, -D / 2 - 2.5), (1.3, .8, .03))
     B.rects.append({'x': 6, 'z': -D / 2 - 2.5, 'w': .3, 'd': .3})
     return B
 
@@ -301,7 +329,6 @@ def b_school(a):
     B.roof(0, 7, 20, 16, y0 + 7.2, 2.2, .4, axis='z')
     B.porch(0, -15, 9, 2.4, y0, canopy=(y0 + 3.45, 3.0), columns=4)
     B.M.cyl('metal', (-12, 0, -18.4), (-12, 10, -18.4), .05, seg=6, cell=3)
-    B.M.box('flag', (-11.3, 9.2, -18.4), (1.3, .8, .03))
     B.rects.append({'x': -12, 'z': -18.4, 'w': .3, 'd': .3})
     return B
 
@@ -385,6 +412,23 @@ def b_panel(a, nf, pitched=False, tall=False):
                 for k in range(4): B.M.box('frame', (x - 1.3 + k * .866, y + 1.8, z + 1.2), (.05, 1.5, .08))
                 B.M.quad('glass', (x - 1.32, y + 1.05, z + 1.22), (x + 1.32, y + 1.05, z + 1.22), (x + 1.32, y + 2.55, z + 1.22), (x - 1.32, y + 2.55, z + 1.22), n=(0, 0, 1), cell=None)
             B.F.box('concrete', (x, y + .45, z + .62), (2.7, 1.0, 1.24))
+    # Roof clutter on the high blocks: TV masts with crossbars and guy wires, vent stacks, a ladder hatch.
+    if not pitched and nf >= 9:
+        for k, m in enumerate(mids):
+            for j in range(2 + (k % 2)):
+                ax, az = m + (j - 1) * 3.1 + rnd(k, j, 21) * .8, -D / 2 + 2.5 + rnd(k, j, 22) * (D - 5)
+                hgt = 3.2 + 2.2 * rnd(k, j, 23)
+                B.M.cyl('metal', (ax, top, az), (ax, top + hgt, az), .03, seg=6)
+                for q in range(3):
+                    yq, ln = top + hgt - .35 - q * .45, .9 - q * .18
+                    B.M.cyl('metal', (ax, yq, az - ln), (ax, yq, az + ln), .012, seg=4)
+                for gx, gz in ((1.6, 1.4), (-1.6, 1.4), (0, -1.9)):
+                    B.M.cyl('metal', (ax, top + hgt * .7, az), (ax + gx, top + .05, az + gz), .004, seg=3)
+            for j in range(3):
+                vx, vz = m - 4 + j * 4 + rnd(k, j, 24), D / 2 - 2.2
+                B.M.box('concrete', (vx, top + .45, vz), (.8, .9, .8), skip=('-y',))
+                B.M.box('metal', (vx, top + .95, vz), (1.0, .06, 1.0))
+            B.M.box('metal', (m + 2.6, top + .25, -D / 2 + 3), (.9, .5, .9))
     return B
 
 
@@ -392,7 +436,140 @@ SETTLEMENT_BUILDERS = {
     'sa-shed': b_shed, 'sa-kitchen': b_kitchen, 'sa-villa': b_villa, 'sa-shop': b_shop, 'sa-council': b_council,
     'sa-clinic': b_clinic, 'sa-school': b_school, 'sa-club': b_club,
     'sa-panel5': lambda a: b_panel(a, 5), 'sa-panel5s': lambda a: b_panel(a, 5, pitched=True), 'sa-panel9': lambda a: b_panel(a, 9, tall=True),
+    'sa-panel12': lambda a: b_panel(a, 12, tall=True), 'sa-tower16': lambda a: b_panel(a, 16, tall=True),
 }
+
+
+def b_brick5(a):
+    """Five-storey brick block of the early 1960s: three stair sections, low pitched roof, open balconies
+    with steel railings on the street side, basement vents, drainpipes and a stepped brick cornice."""
+    B = Block(); W, D = a['width'], a['depth']; y0, fh, nf = .7, 2.8, 5
+    sections = 3; bays = 15; bay = W / bays
+    mids = [-W / 2 + (k + .5) * W / sections for k in range(sections)]
+    stair = lambda c: any(abs((c - W / 2) - m) < bay * .55 for m in mids)
+    balcony = lambda i: i % 5 in (1, 3)
+
+    def holes(k, L):
+        if k == 0:
+            out = []
+            for f in range(nf):
+                for i in range(bays):
+                    c = bay * (i + .5)
+                    if stair(c): continue
+                    if f > 0 and balcony(i):
+                        out.append((c - .45, c + .45, f * fh + .05, f * fh + 2.25, 'door'))
+                        out.append((c + .55, c + 1.25, f * fh + .9, f * fh + 2.35, 'house'))
+                    else:
+                        out.append((c - .75, c + .75, f * fh + .9, f * fh + 2.35, 'house'))
+            for m in mids:
+                c = m + W / 2
+                out.append((c - .7, c + .7, 0, 2.25, 'door'))
+                for f in range(1, nf): out.append((c - .5, c + .5, f * fh - .3, f * fh + .75, 'stair'))
+            return out
+        if k == 2:
+            return floors(L, bay, 1.5, fh, nf, .9, 1.45, 'house', lambda i, c, f: f == 0 and (bays - 1 - i) % 5 == 2)
+        return floors(L, D / 2, 1.0, fh, nf, .9, 1.45, 'house') if k in (1, 3) else []
+    B.body(0, 0, W, D, y0, nf * fh, 'wall', holes, depth=.32, cell=1.2, front=True, base='base')
+    # Basement vents in the plinth, a brick string course above the ground floor, stepped cornice.
+    for i in range(bays):
+        x = -W / 2 + bay * (i + .5)
+        for sz in (-1, 1):
+            if sz < 0 and stair(x + W / 2): continue
+            B.M.box('dark', (x, .32, sz * (D / 2 + .065)), (.42, .22, .02))
+            B.M.box('concrete', (x, .2, sz * (D / 2 + .08)), (.5, .04, .06))
+    B.band('wall', 0, 0, W, D, y0 + fh - .08, .16, .04)
+    top = y0 + nf * fh
+    for st, (pr, hh) in enumerate(((.06, .18), (.13, .12), (.2, .08))):
+        B.band('wall', 0, 0, W, D, top - .42 + st * .15, hh, pr)
+    B.roof(0, 0, W, D, top + .05, 1.5, .45, key='roof', gable='wall')
+    for m in mids: B.chimney(m + 3.2, 1.8, top + .5, top + 2.1, .8)
+    # Balconies: slab with a drip edge, steel railing posts and rails, a corrugated screen, some glazed.
+    for i in range(bays):
+        if not balcony(i): continue
+        x = -W / 2 + bay * (i + .5) + .35
+        for f in range(1, nf):
+            y = y0 + f * fh; z = -D / 2
+            B.M.box('concrete', (x, y - .08, z - .48), (2.4, .14, .96))
+            B.M.box('concrete', (x, y - .15, z - .95), (2.44, .04, .04))
+            for px in (-1.15, -.58, 0, .58, 1.15):
+                B.M.box('metal', (x + px, y + .5, z - .93), (.035, 1.0, .035))
+            for sg in (-1, 1): B.M.box('metal', (x + sg * 1.17, y + .5, z - .48), (.035, 1.0, .9))
+            B.M.box('metal', (x, y + 1.0, z - .93), (2.4, .05, .05))
+            B.M.box('balcA' if rnd(i, f, 4) < .5 else 'balcB', (x, y + .48, z - .955), (2.36, .82, .02))
+            if rnd(i, f, 7) < .3:
+                B.M.box('frame', (x, y + 2.45, z - .93), (2.4, .06, .06))
+                for k in range(4): B.M.box('frame', (x - 1.17 + k * .78, y + 1.72, z - .93), (.05, 1.45, .05))
+                B.M.quad('glass', (x - 1.17, y + 1.03, z - .95), (x + 1.17, y + 1.03, z - .95), (x + 1.17, y + 2.42, z - .95), (x - 1.17, y + 2.42, z - .95), n=(0, 0, -1), cell=None)
+                B.M.box('roof', (x, y + 2.5, z - .5), (2.5, .04, 1.05))
+            B.F.box('concrete', (x, y + .45, z - .48), (2.4, 1.0, .96))
+    # Drainpipes at both ends of each long face.
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            px, pz = sx * (W / 2 - .25), sz * (D / 2 + .12)
+            B.M.cyl('metal', (px, .2, pz), (px, top - .1, pz), .06, seg=8, cell=3)
+            B.M.cyl('metal', (px, .2, pz), (px, .05, pz + sz * .3), .06, seg=8)
+            B.M.box('metal', (px, top - .05, pz + sz * .08), (.22, .22, .22))
+    for m in mids:
+        B.porch(m, -D / 2, 2.6, 1.8, y0, canopy=(y0 + 2.45, 1.7), rail=True)
+    return B
+
+
+def b_house2(a):
+    """Two-storey post-war apartment house: rendered brick with rusticated corners, window surrounds,
+    a cornice and hipped roof; two entrances with canopies on brackets, a yard door at the back."""
+    B = Block(); W, D = a['width'], a['depth']; y0, fh = .7, 3.1
+    mids = (-W / 4, W / 4)
+    door = lambda c: any(abs((c - W / 2) - m) < 1.4 for m in mids)
+
+    def holes(k, L):
+        if k == 0:
+            out = floors(L, L / 9, 1.25, fh, 2, .95, 1.6, 'house', lambda i, c, f: door(c))
+            for m in mids:
+                c = m + W / 2
+                out.append((c - .7, c + .7, 0, 2.45, 'double'))
+                out.append((c - .5, c + .5, fh + .55, fh + 2.05, 'stair'))
+            return out
+        if k == 2: return floors(L, L / 9, 1.25, fh, 2, .95, 1.6, 'house', lambda i, c, f: f == 0 and i == 4) + [(L / 2 - .5, L / 2 + .5, 0, 2.2, 'door')]
+        return floors(L, L / 3, 1.2, fh, 2, .95, 1.6, 'house')
+    B.body(0, 0, W, D, y0, 2 * fh, 'wall', holes, depth=.38, cell=.9, front=True)
+    # Window surrounds on the long faces.
+    for sz, nn in ((-1, 9), (1, 9)):
+        for i in range(nn):
+            c = -W / 2 + W / 9 * (i + .5)
+            if sz < 0 and door(c + W / 2): continue
+            for f in range(2):
+                yb = y0 + f * fh + .95
+                z = sz * (D / 2 + .03)
+                for sg in (-1, 1): B.M.box('trim', (c + sg * .72, yb + .8, z), (.16, 1.78, .06))
+                B.M.box('trim', (c, yb + 1.72, z + sz * .02), (1.66, .2, .1))
+                B.M.box('trim', (c, yb - .1, z + sz * .02), (1.5, .12, .1))
+    # Rusticated corners and pilasters between the entrances.
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            for j in range(int(2 * fh / .45)):
+                y = y0 + .2 + j * .45
+                ww = .62 if j % 2 else .44
+                B.M.box('trim', (sx * (W / 2 - ww / 2 + .03), y, sz * (D / 2 + .03)), (ww, .38, .08))
+                B.M.box('trim', (sx * (W / 2 + .03), y, sz * (D / 2 - ww / 2 + .03)), (.08, .38, ww))
+    B.band('trim', 0, 0, W, D, y0 + fh - .1, .18, .06)
+    top = y0 + 2 * fh
+    for st, (pr, hh) in enumerate(((.08, .2), (.2, .14), (.32, .1))):
+        B.band('trim', 0, 0, W, D, top - .45 + st * .17, hh, pr)
+    B.roof(0, 0, W, D, top + .05, 3.0, .55, hip=True, key='roof')
+    for x in (-W / 3, 0, W / 3): B.chimney(x, 1.2, top + 1, top + 3.6, .62)
+    for m in mids:
+        B.porch(m, -D / 2, 2.4, 1.6, y0, canopy=(y0 + 2.75, 1.5), rail=True)
+        for sg in (-1, 1):  # brackets under the canopy
+            B.M.cyl('metal', (m + sg * 1.05, y0 + 2.0, -D / 2 - .02), (m + sg * 1.05, y0 + 2.75, -D / 2 - 1.35), .03, seg=5)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            px, pz = sx * (W / 2 - .35), sz * (D / 2 + .14)
+            B.M.cyl('metal', (px, .25, pz), (px, top - .2, pz), .055, seg=8, cell=3)
+            B.M.cyl('metal', (px, .25, pz), (px, .08, pz + sz * .3), .055, seg=8)
+    return B
+
+
+SETTLEMENT_BUILDERS.update({'sa-brick5': b_brick5, 'sa-house2': b_house2})
 
 
 # ---------------------------------------------------------------- church, farm and industry buildings

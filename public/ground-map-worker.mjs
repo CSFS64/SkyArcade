@@ -20,8 +20,8 @@ self.onmessage=({data:m})=>{
  try{
   if(m.kind==='init'){
    world=m.world;const g=++generation,preview=makeOverview(world,384);overviewRows(preview,preview.n);publish(preview);
-   overview=makeOverview(world,OVERVIEW_SIZE);tiles=[];index=0;
-   if(world.generator==='fictional-rolling-v1')for(let z=world.bounds.minZ;z<=world.bounds.maxZ;z++)for(let x=world.bounds.minX;x<=world.bounds.maxX;x++)tiles.push([x,z]);
+   overview=makeOverview(world,m.compact?768:OVERVIEW_SIZE);tiles=[];index=0;
+   if(!m.compact&&world.generator==='fictional-rolling-v1')for(let z=world.bounds.minZ;z<=world.bounds.maxZ;z++)for(let x=world.bounds.minX;x<=world.bounds.maxX;x++)tiles.push([x,z]);
    setTimeout(()=>nextBatch(g),0);
   }else if(m.kind==='detail'&&world){
    const {tx,tz,size}=m,geometry=mapTile(world,tx,tz),a=makeAerialTile(world,tx,tz,size);

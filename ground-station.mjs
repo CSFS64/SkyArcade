@@ -40,11 +40,13 @@ export function groundGrants(){
   }
  };
 }
-export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readSites=()=>[]}){
+export const groundMapAssets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
+
+export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readMissionPresentation=()=>null,readSites=()=>[],requestWatch=()=>false}){
  const grants=groundGrants();let listening=false;
  // Validate configuration before serving requests.
  groundCookie('',cookieOptions);
- const assets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
+ const assets=groundMapAssets;
  const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
  const server=createServer(async(req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
@@ -52,12 +54,20 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
   try{
    const url=new URL(req.url,'http://local'),path=url.pathname;
    if(req.method==='GET'&&path==='/api/world')return send(res,200,{world,sites:readSites()});
-   if(req.method==='GET'&&path==='/api/missions')return send(res,200,{round:readMissions()});
+   if(req.method==='GET'&&path==='/api/missions')return send(res,200,{round:readMissions(grants.requestPlayer(req)),presentation:readMissionPresentation()});
    if(req.method==='POST'&&path==='/api/pair'){
     if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'JSON required'});
     let body='';for await(const b of req){body+=b;if(body.length>1024)throw Error('body too large');}
     const code=JSON.parse(body).code,token=typeof code==='string'&&/^[a-f0-9]{48}$/.test(code)?grants.redeem(code):null;
     return token?send(res,200,{token}):send(res,401,{error:'Pairing expired or invalid'});
+   }
+   if(req.method==='POST'&&path==='/api/watch'){
+    if(!String(req.headers['content-type']||'').startsWith('application/json'))return send(res,415,{error:'JSON required'});
+    let body='';for await(const b of req){body+=b;if(body.length>1024)throw Error('body too large');}
+    const id=grants.requestPlayer(req);
+    if(!id)return send(res,401,{error:'Pairing required'});
+    if(!requestWatch(id,JSON.parse(body)?.pilot))return send(res,409,{error:'只可观战正在飞行的队友，且需先退出自己的飞行。'});
+    return send(res,202,{ok:true});
    }
    if(req.method==='GET'&&path==='/api/telemetry'){
     const id=grants.requestPlayer(req);
@@ -71,7 +81,7 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
  server.on('error',e=>{listening=false;console.warn('Ground station unavailable: '+e.message);});
  server.on('listening',()=>{listening=true;console.log('Ground station: http://'+host+':'+server.address().port);});
  if(port>0)server.listen(port,host);
- return {server,issue:grants.issue,info:()=>({enabled:listening,port,publicUrl}),
+ return {server,issue:grants.issue,revokePlayer:grants.revoke,info:()=>({enabled:listening,port,publicUrl}),
   bindBrowser(req,res,id){
    if(!listening)return false;
    const grant=grants.issueAuto(id);if(!grant)return false;
