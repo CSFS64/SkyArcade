@@ -17,8 +17,9 @@ import {marketArrival,settlementArrival,chooseSettlement,walkGround,blocksReside
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
+import {acceptBuildingDamage,buildingSequence} from './building-damage.mjs';
 let crashFx=null,crashSeq=-1,boomBusy=false; // shared crash explosions; B sets one off where you look
-function acceptCrashes(p){if(!crashFx||!p)return;if(p.weather)crashFx.setWind(p.weather);if(Array.isArray(p.crashes))crashFx.sync(p.crashes);if(Number.isSafeInteger(p.crashSeq))crashSeq=p.crashSeq;}
+function acceptCrashes(p){if(!p)return;acceptBuildingDamage(p.buildingDamage);if(!crashFx)return;if(p.weather)crashFx.setWind(p.weather);if(Array.isArray(p.crashes))crashFx.sync(p.crashes);if(Number.isSafeInteger(p.crashSeq))crashSeq=p.crashSeq;}
 // Native resolution; dynamic resolution (60–100%) keeps the frame rate, TAA hides the scaling.
 let renderScale=1,frameAvg=1/60,lastScaleCheck=0;
 const detail=$('detail');
@@ -74,7 +75,7 @@ async function boom(){if(boomBusy||!player)return;boomBusy=true;
   if(r.hit)void traffic();
  }catch(e){console.warn('Boom:',e.message);}finally{boomBusy=false;}}
 async function traffic(){if(!ready||!player||trafficBusy||document.hidden)return;trafficBusy=true;
- try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq,crashSeq});scenery.acceptAmbient(p.ambient);acceptCrashes(p);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
+ try{const p=await api('/api/visit/ambient',{id:visitorId,x:player.x,y:player.y,z:player.z,yaw,speed:mySpeed,seq:scenery.ambientSeq,crashSeq,buildingSeq:buildingSequence()});scenery.acceptAmbient(p.ambient);acceptCrashes(p);aircraft?.sync(p.peers);walkers?.sync(p.walkers);}catch(e){console.warn('Visit traffic:',e.message);}finally{trafficBusy=false;}
 }
 function lock(){if(!ready||loading)return;try{const p=canvas.requestPointerLock();p?.catch?.(()=>setPanel('居民参观','鼠标锁定失败，请点击重试。',false));}catch{setPanel('居民参观','浏览器不支持鼠标锁定。',false);}}
 $('resume').onclick=lock;canvas.onclick=lock;

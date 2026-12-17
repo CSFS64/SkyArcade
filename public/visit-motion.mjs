@@ -1,4 +1,5 @@
 // Resident exploration: deterministic scenery, local pedestrian motion, no flight session.
+import {buildingKey,buildingTime,currentBuildingDamage,wallBlocks} from './building-damage.mjs';
 import {contains} from './world-pack.mjs';
 import {villageForTile,nearGroundHeight} from './countryside-layout.mjs';
 import {landing,localPoint,baseHeight,approach} from './street-art.mjs';
@@ -58,7 +59,9 @@ export function blocksResident(world,x,z,r=BODY_RADIUS){
   const v=villageForTile(world,tx,tz);if(!v)continue;
   for(const a of v.homes){
    const extent=((a.mbw??a.w)+(a.mbd??a.d))*.5+r;
-   if(Math.abs(x-a.x)<=extent&&Math.abs(z-a.z)<=extent&&blocksHome(a,x,z,r))return true;
+   const damaged=currentBuildingDamage().get(buildingKey(a.x,a.z));
+   if(damaged){if(Math.abs(x-a.x)<20&&Math.abs(z-a.z)<20&&wallBlocks(damaged,x,nearGroundHeight(world,x,z),z,r,buildingTime()))return true;}
+   else if(Math.abs(x-a.x)<=extent&&Math.abs(z-a.z)<=extent&&blocksHome(a,x,z,r))return true;
   }
   for(const a of v.gardenTrees){if(Math.hypot(x-a.x,z-a.z)<r+.25)return true;}
  }

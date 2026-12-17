@@ -6,8 +6,9 @@ import {nearGroundHeight,footingHeights,villageForTile,surfaceAt,fieldAt} from '
 import {visualFamily,selectVisual,visualSkirt} from './public/village-visual.mjs';
 import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
-import {flightSweep,batches} from './flight-contact.mjs';
+import {flightSweep,sceneryRay,batches} from './flight-contact.mjs';
 import {contactAssets} from './contact-assets.mjs';
+import {buildingKey,makeFracture,roofPose,toWorld} from './public/building-damage.mjs';
 
 const identity=new Matrix4();
 const matrix=(x,y,z,yaw,scale=1)=>new Matrix4().makeRotationY(yaw)
@@ -53,12 +54,12 @@ function traffic(world,sweep,cars,assets){
   sweep.mesh('vehicle',a.triangles,m,delta,Math.atan2(Math.sin(eyaw-yaw),Math.cos(eyaw-yaw)));
  }
 }
-function settlement(world,v,tx,tz,assets){
+function settlement(world,v,tx,tz,assets,damage){
  const family=visualFamily(world.seed,tx,tz),items=[],placed=new Map(),street=[],skirts=[];
- const add=(type,a,m)=>{
+ const add=(type,a,m,building=null)=>{
   const size=a.size;
   const box=(a.localBox?a.localBox.clone():new Box3(new Vector3(-size.x/2,0,-size.z/2),new Vector3(size.x/2,size.y,size.z/2))).applyMatrix4(m);
-  items.push({type,box,m,triangles:a.triangles});
+  items.push({type,box,m,triangles:a.triangles,building,fracture:null});
  };
  for(const h of v.homes){
   const spec=selectVisual(family,h,world.seed,true);
@@ -68,7 +69,14 @@ function settlement(world,v,tx,tz,assets){
   const foot=footingHeights(world,h.x,h.z,w,d,h.angle,0);
   const y=spec?.wing?foot.center-.10:foot.high-.07;
   const m=matrix(h.x,y,h.z,h.angle+(a.yaw??0),scale);
-  add('building',a,m);
+  const f0=a.front;
+  // Only base-game single-body village houses have this support layout.
+  let b=null;
+  if(h.kind==='house'&&spec&&!spec.compound&&!spec.wing&&!spec.veranda&&a.baseRects?.length===1&&f0&&f0.z<-.5){
+   b={id:buildingKey(h.x,h.z),x:h.x,y,z:h.z,yaw:h.angle,x0:f0.x0,x1:f0.x1,z0:f0.z,z1:a.baseRects[0].z*2-f0.z,eave:f0.eave,h:f0.eave+5.3*spec.roofH+.1};
+   b.floor=Math.max(...[-1,0,1].map(i=>{const [x,,z]=toWorld(b,0,0,i*(b.z1+.85));return nearGroundHeight(world,x,z)-y;}));
+  }
+  add('building',a,m,b);
   const c=Math.cos(h.angle),s=Math.sin(h.angle);
   const transform=(x,z)=>({x:h.x+c*x+s*z,z:h.z-s*x+c*z});
   if(h.kind!=='outbuilding')for(const [x,z,w,d] of h.rects){
@@ -98,7 +106,21 @@ function settlement(world,v,tx,tz,assets){
  populateYard(world,v,life,assets.yard,yard);
  for(const [a,positions] of yard)for(const p of positions)add('prop',a,matrix(p.x,p.y,p.z,p.angle,p.scale));
  return sweep=>{
-  for(const item of items)if(sweep.bounds.intersectsBox(item.box))sweep.mesh(item.type,item.triangles,item.m);
+  for(const item of items){
+   const d=item.building&&damage.get(item.building.id);
+   if(!d){if(sweep.bounds.intersectsBox(item.box))sweep.mesh(item.type,item.triangles,item.m,undefined,0,item.building);continue;}
+   if(!sweep.bounds.intersectsBox(item.box.clone().expandByScalar(8)))continue;
+   if(item.fracture?.d!==d){
+    const wall=[],roof=[],emit=a=>(...q)=>{for(const p of q)a.push(...p);};
+    const divide=makeFracture(d,d.cuts),wallEmit=emit(wall),roofEmit=emit(roof);
+    for(const {positions:p} of item.triangles)for(let i=0;i<p.length;i+=9)divide([Array.from(p.subarray(i,i+3)),Array.from(p.subarray(i+3,i+6)),Array.from(p.subarray(i+6,i+9))],wallEmit,roofEmit);
+    item.fracture={d,wall:batches(new Float32Array(wall),24),roof:batches(new Float32Array(roof),24)};
+   }
+   const pose=roofPose(d,Date.now());
+   const roofM=pose?item.m.clone().multiply(new Matrix4().makeRotationX(pose.angle).setPosition(0,pose.y,pose.z)):item.m;
+   sweep.mesh('building',item.fracture.wall,item.m,undefined,0,item.building);
+   sweep.mesh(pose?'roof_debris':'building',item.fracture.roof,roofM,undefined,0,pose?null:item.building);
+  }
   for(const group of street)sweep.mesh(group.type,group.triangles,identity);
  };
 }
@@ -116,16 +138,16 @@ function terrain(world,sweep){
  sweep.mesh('terrain',batches(new Float64Array(points)));
 }
 export async function makeSceneryContact(world){
- const assets=await contactAssets(),cache=new Map();
+ const assets=await contactAssets(),cache=new Map(),damage=new Map();
  function getTown(v,x,z){
   const key=x+','+z;
-  const check=cache.get(key)??settlement(world,v,x,z,assets);
+  const check=cache.get(key)??settlement(world,v,x,z,assets,damage);
   cache.delete(key);cache.set(key,check);
   if(cache.size>6)cache.delete(cache.keys().next().value);
   return check;
  }
- function contact(from,to,cars=[]){
-  const sweep=flightSweep(from,to),{min,max}=sweep.bounds,s=world.tileSize;
+ function contact(from,to,cars=[],pointRay=false){
+  const sweep=pointRay?sceneryRay(from,to):flightSweep(from,to),{min,max}=sweep.bounds,s=world.tileSize;
   terrain(world,sweep);
   const area={x0:min.x-7,x1:max.x+7,z0:min.z-7,z1:max.z+7};
   for(let x=Math.floor(area.x0/s);x<=Math.floor(area.x1/s);x++)for(let z=Math.floor(area.z0/s);z<=Math.floor(area.z1/s);z++){
@@ -145,6 +167,10 @@ export async function makeSceneryContact(world){
  // What stands around a crash: building blocks as oriented boxes [cx,y0,cz,hx,height,hz,yaw] (one per footprint
  // rectangle, same placement and height as the rendered art), trees [x,y,z,height,species], and the ground
  // the explosion throws up. Everything the client needs to shape the blast; computed once per crash.
+ contact.setDamage=(list)=>{
+  const old=new Map(damage);damage.clear();
+  for(const d of list){const prev=old.get(d.id);damage.set(d.id,prev?.restoreAt===d.restoreAt&&prev?.cuts.length===d.cuts.length?prev:d);}
+ };
  contact.environment=(p,R=75)=>{
   const s=world.tileSize,boxes=[],trees=[],r2=R*R;
   const area={x0:p.x-R,x1:p.x+R,z0:p.z-R,z1:p.z+R};

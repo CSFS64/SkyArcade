@@ -1,7 +1,7 @@
 // Continuous box vs triangle test. All calculations take place in aircraft
 // coordinates. Translate the triangle by -travel instead of moving each cell.
 import {readFileSync} from 'node:fs';
-import {Vector3,Quaternion,Matrix4,Box3} from 'three';
+import {Vector3,Quaternion,Matrix4,Box3,Triangle,Ray} from 'three';
 
 const bytes=readFileSync(new URL('./public/assets/models/aircraft/aircraft.glb',import.meta.url));
 const {cells,rotor}=JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12))).extras;
@@ -62,8 +62,8 @@ const edgeA=new Vector3(),edgeB=new Vector3(),edgeC=new Vector3(),axis=new Vecto
 export function flightSweep(from,to){
  const start=xyz(from),end=xyz(to),qa=rotation(from),qb=rotation(to);
  const bounds=new Box3().setFromPoints([start,end]).expandByScalar(3.35);
- let first=Infinity,kind=null;
- function mesh(type,triangles,matrix=new Matrix4(),motion=new Vector3(),turn=0){
+ let first=Infinity,kind=null,detail=null;
+ function mesh(type,triangles,matrix=new Matrix4(),motion=new Vector3(),turn=0,building=null){
   // Split banks/turns into short arcs. The conservative angular allowance
   // covers the difference between the swept arc and its midpoint orientation.
   const angle=qa.angleTo(qb);
@@ -90,12 +90,38 @@ export function flightSweep(from,to){
     for(let j=0;j<p.length;j+=9){
      a.fromArray(p,j).applyMatrix4(relative);b.fromArray(p,j+3).applyMatrix4(relative);c.fromArray(p,j+6).applyMatrix4(relative);
      const t=intersect(body,a,b,c,delta,Math.min(1,first*count-i),pad);
-     if(t!==Infinity&&(i+t)/count<first){first=(i+t)/count;kind=type;if(!first)return;}
+     if(t!==Infinity&&(i+t)/count<first){first=(i+t)/count;kind=type;detail=null;if(building){
+      const tri=[0,3,6].map(k=>new Vector3().fromArray(p,j+k).applyMatrix4(matrix));
+      const center=start.clone().lerp(end,first);
+      detail={building,point:new Triangle(...tri).closestPointToPoint(center,new Vector3()).toArray()};
+     }if(!first)return;}
     }
    }
   }
  }
- return {bounds,mesh,hit:()=>kind?{kind,time:first,state:between(from,to,first)}:null};
+ return {bounds,mesh,hit:()=>kind?{kind,time:first,state:between(from,to,first),...detail}:null};
+}
+// Point selection for the existing visitor preview mode. Its previous
+// aircraft-volume sweep could pick a wall several metres off the reticle.
+export function sceneryRay(from,to){
+ const start=xyz(from),end=xyz(to),delta=end.clone().sub(start),range=delta.length();
+ const bounds=new Box3().setFromPoints([start,end]).expandByScalar(.02);
+ const ray=new Ray(start,delta.normalize()),inverse=new Matrix4(),a=new Vector3(),b=new Vector3(),c=new Vector3(),p=new Vector3();
+ let hit=null,best=range+1e-6;
+ function mesh(kind,batches,matrix=new Matrix4(),motion=null,turn=0,building=null){
+  const local=bounds.clone().applyMatrix4(inverse.copy(matrix).invert());
+  for(const batch of batches){
+   if(!local.intersectsBox(batch.box))continue;
+   const ps=batch.positions;
+   for(let i=0;i<ps.length;i+=9){
+    a.fromArray(ps,i).applyMatrix4(matrix);b.fromArray(ps,i+3).applyMatrix4(matrix);c.fromArray(ps,i+6).applyMatrix4(matrix);
+    if(!ray.intersectTriangle(a,b,c,false,p))continue;
+    const distance=start.distanceTo(p);
+    if(distance<best){best=distance;hit={kind,time:distance/range,state:{...to,x:p.x,y:p.y,z:p.z},point:p.toArray(),building};}
+   }
+  }
+ }
+ return {bounds,mesh,hit:()=>hit};
 }
 export function batches(positions,size=64){
  const groups=[];

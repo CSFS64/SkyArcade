@@ -65,7 +65,8 @@ export async function contactAssets(){
  if(furniture)for(const node of furniture.children){const a=asset(node,null,true);if(a)props.set(node.name,a);}
  for(const node of kit.children){
   const near=node.getObjectByName(node.name+'-near'),a=asset(near);
-  const f=JSON.parse(node.userData.kit).front;
+  const info=JSON.parse(node.userData.kit),f=info.front;
+  a.baseRects=(info.baseRects||[]).map(r=>({x:r.x-a.mid.x,z:r.z-a.mid.z,w:r.w,d:r.d}));
   if(f)a.front={x0:f.x0-a.mid.x,x1:f.x1-a.mid.x,z:f.z-a.mid.z,eave:f.eave-a.box.min.y};
   buildings.set(node.name,a);
  }

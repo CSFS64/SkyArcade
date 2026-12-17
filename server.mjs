@@ -6,6 +6,7 @@ import { createWeather } from './weather.mjs';
 import {contactWorker} from './contact-worker.mjs';
 import {gameEnd,gameEndMessage,spawnAfterGroundContact,isCrash} from './game-end.mjs';
 import {makeCrashEvents,groundImpact} from './crash-events.mjs';
+import {createBuildingDamage,toLocal} from './public/building-damage.mjs';
 import {parseMediaRange} from './menu-media-http.mjs';
 import { normalizePresentation } from './public/video-preview.mjs';
 import { elevation, contains } from './public/world-pack.mjs';
@@ -143,6 +144,15 @@ if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').ru
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
 const contacts=world.generator==='fictional-rolling-v1'?contactWorker(world):null;
 const crashes=makeCrashEvents({environment:contacts?p=>contacts.environment(p):null});
+const buildingDamage=createBuildingDamage({occupied:b=>{
+ const within=p=>{
+  if(!p||Math.abs(p.x-b.x)>15||Math.abs(p.z-b.z)>15)return false;
+  const [x,y,z]=toLocal(b,p.x,p.y,p.z),pad=p.qw==null?.46:3.55;
+  return y>=-pad&&y<b.h+pad&&x>b.x0-pad&&x<b.x1+pad&&z>b.z0-pad&&z<b.z1+pad;
+ };
+ return [...flights.values()].some(e=>!e.ended&&within(e.state))||[...visitors.values()].some(p=>performance.now()-p.at<VISITOR_TTL&&within(p));
+}});
+function fracture(hit){if(buildingDamage.hit(hit?.building,hit?.point))contacts?.setDamage(buildingDamage.list());}
 const ambient=makeSharedAmbient(world,VEHICLE_ART.filter(a=>existsSync(resolve(root,'public/assets/models/vehicles',a.id+'.glb'))).map(a=>a.id));
 const playerById=db.prepare('SELECT * FROM players WHERE id=?');
 const updateToken=db.prepare('UPDATE players SET token=? WHERE id=?');
@@ -230,6 +240,7 @@ routes['/ground-areas.mjs']=['public/ground-areas.mjs','text/javascript; charset
 routes['/kit-footprints.mjs']=['public/kit-footprints.mjs','text/javascript; charset=utf-8'];
 routes['/walk-output.mjs']=['public/walk-output.mjs','text/javascript; charset=utf-8'];
 routes['/walk-sky.mjs']=['public/walk-sky.mjs','text/javascript; charset=utf-8'];
+routes['/building-damage.mjs']=['public/building-damage.mjs','text/javascript; charset=utf-8'];
 routes['/crash-fx.mjs']=['public/crash-fx.mjs','text/javascript; charset=utf-8'];
 routes['/crash-render-depth.mjs']=['public/crash-render-depth.mjs','text/javascript; charset=utf-8'];
 routes['/crash-sim.mjs']=['public/crash-sim.mjs','text/javascript; charset=utf-8'];
@@ -280,7 +291,7 @@ function tickFlights(){
      const hit=await contacts.step(from,v,cars);
      if(stopping||flights.get(id)!==entry)return;
      if(hit){
-      entry.state=hit.state;entry.contactKind=hit.kind;
+      entry.state=hit.state;entry.contactKind=hit.kind;entry.contactHit=hit;
       reason=hit.kind==='terrain'?'ground_contact':'scenery_contact';
      }
     }
@@ -289,7 +300,8 @@ function tickFlights(){
     if(isCrash(reason)&&prev){
      // Impact velocity from the last step; the point is the contact (scenery) or the ground crossing.
      const dt=Math.max(1,ticks)/120,vel={vx:(v.x-prev.x)/dt,vy:(v.y-prev.y)/dt,vz:(v.z-prev.z)/dt};
-     const p=entry.contactKind?entry.state:groundImpact(prev,v,(x,z)=>elevation(world,x,z));
+     fracture(entry.contactHit);
+     const p=entry.contactHit?.point?{x:entry.contactHit.point[0],y:entry.contactHit.point[1],z:entry.contactHit.point[2]}:entry.contactKind?entry.state:groundImpact(prev,v,(x,z)=>elevation(world,x,z));
      crashes.record({x:p.x,y:p.y,z:p.z,...vel,kind:entry.contactKind||'terrain'}).catch(e=>console.warn('Crash record:',e.message));
     }
     endFlight(id,entry,gameEndMessage[reason],reason);return}
@@ -304,6 +316,7 @@ const flightTimer=setInterval(tickFlights,50);flightTimer.unref();
 const visitors=new Map(),VISITOR_TTL=10000;
 const walkersPublic=(except=null)=>{const now=performance.now(),out=[];for(const [id,v] of visitors){if(now-v.at>VISITOR_TTL){visitors.delete(id);continue;}if(id!==except)out.push({id:'w-'+v.pub,x:v.x,y:v.y,z:v.z,yaw:v.yaw,speed:v.speed,color:v.color});}return out;};
 const ambientTimer=setInterval(()=>{
+ if(buildingDamage.prune())contacts?.setDamage(buildingDamage.list());
  if(stopping)return;
  try{const now=performance.now(),players=[];
   for(const entry of flights.values())if(!entry.ended&&!entry.initializing&&entry.state&&now-entry.contact<15000)players.push(entry.state);
@@ -383,10 +396,11 @@ const server=createServer(async(req,res)=>{try{
   const n=Math.hypot(b.dx,b.dy,b.dz)||1,d={x:b.dx/n,y:b.dy/n,z:b.dz/n};
   if(Math.hypot(b.x-v.x,b.z-v.z)>20)return json(res,400,{error:'Eye away from visitor'});
   v.boomAt=now;
-  const from={x:b.x+d.x*4,y:b.y+d.y*4,z:b.z+d.z*4,qx:0,qy:0,qz:0,qw:1},to={x:b.x+d.x*420,y:b.y+d.y*420,z:b.z+d.z*420,qx:0,qy:0,qz:0,qw:1};
-  let hit=null;try{hit=await contacts.step(from,to,[]);}catch(err){return json(res,503,{error:err.message});}
+  const from={x:b.x,y:b.y,z:b.z,qx:0,qy:0,qz:0,qw:1},to={x:b.x+d.x*420,y:b.y+d.y*420,z:b.z+d.z*420,qx:0,qy:0,qz:0,qw:1};
+  let hit=null;try{hit=await contacts.step(from,to,[],true);}catch(err){return json(res,503,{error:err.message});}
   if(!hit)return json(res,200,{hit:false});
-  const p=hit.state,speed=55,ev=await crashes.record({x:p.x,y:p.y,z:p.z,vx:d.x*speed,vy:Math.min(-8,d.y*speed),vz:d.z*speed,kind:hit.kind});
+  fracture(hit);
+  const p=hit.point?{x:hit.point[0],y:hit.point[1],z:hit.point[2]}:hit.state,speed=55,ev=await crashes.record({x:p.x,y:p.y,z:p.z,vx:d.x*speed,vy:Math.min(-8,d.y*speed),vz:d.z*speed,kind:hit.kind});
   return json(res,200,{hit:true,kind:hit.kind,distance:Math.round(Math.hypot(p.x-b.x,p.y-b.y,p.z-b.z)),seq:ev?.seq??null});
  }
  if(visitMode&&req.method==='POST'&&path==='/api/visit/ambient'){
@@ -400,7 +414,7 @@ const server=createServer(async(req,res)=>{try{
   const yaw=Number.isFinite(b.yaw)?b.yaw:0,speed=Number.isFinite(b.speed)?Math.max(0,Math.min(8,b.speed)):0;
   if(!old)visitors.set(b.id,{pub:randomBytes(4).toString('hex'),color:colorList[randomBytes(1)[0]%colorList.length],x:b.x,y,z:b.z,yaw,speed,at:now});
   else if(now-old.at>=100)Object.assign(old,{x:b.x,y,z:b.z,yaw,speed,at:now});
-  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id),weather:currentWeather(),...crashes.since(b.crashSeq)});
+  return json(res,200,{ambient:ambient.snapshot(b.x,b.z,Number.isSafeInteger(b.seq)?b.seq:-1),peers:active(),walkers:walkersPublic(b.id),weather:currentWeather(),...crashes.since(b.crashSeq),...buildingDamage.snapshot(b.buildingSeq)});
  }
  if(req.method==='GET'&&path==='/api/missions'){const p=lookup.get(bearer(req)),viewer=missionViewer(p?.id);if(p)missionOnline.set(p.id,performance.now());return json(res,200,{round:missions.snapshot(viewer),refresh:missions.refreshFor(viewer),presentation:missionPresentation()});}
  if(req.method==='GET'&&path==='/api/leaderboard'){const p=lookup.get(String(req.headers.authorization||'').replace(/^Bearer /,''));return json(res,200,missions.leaderboard(p?.id));}
@@ -459,7 +473,8 @@ const server=createServer(async(req,res)=>{try{
   return json(res,200,{pilot:{id:target.id,name:f.player.name,pose,osd:f.osd??normalizeHudShare(),speed:Number.isFinite(v.speed)?v.speed:null},
    watchable:fleet.map(m=>m.id),hostChange:teams.hostChange(p.id),watchIntent:intent,
    peers:active(),walkers:walkersPublic(),weather:f.weather,
-   ambient:ambient.snapshot(v.x,v.z,Number.isSafeInteger(seq)?seq:-1)});
+   ambient:ambient.snapshot(v.x,v.z,Number.isSafeInteger(seq)?seq:-1),
+   ...crashes.since(Number(params.get('crashSeq')??-1)),...buildingDamage.snapshot(Number(params.get('buildingSeq')??-1))});
  }
  if(path==='/api/team'&&['GET','POST'].includes(req.method)){
   const supplied=bearer(req);let p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
@@ -485,7 +500,7 @@ const server=createServer(async(req,res)=>{try{
   // Identity preparation must not publish a phantom aircraft or choose a spawn.
   if(b.prepare===true){groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),team:teams.get(p.id)});}
   if(randomMode&&!flights.has(p.id)&&!teams.has(p.id)){const s=nextSpawn();db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1 WHERE id=?').run(s.x,s.y,s.z,p.id);p=lookup.get(p.token);stations.set(p.id,stationAt(s));}
-  mark(p);groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather(),...crashes.since(-1)});
+  mark(p);groundStation.bindBrowser(req,res,p.id);return json(res,200,{token:p.token,player:publicPlayer(p),world,peers:active(),walkers:walkersPublic(),weather:currentWeather(),...crashes.since(-1),...buildingDamage.snapshot(-1)});
  }
  if(req.method==='POST'&&path.startsWith('/api/civilian/')){
   const supplied=bearer(req);let p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
@@ -517,14 +532,14 @@ const server=createServer(async(req,res)=>{try{
    if(b.osd!==undefined)entry.osd=normalizeHudShare(b.osd);
    entry.contact=entry.inputAt=now;entry.controls={aileron:c.aileron,elevator:c.elevator,rudder:c.rudder,throttle:c.throttle};
    if(now>=(entry.groundRefreshAt??0)){groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=now+60000;}
-   return json(res,200,{state:entry.state,hostChange:teams.hostChange(p.id),peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashes.since(b.crashSeq)});
+   return json(res,200,{state:entry.state,hostChange:teams.hostChange(p.id),peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashes.since(b.crashSeq),...buildingDamage.snapshot(b.buildingSeq)});
   }
   return json(res,404,{error:'unknown civilian route'});
  }
  if(path==='/api/state' &&['GET','POST'].includes(req.method)){
   const supplied=bearer(req);let p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);
   if(req.method==='POST'){const b=await readBody(req);p=lookup.get(supplied);if(!p)return invalidSession(res,supplied);if(flights.has(p.id))return json(res,409,{error:'Civilian simulation owns position'});if(!valid(b))return json(res,400,{error:'invalid avatar state'});db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?').run(b.x,b.y,b.z,b.qx,b.qy,b.qz,b.qw,p.id);p=lookup.get(p.token);}
-  const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),walkers:walkersPublic(),world,weather:currentWeather(),...crashes.since(Number(new URL(req.url,'http://local').searchParams.get('crashSeq')??-1))});
+  const entry=flights.get(p.id);if(entry)entry.contact=performance.now();if(!entry?.ended)mark(p);return json(res,200,{peers:active(),walkers:walkersPublic(),world,weather:currentWeather(),...crashes.since(Number(new URL(req.url,'http://local').searchParams.get('crashSeq')??-1)),...buildingDamage.snapshot(Number(new URL(req.url,'http://local').searchParams.get('buildingSeq')??-1))});
  }
  if(req.method==='POST'&&path==='/api/leave'){const p=lookup.get(bearer(req));if(!p)return invalidSession(res,bearer(req));live.delete(p.id);if(flights.has(p.id)){flights.delete(p.id);fdm.call({op:'drop',id:p.id}).catch(()=>{});}groundStation.leaveBrowser(req,res,p.id);return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});}
  if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){

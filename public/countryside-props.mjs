@@ -1,3 +1,4 @@
+import {buildingKey,buildingTime,currentBuildingDamage,makeFracture,roofPose} from './building-damage.mjs';
 import {makeStreetContact} from './street-contact.mjs';
 import {streetFinish,turfUniforms} from './summer-surfaces.mjs';
 import {makeClaims,circle} from './placement.mjs';
@@ -625,6 +626,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   for(let k=0;k<2;k++){gardenSets[k].count=counts[k];gardenSets[k].instanceMatrix.needsUpdate=true;if(gardenSets[k].instanceColor)gardenSets[k].instanceColor.needsUpdate=true;}
  }
  function updateNear(camera,seconds){
+  updateFractures();
   const p=camera.position;if(!nearDirty&&nearAt&&seconds-nearTime<.4&&Math.hypot(p.x-nearAt.x,p.z-nearAt.z)<3)return;
   if(!nearSets)makeNearSets();nearAt={x:p.x,z:p.z};nearTime=seconds;nearDirty=false;
   const selected=contact?[]:null;
@@ -652,9 +654,46 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   }
   contact?.update(p.x,p.z,selected);
  }
- function drop(key){contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
-  drop(key);const v=villageForTile(world,t.x,t.z);
+ function drop(key){fractureTiles.delete(key);fractureRoofs.delete(key);contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
+ const fractureTiles=new Map(),fractureRoofs=new Map();let knownFractures=currentBuildingDamage();
+ function updateFractures(){
+  const next=currentBuildingDamage();
+  if(next!==knownFractures){
+   const tiles=new Set();
+   for(const d of [...knownFractures.values(),...next.values()])if(knownFractures.get(d.id)!==next.get(d.id)){
+    const t=world.tileSize;tiles.add(Math.floor(d.x/t)+','+Math.floor(d.z/t));
+   }
+   knownFractures=next;
+   for(const key of tiles){const t=fractureTiles.get(key);if(t){thisCountryside.add(key,t);thisCountryside.decorate(key);}}
+  }
+  const time=buildingTime();for(const list of fractureRoofs.values())for(const [d,m] of list){const q=roofPose(d,time);if(q){m.position.set(0,q.y,q.z);m.rotation.x=q.angle;}}
+ }
+ function addFractured(key,group,home,asset,lod){
+  const d=currentBuildingDamage().get(buildingKey(home.x,home.z));
+  if(!d)return;
+  const shell=new THREE.Group(),roof=new THREE.Group(),divide=makeFracture(d,d.cuts);
+  shell.position.set(d.x,d.y,d.z);shell.rotation.y=d.yaw;group.add(shell);shell.add(roof);
+  if(d.roof){const list=fractureRoofs.get(key)||[];list.push([d,roof]);fractureRoofs.set(key,list);}
+  // Retain the same art, material, and per-vertex attributes. Only these
+  // affected instances leave the normal batches, including at distant LOD.
+  for(const part of (lod===0?asset.parts:asset.lodParts)){
+   const g=part.geometry,keys=['position',...Object.keys(g.attributes).filter(k=>k!=='position')];
+   const streams=keys.map(k=>g.attributes[k]),wall=streams.map(()=>[]),top=streams.map(()=>[]);
+   const emit=target=>(...verts)=>{for(const v of verts){let j=0;streams.forEach((a,i)=>{target[i].push(...v.slice(j,j+a.itemSize));j+=a.itemSize;});}};
+   const emitWall=emit(wall),emitRoof=emit(top);
+   const data=i=>streams.flatMap(a=>[a.getX(i),a.getY(i),a.getZ(i),a.getW(i)].slice(0,a.itemSize));
+   const index=g.index,count=index?.count??streams[0].count;
+   for(let i=0;i<count;i+=3)divide([0,1,2].map(k=>data(index?index.getX(i+k):i+k)),emitWall,emitRoof);
+   for(const [parent,result] of [[shell,wall],[roof,top]]){
+    if(!result[0].length)continue;
+    const clipped=new THREE.BufferGeometry();
+    for(let i=0;i<keys.length;i++)clipped.setAttribute(keys[i],new THREE.Float32BufferAttribute(result[i],streams[i].itemSize));
+    clipped.computeBoundingSphere();const m=new THREE.Mesh(clipped,part.material);m.castShadow=lod<=1;m.receiveShadow=true;parent.add(m);
+   }
+  }
+ }
+ const thisCountryside={contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+  drop(key);fractureTiles.set(key,t);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[],above:contact?[]:null},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
   if(t.lod===0)scenicRibbons(ribbons,t);
@@ -676,6 +715,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    for(const a of v.homes){
     if(a.kind==='outbuilding')continue;
     const spec=selectVisual(family,a,world.seed,allKit),asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)continue;
+    if(currentBuildingDamage().has(buildingKey(a.x,a.z))&&asset.kit){addFractured(key,group,a,asset,t.lod);continue;}
     const authored=SETTLEMENT_PROXIES[a.assetId],colors=authored||(spec?{wall:FAMILIES[spec.family].color,roof:FAMILIES[spec.family].roofColor}:LICENSED_PROXY[a.assetId]||{wall:0xb0a898,roof:0x6e6a66});
     const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale,f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);
     const y=a.assetId==='farm-house'||spec?.wing?f.center-.1:f.high-.07;
@@ -689,7 +729,8 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    scene.add(group);chunks.set(key,group);return;
   }
   const placed=new Map();
-  for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;list.push({...a,groundY:y});models.set(asset,list);placed.set(a,{asset,y});
+  for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;if(currentBuildingDamage().has(buildingKey(a.x,a.z))&&asset.kit)addFractured(key,group,a,asset,t.lod);
+   else{list.push({...a,groundY:y});models.set(asset,list);}placed.set(a,{asset,y});
    if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
     for(const r of asset.baseRects){
@@ -849,6 +890,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   for(const a of [...buildingArt,...yardArt,...generatedArt()])for(const p of [...a.parts,...(a.lodParts||[])]){geometries.add(p.geometry);materials.add(p.material);for(const t of Object.values(p.material))if(t?.isTexture)textures.add(t);}
   for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures)t.dispose();
  }};
+ return thisCountryside;
 }
 
 // Local ornamental grass. No physics or placement data is exported. The

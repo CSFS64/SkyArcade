@@ -51,8 +51,9 @@ let sessionEnding=false;
 let walkerAvatars=null; // residents on foot in the same world (first-person walk, --visit)
 let gpuProfiler=null;let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,peers=null,busy=false,netTimer=null,netEpoch=0;
 let flight={speed:0,power:.65,pitch:0,bank:0,heading:0};
+import {acceptBuildingDamage,buildingSequence} from './building-damage.mjs';
 let crashFx=null,crashSeq=-1; // shared crash explosions (crash-fx.mjs)
-function acceptCrashes(r){if(!crashFx||!r)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;}
+function acceptCrashes(r){if(!r)return;acceptBuildingDamage(r.buildingDamage);if(!crashFx)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;}
 let worldClock=()=>Date.now(),clockMode='real';
 async function syncClock(){const start=performance.now();const r=await api('/api/clock',undefined,false);clockMode=r.mode||'real';worldClock=clockMode==='frozen'?()=>r.epochMs:clockFromSample(r.epochMs,start,performance.now(),Number.isFinite(r.rate)?r.rate:1);}
 let flightKind=null,leavingFlight=false;
@@ -320,7 +321,7 @@ async function network(){
   // idle input packet with the current throttle until the dialog closes.
   const c=inputBlocked()?{aileron:0,elevator:0,rudder:0,throttle}:controls(.05);
   const hudSent=hudVersion;
-  const r=await api('/api/civilian/step',{controls:c,ambientSeq:scenery.ambientSeq,crashSeq,
+  const r=await api('/api/civilian/step',{controls:c,ambientSeq:scenery.ambientSeq,crashSeq,buildingSeq:buildingSequence(),
    ...(sentHudVersion!==hudSent?{osd:hudLayout.savedProfile()}:{})});
   if(epoch!==netEpoch||!joined||leavingFlight)return;
   sentHudVersion=hudSent;showHostChange(r.hostChange);
@@ -444,7 +445,7 @@ function showMenuPage(page){
 // Read-only virtual first-person view. It renders the game locally using
 // a teammate's server-owned game pose, independently of their video link.
 function spectatorRequest(id){
- const query=new URLSearchParams({pilot:id??'',ambientSeq:String(scenery?.ambientSeq??-1)});
+ const query=new URLSearchParams({pilot:id??'',ambientSeq:String(scenery?.ambientSeq??-1),crashSeq:String(crashSeq),buildingSeq:String(buildingSequence())});
  return api('/api/team/spectate?'+query);
 }
 function markWatchIntent(key){watchKey=key;try{sessionStorage.setItem('sky.spectate.seen',key);}catch{}}
@@ -467,7 +468,7 @@ function acceptSpectatorFrame(w,r){
   sceneOutput.resetHistory?.();lighting.invalidateShadows();
   writeText('spectatorName','正在观战 · '+target.name);
  }
- scenery.acceptAmbient(r.ambient);compass.setWeather(r.weather);
+ scenery.acceptAmbient(r.ambient);acceptCrashes(r);compass.setWeather(r.weather);
  peers.sync(r.peers,target.id);walkerAvatars?.sync(r.walkers);
 }
 async function startSpectating(id){

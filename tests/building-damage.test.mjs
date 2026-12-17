@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createBuildingDamage,makeFracture,roofPose,toLocal,toWorld,wallBlocks} from '../public/building-damage.mjs';
+const house={id:'original-house',x:120,y:3,z:45,yaw:.42,x0:-5.2,x1:5.2,z0:-3.75,z1:3.75,eave:3.7,h:5.5,floor:-.12};
+const at=(x,y,z)=>toWorld(house,x,y,z);
+function run({cooldown=6000}={}){
+ let t=4000,occupied=false;
+ const sim=createBuildingDamage({now:()=>t,occupied:()=>occupied,cooldown});
+ return {sim,now:()=>t,advance:(n=10)=>t+=n,setOccupied:v=>occupied=v,
+  hit:(x,y,z)=>{t+=10;return sim.hit(house,at(x,y,z));}};
+}
+
+test('rotated source placement, local cut and surviving wall collision',()=>{
+ const p=toLocal(house,...at(2,1.1,-3.75));[2,1.1,-3.75].forEach((v,i)=>assert.ok(Math.abs(v-p[i])<1e-9));
+ const a=run();assert.ok(a.hit(1,.92,-3.75));
+ const d=a.sim.list()[0];
+ assert.equal(d.roof,null);
+ assert.equal(wallBlocks(d,...at(1,0,-3.75),.28,a.now()),false);
+ assert.equal(wallBlocks(d,...at(-3,0,-3.75),.28,a.now()),true);
+ assert.equal(a.hit(1,.92,-3.75),false,'exact re-hit does not extend the repair timer');
+ assert.ok(a.hit(2.72,.94,-3.75),'an offset hit adds a new cut');
+ assert.equal(a.sim.list()[0].cuts.length,2);
+});
+
+test('clipping splits a face instead of throwing away its full source triangle',()=>{
+ const a=run();assert.ok(a.hit(0,1,-3.75));
+ const d=a.sim.list()[0],triangle=[[-4,.15,-3.75,0,0],[4,.15,-3.75,1,0],[0,3.2,-3.75,.5,1]];
+ const area=([a,b,c])=>Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))/2;
+ let residual=0,pieces=0;
+ makeFracture(d,d.cuts)(triangle,(...p)=>{residual+=area(p);pieces++;assert.ok(p.every(q=>q.length===5&&q.every(Number.isFinite)));},()=>assert.fail('wall assigned to roof'));
+ assert.ok(pieces>1);assert.ok(residual>0&&residual<area(triangle));
+});
+
+test('losing one supported side rotates the original upper shell, losing both releases it',()=>{
+ const r=run();
+ for(const x of [-4.65,-2.85,-1.04,.78,2.6,4.45])r.hit(x,.8,-3.75);
+ const first=r.sim.list()[0];assert.equal(first.roof.hinge,1);
+ assert.ok(Math.abs(roofPose(first,r.now()+360).angle)>.01);
+ for(const x of [-4.65,-2.85,-1.04,.78,2.6,4.45])r.hit(x,.8,3.75);
+ const d=r.sim.list()[0],a=roofPose(d,r.now());
+ assert.equal(d.roof.hinge,0);
+ const end=roofPose(d,r.now()+7000);assert.ok(end.centerY<a.centerY);assert.ok(Number.isFinite(end.angle));
+ assert.deepEqual(end,roofPose(d,r.now()+20000),'a late observer sees the settled pose');
+});
+
+test('same revision sends no payload; occupied buildings do not heal',()=>{
+ const r=run();r.hit(0,.9,-3.75);const snap=r.sim.snapshot(-1).buildingDamage;
+ assert.equal(snap.entries.length,1);assert.deepEqual(r.sim.snapshot(snap.seq),{});
+ r.setOccupied(true);r.advance(7000);assert.equal(r.sim.prune(),false);
+ r.setOccupied(false);assert.equal(r.sim.prune(),true);assert.deepEqual(r.sim.snapshot(snap.seq).buildingDamage.entries,[]);
+});
