@@ -8,7 +8,7 @@ import {THERMAL_CLASS,setThermalFrame,vehicleThermalFrame} from './thermal.mjs';
 // Render-only presentation of server-owned decorative scenery.
 export function makeAmbientTraffic(scene,world,light=null){
  const loader=new GLTFLoader(),assets=[],tiles=new Map(),dummy=new THREE.Object3D(),tiltF=new THREE.Vector3(),tiltR=new THREE.Vector3(),tiltU=new THREE.Vector3(),tiltM=new THREE.Matrix4(),tiltQ=new THREE.Quaternion(),tiltY=new THREE.Vector3(0,1,0),matrix=new THREE.Matrix4(),color=new THREE.Color();
- let disposed=false,started=false,ready=false,visibleCount=0,lastSeconds=null,sequence=-1,lastSnapshotTime=null;
+ let disposed=false,started=false,ready=false,visibleCount=0,lastSeconds=null,sequence=-1,lastSnapshotTime=null,drawFrame=0;
  const cars=new Map();let loadingPaused=false,loadWaiters=[];
  const MAX_QUADS=TYRE_TRAIL.maxCars*2*Math.ceil(TYRE_TRAIL.keepS*20/TYRE_TRAIL.stepM),trailGeometry=new THREE.BufferGeometry();
  const trailData={position:new Float32Array(MAX_QUADS*12),birth:new Float32Array(MAX_QUADS*4),edge:new Float32Array(MAX_QUADS*4)};
@@ -29,6 +29,7 @@ export function makeAmbientTraffic(scene,world,light=null){
  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),mix=(a,b,t)=>a+(b-a)*t;
  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
  const near=1550,far=2250,triangleBudget=420000;
+ const bodyFollowRate=11,bodyMaxOffset=1.5,bodyMaxAngle=.24,bodyResetGap=.24;
  const resources=new Set(),materials=new Set(),textures=new Set();
  // Ordered screen-door fading avoids per-vehicle transparent material sorting.
  function fadeMaterial(m){
@@ -117,10 +118,27 @@ export function makeAmbientTraffic(scene,world,light=null){
   }
   for(const c of cars.values())if(!seen.has(c.id))c.retire=true;
  }
+ function smoothVisibleBody(c,frame,elapsed){
+  // Smooth the completed display transform, not server samples or trail poses.
+  // A short, capped correction absorbs packet-boundary stops and road LOD steps.
+  const body=c.visibleBody??={position:new THREE.Vector3(),rotation:new THREE.Quaternion(),frame:-1};
+  const target=dummy.position,rotation=dummy.quaternion;
+  if(body.frame!==frame-1||elapsed<0||elapsed>bodyResetGap||body.position.distanceToSquared(target)>25){
+   body.position.copy(target);body.rotation.copy(rotation);
+  }else{
+   const blend=1-Math.exp(-bodyFollowRate*elapsed);
+   body.position.lerp(target,blend);body.rotation.slerp(rotation,blend);
+   const distanceSq=body.position.distanceToSquared(target);
+   if(distanceSq>bodyMaxOffset**2)body.position.lerp(target,1-bodyMaxOffset/Math.sqrt(distanceSq));
+   const angle=body.rotation.angleTo(rotation);
+   if(angle>bodyMaxAngle)body.rotation.slerp(rotation,1-bodyMaxAngle/angle);
+  }
+  body.frame=frame;target.copy(body.position);rotation.copy(body.rotation);
+ }
  function update(camera,seconds){
   if(disposed||!ready||!assets.length)return;
-  const dt=lastSeconds===null?0:clamp(seconds-lastSeconds,0,.12);lastSeconds=seconds;
-  const now=performance.now(),candidates=[];
+  const elapsed=lastSeconds===null?0:seconds-lastSeconds,dt=clamp(elapsed,0,.12),frame=++drawFrame;lastSeconds=seconds;
+  const now=performance.now(),candidates=[],visibleLight=trailUniforms.thermalOn.value<=.5;
   for(const [id,c] of cars){
    const p=pose(c,now),range=Math.hypot(p.x-camera.position.x,p.z-camera.position.z),goal=c.retire?0:1-smooth((range-near)/(far-near));
    c.fade+=clamp(goal-c.fade,-dt*.8,dt*.8);
@@ -143,13 +161,15 @@ export function makeAmbientTraffic(scene,world,light=null){
    tiltF.set(fx*2*hl,(hFL+hFR-hBL-hBR)/2,fz*2*hl).normalize();tiltR.set(rx*2*hw,(hFR+hBR-hFL-hBL)/2,rz*2*hw).normalize();
    tiltU.crossVectors(tiltF,tiltR).normalize();tiltR.crossVectors(tiltU,tiltF).normalize();
    tiltM.makeBasis(tiltR,tiltU,tiltF);dummy.quaternion.setFromRotationMatrix(tiltM).multiply(tiltQ.setFromAxisAngle(tiltY,a.yaw));
-   dummy.position.set(p.x,(hFL+hFR+hBL+hBR)/4+.045,p.z);dummy.scale.setScalar(a.scale);dummy.updateMatrix();
+   dummy.position.set(p.x,(hFL+hFR+hBL+hBR)/4+.045,p.z);dummy.scale.setScalar(a.scale);
    a.fade.setX(i,c.fade);
    // Tyre track history (seconds on the trail clock).
    const tn=now/1000,last=c.trail?.[c.trail.length-1];c.trail??=[];c.kind=a.kind;
    if(!last||Math.hypot(p.x-last.x,p.z-last.z)>=TYRE_TRAIL.stepM)c.trail.push({x:p.x,y:dummy.position.y-.045,z:p.z,yaw:p.yaw,t:tn});
    while(c.trail.length&&tn-c.trail[0].t>TYRE_TRAIL.keepS)c.trail.shift();
    c.head={x:p.x,y:dummy.position.y-.045,z:p.z,yaw:p.yaw,t:tn};
+   if(visibleLight)smoothVisibleBody(c,frame,elapsed);
+   dummy.updateMatrix();
    for(const {mesh,local} of a.meshes)mesh.setMatrixAt(i,matrix.multiplyMatrices(dummy.matrix,local));
   }
   for(const a of assets){a.fade.needsUpdate=true;for(const {mesh} of a.meshes){mesh.count=a.count;mesh.visible=a.count>0;mesh.instanceMatrix.needsUpdate=true;}}
