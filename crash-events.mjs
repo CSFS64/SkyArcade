@@ -17,13 +17,25 @@ export function groundImpact(from,to,groundAt){
  return {x,y:Math.max(0,groundAt(x,z)),z};
 }
 
-export function makeCrashEvents({environment=null,blast=null,now=()=>Date.now()}={}){
+// Every RESTORE_MS the settlements are as they were: all damage is cleared (players see it go together).
+export const RESTORE_MS=60*60*1000;
+export function makeCrashEvents({environment=null,blast=null,restore=null,restoreMs=RESTORE_MS,now=()=>Date.now()}={}){
  const list=[];let seq=0;
  // Building damage outlives the explosions: the latest state of every damaged building, by sequence.
- const buildings=new Map();let damageSeq=0;
+ // damageEpoch counts the restorations: a client that sees it change puts every building back.
+ const buildings=new Map();let damageSeq=0,damageEpoch=0,restoredAt=now();
+ function restoreIfDue(t){
+  if(t-restoredAt<restoreMs)return;restoredAt=t;
+  if(!buildings.size)return;
+  buildings.clear();damageEpoch++;damageSeq++;
+  // explosions still on record no longer carry damage (a late joiner must not apply it again)
+  for(const ev of list)if(ev.damage){ev.damage=[];delete ev.env.impact;}
+  try{restore?.();}catch(e){console.warn('Restoring buildings:',e.message);}
+ }
  function prune(t){while(list.length&&(t-list[0].at>CRASH_TTL_MS||list.length>MAX))list.shift();}
  async function record({x,y,z,vx=0,vy=-30,vz=0,kind='terrain'}){
   if(![x,y,z,vx,vy,vz].every(Number.isFinite))return null;
+  restoreIfDue(now());
   let env=null;
   try{env=environment?await environment({x,y,z}):null;}catch(e){console.warn('Crash environment:',e.message);}
   const at=now();
@@ -54,9 +66,10 @@ export function makeCrashEvents({environment=null,blast=null,now=()=>Date.now()}
  // Damaged buildings changed after the client's damage sequence (their final states, for buildings the
  // client did not see fall).
  function damageSince(clientSeq=-1){
+  restoreIfDue(now());
   const known=Number.isSafeInteger(clientSeq)&&clientSeq<=damageSeq?clientSeq:-1;
   const out=[];for(const b of buildings.values())if(b.seq>known)out.push({bid:b.bid,asset:b.asset,state:b.state});
-  return {damageSeq,damage:out};
+  return {damageSeq,damageEpoch,damage:out};
  }
  return {record,since,damageSince,get size(){return list.length;}};
 }

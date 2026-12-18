@@ -53,8 +53,8 @@ let sessionEnding=false;
 let walkerAvatars=null; // residents on foot in the same world (first-person walk, --visit)
 let gpuProfiler=null;let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,peers=null,busy=false,netTimer=null,netEpoch=0;
 let flight={speed:0,power:.65,pitch:0,bank:0,heading:0};
-let crashFx=null,crashSeq=-1,damageSeq=-1,destruction=null; // shared crash explosions (crash-fx.mjs)
-function acceptCrashes(r){if(!crashFx||!r)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;if(destruction){destruction.crashes(r.crashes);destruction.snapshot(r.damage);}if(Number.isSafeInteger(r.damageSeq))damageSeq=r.damageSeq;}
+let crashFx=null,crashSeq=-1,damageSeq=-1,damageEpoch=-1,destruction=null; // shared crash explosions (crash-fx.mjs)
+function acceptCrashes(r){if(!crashFx||!r)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;if(destruction&&Number.isSafeInteger(r.damageEpoch)&&r.damageEpoch!==damageEpoch){if(damageEpoch>=0)destruction.reset();damageEpoch=r.damageEpoch;}if(destruction){destruction.crashes(r.crashes);destruction.snapshot(r.damage);}if(Number.isSafeInteger(r.damageSeq))damageSeq=r.damageSeq;}
 let worldClock=()=>Date.now(),clockMode='real';
 async function syncClock(){const start=performance.now();const r=await api('/api/clock',undefined,false);clockMode=r.mode||'real';worldClock=clockMode==='frozen'?()=>r.epochMs:clockFromSample(r.epochMs,start,performance.now(),Number.isFinite(r.rate)?r.rate:1);}
 let flightKind=null,leavingFlight=false;

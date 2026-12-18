@@ -279,7 +279,20 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   const D={bid,key,reg,S,st,data,breaking:new Set(),root:rootMatrix(reg),stand:[],attached:[],fixtures:[],fixed:null,ground:null,colliders:new Map(),structural:st.alive.some(a=>!a),dirty:true,busy:0,pools:new Map()};
   D.inv=D.root.clone().invert();D.rot=new THREE.Quaternion().setFromAxisAngle(UP,reg.angle);
   for(const L of data.parts)D.stand.push(standingMesh(L,L.material,D,{instanced:true,color:buildingPaint(reg,L.material,new THREE.Color())}));
-  for(const [k,L] of Object.entries(data.interior))D.stand.push(standingMesh(L,k==='core'?mats.core[S.material]:mats[k],D,{instanced:false}));
+  for(const [k,L] of Object.entries(data.interior)){const m=standingMesh(L,k==='core'?mats.core[S.material]:mats[k],D,{instanced:false});m.interior=true;D.stand.push(m);}
+  // fixtures: each hangs on the elements its bounds touch
+  for(const f of reg.fixtures||[]){const fa=reg.fixtureAsset?.(f.id);if(!fa)continue;
+   const lb=tmpBox.copy(fixtureBox(fa.asset)).applyMatrix4(fixtureMatrix(f,fa.asset)).applyMatrix4(D.inv),c=lb.getCenter(new THREE.Vector3()),h=lb.getSize(new THREE.Vector3()).multiplyScalar(.5),on=[];
+   for(const e of S.els)if(e.type!==TYPE.slab&&e.type!==TYPE.iwall&&Math.abs(e.c[0]-c.x)<e.h[0]+h.x+.25&&Math.abs(e.c[1]-c.y)<e.h[1]+h.y+.1&&Math.abs(e.c[2]-c.z)<e.h[2]+h.z+.25)on.push(e.id);
+   if(on.length)D.fixtures.push({f,fa,on,gone:HIDDEN_FIXTURES.has(bid+'#'+f.i)});}
+  D.standing=true;setHidden(bid,true);built.set(bid,D);
+  if(D.structural)attachLife(D);
+  return D;
+ }
+ // Street life fixed to it (murals, ladders, gas risers ...), taken out of the merged tile meshes into its own
+ // (building frame) layers: only once something of it has broken (until then it needs nothing of the kind).
+ function attachLife(D){
+  if(D.lifeAttached)return;D.lifeAttached=true;const S=D.S,reg=D.reg;D.lifeBackup=[];
   // street life fixed to it, taken out of the merged tile meshes into its own (building frame) layers
   const byMesh=new Map();for(const r of reg.attached||[]){if(!byMesh.has(r.mesh))byMesh.set(r.mesh,[]);byMesh.get(r.mesh).push(r);}
   for(const [mesh,ranges] of byMesh){
@@ -289,17 +302,20 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
     list.length/3,t=>[t*3,t*3+1,t*3+2],{strict:true,transform:w=>{p.set(w[0],w[1],w[2]).applyMatrix4(D.inv);n.set(w[3],w[4],w[5]).applyQuaternion(nq);w[0]=p.x;w[1]=p.y;w[2]=p.z;w[3]=n.x;w[4]=n.y;w[5]=n.z;}});
    let r=gen.next();while(!r.done)r=gen.next();
    D.attached.push(standingMesh(r.value,mesh.material,D,{instanced:false}));
-   const P=g.attributes.position;for(const q of ranges){for(let i=q.start;i<q.start+q.count;i++)P.setXYZ(i,0,-1e4,0);P.addUpdateRange(q.start*3,q.count*3);}P.needsUpdate=true;
+   const P=g.attributes.position;for(const q of ranges){D.lifeBackup.push({P,start:q.start,data:P.array.slice(q.start*3,(q.start+q.count)*3)});for(let i=q.start;i<q.start+q.count;i++)P.setXYZ(i,0,-1e4,0);P.addUpdateRange(q.start*3,q.count*3);}P.needsUpdate=true;
   }
-  // fixtures: each hangs on the elements its bounds touch
-  for(const f of reg.fixtures||[]){const fa=reg.fixtureAsset?.(f.id);if(!fa)continue;
-   const lb=tmpBox.copy(fixtureBox(fa.asset)).applyMatrix4(fixtureMatrix(f,fa.asset)).applyMatrix4(D.inv),c=lb.getCenter(new THREE.Vector3()),h=lb.getSize(new THREE.Vector3()).multiplyScalar(.5),on=[];
-   for(const e of S.els)if(e.type!==TYPE.slab&&e.type!==TYPE.iwall&&Math.abs(e.c[0]-c.x)<e.h[0]+h.x+.25&&Math.abs(e.c[1]-c.y)<e.h[1]+h.y+.1&&Math.abs(e.c[2]-c.z)<e.h[2]+h.z+.25)on.push(e.id);
-   if(on.length)D.fixtures.push({f,fa,on,gone:HIDDEN_FIXTURES.has(bid+'#'+f.i)});}
-  setHidden(bid,true);built.set(bid,D);
-  return D;
  }
- function dispose(D){for(const s of [...D.stand,...D.attached])scene.remove(s.mesh);
+ // A building with something broken stays in its own meshes at any distance; with only its glass broken it is
+ // drawn as one of the plain instances again when far.
+ function makeStructural(D){D.structural=true;attachLife(D);if(!D.standing)setStanding(D,true);}
+ function setStanding(D,on){
+  if(D.standing===on)return;D.standing=on;
+  for(const s of [...D.stand,...D.attached]){if(on)scene.add(s.mesh);else scene.remove(s.mesh);}
+  setHidden(D.bid,on);if(on)D.dirty=true;
+ }
+
+ function dispose(D,restore=false){for(const s of [...D.stand,...D.attached])scene.remove(s.mesh);
+  if(restore){for(const b of D.lifeBackup||[]){b.P.array.set(b.data,b.start*3);b.P.addUpdateRange(b.start*3,b.data.length);b.P.needsUpdate=true;}setHidden(D.bid,false);}
   for(const c of D.colliders.values())boxOf.delete(c.col.handle);
   if(phys){if(D.fixed)phys.removeRigidBody(D.fixed);if(D.ground)phys.removeCollider(D.ground,false);}
   D.colliders.clear();D.fixed=D.ground=null;built.delete(D.bid);}
@@ -341,7 +357,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
  function pool(D,src,layout){
   const key=src.pool+'|'+layout.map(l=>l.name+l.size).join(',');let p=D.pools.get(key);if(p)return p;
   const g=new THREE.BufferGeometry(),cap=2048;
-  p={layout,cap,used:0,free:[],g,lo:Infinity,hi:-1,arrays:{}};
+  p={layout,cap,used:0,live:0,free:[],g,lo:Infinity,hi:-1,arrays:{}};
   for(const l of layout){p.arrays[l.name]=new Float32Array(cap*l.size);const a=new THREE.BufferAttribute(p.arrays[l.name],l.size);a.setUsage(THREE.DynamicDrawUsage);g.setAttribute(l.name,a);}
   g.setDrawRange(0,0);
   let mesh;if(src.kind==='plain')mesh=new THREE.Mesh(g,src.material);else{mesh=new THREE.InstancedMesh(g,src.material,1);mesh.setMatrixAt(0,new THREE.Matrix4());if(src.color)mesh.setColorAt(0,src.color);}
@@ -349,13 +365,15 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   D.pools.set(key,p);pools.push(p);return p;
  }
  function alloc(p,n){
+  p.live++;
   const i=p.free.findIndex(f=>f[1]>=n);if(i>=0){const f=p.free[i],off=f[0];if(f[1]===n)p.free.splice(i,1);else{f[0]+=n;f[1]-=n;}return off;}
   if(p.used+n>p.cap){let cap=p.cap;while(p.used+n>cap)cap*=2;
    for(const l of p.layout){const a=new Float32Array(cap*l.size);a.set(p.arrays[l.name]);p.arrays[l.name]=a;const b=new THREE.BufferAttribute(a,l.size);b.setUsage(THREE.DynamicDrawUsage);p.g.setAttribute(l.name,b);}
    p.cap=cap;p.lo=0;p.hi=p.used;}
   const off=p.used;p.used+=n;p.g.setDrawRange(0,p.used);return off;
  }
- function release(p,off,n){const P=p.arrays.position;for(let i=off;i<off+n;i++){P[i*3]=0;P[i*3+1]=-1e4;P[i*3+2]=0;}mark(p,off,n);p.free.push([off,n]);}
+ function release(p,off,n){const P=p.arrays.position;for(let i=off;i<off+n;i++){P[i*3]=0;P[i*3+1]=-1e4;P[i*3+2]=0;}mark(p,off,n);p.free.push([off,n]);
+  if(--p.live<=0){p.live=0;p.used=0;p.free.length=0;p.g.setDrawRange(0,0);}}
  function mark(p,off,n){if(off<p.lo)p.lo=off;if(off+n>p.hi)p.hi=off+n;}
  function flush(){for(const p of pools){if(p.hi<0)continue;
   for(const l of p.layout){const a=p.g.attributes[l.name];a.clearUpdateRanges();a.addUpdateRange(p.lo*l.size,(p.hi-p.lo)*l.size);a.needsUpdate=true;}p.lo=Infinity;p.hi=-1;}}
@@ -578,7 +596,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
  function applyFinal(D,packed){
   if(D.packed===packed)return;
   const next=unpackState(D.S,packed);
-  for(const e of D.S.els){if(!next.glass[e.id])D.st.glass[e.id]=0;if(D.st.alive[e.id]&&!next.alive[e.id]&&!D.breaking.has(e.id)){leave(D,e);D.structural=true;}}
+  for(const e of D.S.els){if(!next.glass[e.id])D.st.glass[e.id]=0;if(D.st.alive[e.id]&&!next.alive[e.id]&&!D.breaking.has(e.id)){makeStructural(D);leave(D,e);}}
   D.packed=packed;D.dirty=true;D.version=(D.version||0)+1;
  }
  // ---------------------------------------------------------------- damage records
@@ -600,7 +618,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
    for(const d of ev.damage){
     const last=Math.max(.3,...d.stages.map(s=>s[0]))+2,structural=d.failed.length>0||d.stages.length>0;
     withBuilding(d.bid,d.asset,D=>{
-     if(structural)D.structural=true;
+     if(structural)makeStructural(D);
      if(performance.now()-start>last*1000){applyFinal(D,d.state);return;}
      const c=Math.cos(D.reg.angle),s=Math.sin(D.reg.angle),dx=(ev.x-D.reg.x)/D.reg.scale,dz=(ev.z-D.reg.z)/D.reg.scale;
      const blast={x:c*dx-s*dz,y:(ev.y+.8-D.reg.y)/D.reg.scale,z:s*dx+c*dz,W};
@@ -619,7 +637,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
  function snapshot(list){for(const d of list||[])withBuilding(d.bid,d.asset,D=>{if(!D.busy)applyFinal(D,d.state);});}
 
  // ---------------------------------------------------------------- per frame
- let acc=0,last=performance.now(),cam=null,lastIdle=0;const lap=(k,t)=>{const n=performance.now();stats[k]=(stats[k]||0)+n-t;return n;};
+ let acc=0,last=performance.now(),cam=null,lastIdle=0,lastLod=0,lastCam=null,speed=0;const lap=(k,t)=>{const n=performance.now();stats[k]=(stats[k]||0)+n-t;return n;};
  const shardM=new THREE.Matrix4(),shardS=new THREE.Vector3();let shardsMoved=false,shardsDirty=false,chipsMoved=false;
  const tmpC=new THREE.Color();
  function update(now=performance.now(),camera=null){
@@ -627,7 +645,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   const t0=performance.now();
   // buildings whose tile was not loaded; buildings whose tile was reloaded (or dropped)
   if(waiting.size)for(const [bid,key] of [...waiting])if(buildings.get(bid)){waiting.delete(bid);const list=pendingBuild.get(bid)||[];pendingBuild.delete(bid);for(const f of list)withBuilding(bid,key,f,true);}
-  for(const D of [...built.values()]){const reg=buildings.get(D.bid);if(reg===D.reg)continue;dispose(D);withBuilding(D.bid,D.key,N=>{N.structural=N.structural||D.structural;});}
+  for(const D of [...built.values()]){const reg=buildings.get(D.bid);if(reg===D.reg)continue;dispose(D);withBuilding(D.bid,D.key,N=>{if(D.structural)makeStructural(N);});}
   for(const k in stats)stats[k]=0;let tl=performance.now();
   queue.sort((a,b)=>a.time-b.time);
   while(queue.length&&queue[0].time<=now)queue.shift().fn();
@@ -639,13 +657,20 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   for(const D of built.values())if(D.dirty){D.dirty=false;refresh(D);}
   tl=lap('refresh',tl);
   // idle: prepare the building types round the camera before anything happens to them
-  if(!tasks.length&&!work.length&&cam&&now-lastIdle>300){lastIdle=now;let best=null,bd=200*200;
+  // distance: buildings with only glass broken go back to their instances when far; far damaged ones drop
+  // their shadows and their insides (unseen from there)
+  if(cam&&now-lastLod>300){lastLod=now;
+   for(const D of built.values()){const d=Math.hypot(D.reg.x-cam.x,D.reg.y-cam.y,D.reg.z-cam.z);
+    if(!D.structural&&!D.busy)setStanding(D,d<(D.standing?160:120));
+    if(D.standing)for(const s of D.stand){s.mesh.castShadow=d<250;if(s.interior)s.mesh.visible=d<300;}}}
+  if(cam){if(lastCam){const v=Math.hypot(cam.x-lastCam.x,cam.y-lastCam.y,cam.z-lastCam.z)/Math.max(dt,1e-3);speed=speed*.9+v*.1;}lastCam=cam.clone?cam.clone():{...cam};}
+  if(!tasks.length&&!work.length&&cam&&speed<20&&now-lastIdle>300){lastIdle=now;let best=null,bd=200*200;
    for(const reg of buildings.values()){const k=keyOf(reg);if(!k)continue;const d=(reg.x-cam.x)**2+(reg.z-cam.z)**2;if(d>=bd||assets.has(signature(reg,k).key))continue;bd=d;best=[reg,k];}
    if(best)assetFor(best[0],best[1],()=>{});}
   else if(tasks.length&&!work.length)runTasks(Math.max(performance.now(),t0+IDLE_MS));
   tl=lap('idle',tl);
   // physics
-  if(phys){acc+=dt;let n=0;
+  if(phys&&bodies>0){acc+=dt;let n=0;
    while(acc>=STEP&&n<2){phys.step(events,hooks);events.clear();acc-=STEP;n++;
     for(const p of [...live]){if(!p.body)continue;p.age+=STEP;const v=p.body.linvel(),sp=Math.hypot(v.x,v.y,v.z);
      if(p.kind==='whole'&&p.age>.15&&p.speed-sp>4.5){shatter(p);continue;}
@@ -654,7 +679,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
      if(t.y<g-hs){p.body.setTranslation({x:t.x,y:g+hs,z:t.z},false);p.pos[0]=t.x;p.pos[1]=g+hs;p.pos[2]=t.z;p.body.setLinvel({x:0,y:0,z:0},false);settle(p);continue;}
      p.speed=sp;p.slow=sp<.2?p.slow+STEP:0;
      if(p.body.isSleeping()||p.slow>.5||p.age>10){if(p.kind==='whole')shatter(p);else settle(p);}}}
-   if(n===2)acc=0;}
+   if(n===2)acc=0;}else acc=0;
   tl=lap('physics',tl);
   // move what moves
   for(const p of [...live]){if(p.rest){live.delete(p);continue;}
@@ -702,6 +727,14 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   if(anyChip){chips.instanceMatrix.needsUpdate=true;chips.instanceColor.needsUpdate=true;}
   lap('shards',tl);
  }
- return {crashes,snapshot,update,get count(){return built.size;},
+ // Everything back as it was (the server's hourly restoration).
+ function reset(){
+  for(const D of [...built.values()])dispose(D,true);
+  for(const p of [...pieces])removePiece(p);
+  for(const p of pools){scene.remove(p.mesh);p.g.dispose();}pools.length=0;
+  HIDDEN_FIXTURES.clear();for(const reg of buildings.values())reg.refreshFixtures?.();
+  states.clear();queue.length=0;work.length=0;ready.length=0;pendingBuild.clear();waiting.clear();shardList.length=0;chipList.length=0;chipsMoved=shardsMoved=true;
+ }
+ return {crashes,snapshot,update,reset,get count(){return built.size;},
   stats,debug:()=>({whole:pieces.filter(p=>p.kind==='whole').length,buildings:built.size,pieces:pieces.length,moving:live.size,bodies,resting:resting.size,chips:chipList.length,shards:shardList.length,tasks:tasks.length,work:work.length,assets:[...assets.values()].filter(a=>a.job.done).length,physics:!!phys})};
 }

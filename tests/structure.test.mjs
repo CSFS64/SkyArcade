@@ -159,3 +159,17 @@ test('a running explosion takes the new shape of a building that breaks after it
  const p={x:0,y:9,z:-6};assert.equal(pushOut(st.env,p,.3),null);
  assert.equal(replaceBuilding(st,'9,9,9',[]),false,'far buildings do not matter');
 });
+
+test('every building is restored on the hour, and players are told to put them back',async()=>{
+ let t=0,restored=0;
+ const ce=makeCrashEvents({environment:async()=>({boxes:[],trees:[],ground:'paved'}),restore:()=>restored++,restoreMs:3600e3,now:()=>t,
+  blast:async()=>[{bid:'1,2,0',asset:'sk-sa-panel9',glass:[1],failed:[[3,2]],stages:[],state:'AA'}]});
+ const ev=await ce.record({x:0,y:5,z:0,vx:0,vy:-30,vz:0,kind:'building'});
+ const before=ce.damageSince(-1);assert.equal(before.damage.length,1);assert.equal(before.damageEpoch,0);
+ t=3599e3;assert.equal(ce.damageSince(before.damageSeq).damageEpoch,0,'not yet');
+ t=3600e3;const after=ce.damageSince(before.damageSeq);
+ assert.equal(after.damageEpoch,1);assert.equal(after.damage.length,0);assert.equal(ce.damageSince(-1).damage.length,0);
+ assert.equal(restored,1);assert.deepEqual(ev.damage,[],'records on file no longer carry the damage');
+ // an hour with nothing broken: nothing to restore, nothing to tell
+ t=7300e3;assert.equal(ce.damageSince(-1).damageEpoch,1);assert.equal(restored,1);
+});

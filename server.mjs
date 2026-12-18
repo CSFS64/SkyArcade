@@ -142,7 +142,7 @@ console.log('Spawn mode: '+spawnMode);
 if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').run(devSpawn.x,devSpawn.y,devSpawn.z);console.log(`Test spawn: ${devSpawn.label} -> x=${devSpawn.x.toFixed(0)} z=${devSpawn.z.toFixed(0)}`);}
 const currentWeather=createWeather(randomBytes(4).readUInt32LE());
 const contacts=world.generator==='fictional-rolling-v1'?contactWorker(world):null;
-const crashes=makeCrashEvents({environment:contacts?p=>contacts.environment(p):null,blast:contacts?(p,W)=>contacts.blast(p,W):null});
+const crashes=makeCrashEvents({environment:contacts?p=>contacts.environment(p):null,blast:contacts?(p,W)=>contacts.blast(p,W):null,restore:contacts?()=>contacts.restore():null});
 const crashState=(seq,dseq)=>({...crashes.since(seq),...crashes.damageSince(dseq)});
 const ambient=makeSharedAmbient(world,VEHICLE_ART.filter(a=>existsSync(resolve(root,'public/assets/models/vehicles',a.id+'.glb'))).map(a=>a.id));
 const playerById=db.prepare('SELECT * FROM players WHERE id=?');

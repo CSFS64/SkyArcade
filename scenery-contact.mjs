@@ -209,6 +209,8 @@ export async function makeSceneryContact(world){
  // A blast (charge W kg TNT-equivalent at p): damage every building in reach. Returns what changed, per
  // building: broken glass, elements broken by the blast (with how far over their strength), the collapse
  // that follows in stages, and the packed state.
+ // Every building as it was (the hourly restoration).
+ contact.restore=()=>damaged.clear();
  contact.blast=(p,W)=>{
   const s=world.tileSize,reach=Math.cbrt(W)*24,out=[];
   for(let x=Math.floor((p.x-reach)/s);x<=Math.floor((p.x+reach)/s);x++)for(let z=Math.floor((p.z-reach)/s);z<=Math.floor((p.z+reach)/s);z++){

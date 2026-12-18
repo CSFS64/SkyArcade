@@ -21,8 +21,11 @@ const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34,MAX_PAR
 const HANDOVER=[2.4,6.5];
 // Keep a thin skin of billowing detail on close plumes while the coarser
 // volume takes over. Both passes use complementary weights, also in LWIR.
-function blastShare(p,near){
+// How much of a parcel is drawn as billboards (the rest goes into the explosion's volume). An explosion that
+// has no volume this frame draws all of its smoke as billboards.
+function blastShare(p,near,vol=true){
  if(!CAP_KINDS.has(p.k))return 0;
+ if(!vol)return 1;
  const volume=smoothstep(HANDOVER[0],HANDOVER[1],p.age);
  return 1-volume+volume*near*.22*(1-smoothstep(5,13,p.age));
 }
@@ -742,13 +745,15 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  }
  const order=[],puffCentre=new THREE.Vector3();
  function updateBlast(live,cam){
-  order.length=0;const lightList=[],sun=light.direction.value;
+  order.length=0;const lightList=[],sun=light.direction.value,quota=Math.max(300,Math.floor(MAX_PARTS/Math.max(1,live.length)));
   for(const {ev,dist} of live){const st=ev.st;lightList.push({d:dist,v:st.light});
    const parts=st.parts.filter(p=>p.k!==KIND.FLAME&&!(p.born>st.t)&&p.age<p.life);
    for(const p of parts)p._t=st.t;
-   const share=parts.filter(p=>blastShare(p,st.nearDetail)>.002);if(!share.length)continue;
+   const share=parts.filter(p=>blastShare(p,st.nearDetail,st.vol)>.002);if(!share.length)continue;
    shading(parts,sun);
-   for(const p of share){if(order.length>=MAX_PARTS)break;p._st=st;order.push(p);}
+   // every explosion gets its share of the billboards (a near one cannot use them all up)
+   const step=Math.max(1,Math.ceil(share.length/quota));
+   for(let i=0;i<share.length;i+=step){if(order.length>=MAX_PARTS)break;const p=share[i];p._st=st;order.push(p);}
   }
   lightList.sort((a,b)=>b.v.i/(1+b.d*.01)-a.v.i/(1+a.d*.01));
   for(let i=0;i<MAX_LIGHTS;i++){const l=lightList[i]?.v;if(l)lights[i].set(l.x,l.y,l.z,l.i);else lights[i].set(0,0,0,0);}
@@ -758,7 +763,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   for(const p of order){
    if(p._depth<-p.size)continue;
    const st=p._st,q=atAge(p,st),fade=(1-smoothstep(q.life*.55,q.life,q.age))*Math.min(1,q.age/.15+.15);
-   const dens=q.dens*fade*blastShare(q,st.nearDetail);if(dens<.01)continue;
+   const dens=q.dens*fade*blastShare(q,st.nearDetail,st.vol!==false);if(dens<.01)continue;
    const c=p.cur||p.alb;
    // Flipbook frame: boils quickly while young and hot, then slowly; a random start and mirror per puff.
    const centre=st.renderCap;
@@ -795,7 +800,8 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const thermal=thermalOn.value>.5;
   frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   let nf=0,ns=0,budget=18;shakeAmp=0;const cam=camera.position,live=[];
-  for(const [id,ev] of events){
+  // The newest explosions catch up first: a late joiner must not wait while old, thin smoke is replayed.
+  for(const [id,ev] of [...events].sort((a,b)=>b[1].start-a[1].start)){
    const age=(nowMs-ev.start)/1000,st=ev.st;
    if(age>LIFETIME_S+20||st.done){dispose(ev);events.delete(id);continue;}
    // Catch up within a step budget per frame; show it only once caught up (a late joiner sees it as it is now).
@@ -824,8 +830,13 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   }
   // Volumes for the nearest explosions (blast cloud, and the smoke of its fires).
   live.sort((a,b)=>a.dist-b.dist);
+  // The ray-marched volumes (costly) go to the explosions that matter most: young, dense and near, not just the
+  // nearest (old thin smoke near the camera would take them all). The others draw their smoke as billboards.
+  const score=l=>Math.exp(-l.ev.st.t/90)/(1+l.dist/500);
+  const chosen=new Set(live.filter(l=>l.dist<3000&&l.ev.st.parts.length).sort((a,b)=>score(b)-score(a)).slice(0,MAX_VOL_EXPLOSIONS).map(l=>l.ev));
+  for(const l of live)l.ev.st.vol=chosen.has(l.ev);
   updateBlast(live,cam);
-  const want=[];for(const {ev} of live.slice(0,MAX_VOL_EXPLOSIONS))for(let g=0;g<2;g++)want.push({ev,g});
+  const want=[];for(const {ev} of live)if(chosen.has(ev))for(let g=0;g<2;g++)want.push({ev,g});
   while(volumes.length<want.length)volumes.push(makeVolume());
   volumes.forEach(v=>{v.mesh.visible=false;});
   want.forEach(({ev,g},i)=>{
@@ -876,6 +887,6 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  // Dust from damaged buildings (destruction.mjs) joins the cloud of the explosion that caused it.
  function dust(id,points){const st=events.get(id)?.st;if(!st)return false;for(const q of points)addDust(st,q.x,q.y,q.z,q);return true;}
  return {sync,setWind,update,dust,get shake(){return shakeAmp;},get count(){return events.size;},
-  building,debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface,ready:e.ready}))};
+  building,debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface,ready:e.ready,vol:e.st.vol}))};
 }
 const smoothstep=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};

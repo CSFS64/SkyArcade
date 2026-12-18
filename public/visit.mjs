@@ -19,8 +19,8 @@ import {marketArrival,settlementArrival,chooseSettlement,walkGround,blocksReside
 const $=id=>document.getElementById(id),canvas=$('visitView'),keys=new Set();
 let renderer,scene,camera,lighting,output,scenery,world,site,player,clock=()=>Date.now(),revision;
 let walkGrass=null,walkSky=null,aircraft=null,walkers=null,mySpeed=0,lastPos=null;
-let crashFx=null,crashSeq=-1,damageSeq=-1,destruction=null,boomBusy=false; // shared crash explosions; B sets one off where you look
-function acceptCrashes(p){if(!crashFx||!p)return;if(p.weather)crashFx.setWind(p.weather);if(Array.isArray(p.crashes))crashFx.sync(p.crashes);if(Number.isSafeInteger(p.crashSeq))crashSeq=p.crashSeq;if(destruction){destruction.crashes(p.crashes);destruction.snapshot(p.damage);}if(Number.isSafeInteger(p.damageSeq))damageSeq=p.damageSeq;}
+let crashFx=null,crashSeq=-1,damageSeq=-1,damageEpoch=-1,destruction=null,boomBusy=false; // shared crash explosions; B sets one off where you look
+function acceptCrashes(p){if(!crashFx||!p)return;if(p.weather)crashFx.setWind(p.weather);if(Array.isArray(p.crashes))crashFx.sync(p.crashes);if(Number.isSafeInteger(p.crashSeq))crashSeq=p.crashSeq;if(destruction&&Number.isSafeInteger(p.damageEpoch)&&p.damageEpoch!==damageEpoch){if(damageEpoch>=0)destruction.reset();damageEpoch=p.damageEpoch;}if(destruction){destruction.crashes(p.crashes);destruction.snapshot(p.damage);}if(Number.isSafeInteger(p.damageSeq))damageSeq=p.damageSeq;}
 // Native resolution; dynamic resolution (60–100%) keeps the frame rate, TAA hides the scaling.
 let renderScale=1,frameAvg=1/60,lastScaleCheck=0;
 const detail=$('detail');
