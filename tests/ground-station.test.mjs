@@ -52,3 +52,33 @@ test('ground station serves every transitive map and worker module',async()=>{
   assert.equal((await fetch(origin+'/api/civilian/step')).status,404);
  }finally{await new Promise(resolve=>ground.server.close(resolve));}
 });
+
+test('versioned static graph loads without caching dynamic responses',async()=>{
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const ground=makeGroundStation({root,world,port:0,host:'127.0.0.1',readFlight:()=>({})});
+ try{
+  ground.server.listen(0,'127.0.0.1');await once(ground.server,'listening');
+  const origin='http://127.0.0.1:'+ground.server.address().port;
+  const page=await fetch(origin+'/');
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  const html=await page.text(),prefix=/\/_ground\/[a-f0-9]{24}/.exec(html)?.[0];
+  assert.ok(prefix);assert.ok(html.includes(prefix+'/ground-station-client.mjs'));assert.ok(html.includes(prefix+'/ground-station.css'));
+  const pending=[prefix+'/ground-station-client.mjs',prefix+'/ground-map-worker.mjs'],seen=new Set();
+  while(pending.length){
+   const path=pending.pop();if(seen.has(path))continue;seen.add(path);
+   assert.ok(path.startsWith(prefix+'/'),path);
+   const r=await fetch(origin+path);
+   assert.equal(r.status,200,path);assert.match(r.headers.get('cache-control'),/immutable/);
+   const code=await r.text();
+   for(const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|new Worker\(new URL\()\s*['"]([^'"]+)['"]/g)){
+    if(m[1].startsWith('.')||m[1].startsWith('/'))pending.push(new URL(m[1],origin+path).pathname);
+   }
+  }
+  assert.ok(seen.has(prefix+'/assets/landscape-art.js'));assert.ok(seen.has(prefix+'/ground-map-worker.mjs'));
+  const css=await fetch(origin+prefix+'/ground-station.css',{method:'HEAD'});
+  assert.equal(css.status,200);assert.ok(Number(css.headers.get('content-length'))>0);assert.equal(await css.text(),'');
+  const unknown=await fetch(origin+prefix+'/server.mjs');assert.equal(unknown.status,404);
+  const api=await fetch(origin+'/api/telemetry');assert.equal(api.status,401);assert.equal(api.headers.get('cache-control'),'no-store');
+ }finally{ground.server.closeAllConnections();await new Promise(resolve=>ground.server.close(resolve));}
+});

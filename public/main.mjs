@@ -132,25 +132,49 @@ async function api(path,body,auth=true){
  if(credential&&response.status===401&&['session_replaced','session_invalid'].includes(error.code))missionUI.invalidateSession(error.code,credential);
  throw error;
 }
+let groundWindow=null,groundAddress=null,groundCredential=null,groundOpening=false;
 async function openGroundStation(){
  const feedback=text=>{
   const id=$('teamSpawn').hidden?'message':'teamMapStatus';
   if(id==='teamMapStatus')$(id).dataset.error='true';
   writeText(id,text);
  };
- const win=window.open('about:blank','_blank');if(!win){feedback('请允许浏览器打开新窗口');return;}
- win.opener=null;
+ const reuse=!!groundWindow&&!groundWindow.closed;
+ const win=reuse?groundWindow:window.open('about:blank','_blank');
+ if(!win){feedback('请允许浏览器打开新窗口');return;}
+ win.focus();
+ if(reuse&&groundOpening)return;
+ if(!reuse){groundWindow=win;groundAddress=null;groundCredential=null;win.opener=null;}
+ const credential=token;
+ groundOpening=true;
  try{
-  const r=await api('/api/ground-station/info',undefined,false);
-  if(!r.enabled)throw Error('地面站端口未启用');
-  const url=r.publicUrl?new URL(r.publicUrl):new URL(location.origin);if(!r.publicUrl){url.port=String(r.port);url.pathname='/';}
-  if(!['http:','https:'].includes(url.protocol))throw Error('地面站地址无效');
-  // Pin a game-opened companion to this player, even when guest and host
-  // share a browser's automatic ground-station cookie.
-  const pair=token?await api('/api/ground-station/pair',{}):null;
-  if(pair?.code)url.searchParams.set('session','pair');
-  url.hash=pair?.code?'pair='+encodeURIComponent(pair.code):'';win.location.replace(url.href);
- }catch(e){win.close();if(!sessionEnding)feedback('地面站打开失败：'+e.message);}
+  // The read-only pairing code is refreshed independently of the static map shell.
+  const [info,pair]=await Promise.all([groundAddress?null:api('/api/ground-station/info',undefined,false),
+   credential?api('/api/ground-station/pair',{}):null]);
+  if(win.closed||win!==groundWindow||credential!==token)return;
+  if(info){
+   if(!info.enabled)throw Error('地面站端口未启用');
+   const url=info.publicUrl?new URL(info.publicUrl):new URL(location.origin);
+   if(!info.publicUrl){url.port=String(info.port);url.pathname='/';}
+   if(!['http:','https:'].includes(url.protocol))throw Error('地面站地址无效');
+   groundAddress=url.href;
+  }
+  const url=new URL(groundAddress);
+  if(reuse)try{
+   const current=new URL(win.location.href);
+   if(current.origin===url.origin&&current.pathname===url.pathname){
+    const failed=win.document.documentElement.dataset.groundLoadFailed==='true';
+    if(!credential&&!groundCredential&&!failed)return;
+    const retry=failed?String(Date.now()):current.searchParams.get('mapRetry');
+    if(retry)url.searchParams.set('mapRetry',retry);
+   }
+  }catch{} // A companion on another authorized origin cannot be inspected.
+  if(pair?.code)url.searchParams.set('session','pair');else url.searchParams.delete('session');
+  // A same-path hash update reaches the existing companion without reloading its map.
+  url.hash=pair?.code?'pair='+encodeURIComponent(pair.code):'';
+  win.location.replace(url.href);groundCredential=credential;
+ }catch(e){if(!reuse){win.close();groundAddress=null;}if(!sessionEnding)feedback('地面站打开失败：'+e.message);}
+ finally{if(win===groundWindow)groundOpening=false;}
 }
 $('openGroundStation').onclick=openGroundStation;
 $('teamOpenGround').onclick=e=>{e.preventDefault();void openGroundStation();};

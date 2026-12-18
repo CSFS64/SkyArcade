@@ -128,7 +128,7 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
  const titles={home:'多人联机',join:'加入队伍',member:'我的队伍'};
  const groups={home:'teamChoices',join:'teamJoinForm',member:'teamRoster'};
  let team=null,view='home',planning=false,known=false,readError='',writing=false,reading=false,epoch=0;
- let mapReady=false,hideMapTimer=null,rosterNote='',rosterError=false,rosterStale=false,noteTimer,mapTimer;
+ let mapReady=false,mapFailed=false,mapActive=null,hideMapTimer=null,rosterNote='',rosterError=false,rosterStale=false,noteTimer,mapTimer;
  const set=(id,text)=>{const el=$(id);if(el.textContent!==text)el.textContent=text;};
  const defaultRosterHint=()=>team&&team.count===team.limit?'队伍已满。':'把邀请码发给队友，就能加入这个队伍。';
  const coordinateText=()=>team?.spawn?'X '+Math.round(team.spawn.x)+' / Z '+Math.round(team.spawn.z):'';
@@ -151,27 +151,32 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
   if(!roster){
    clearTimeout(hideMapTimer);hideMapTimer=null;
    pane.hidden=true;pane.inert=true;pane.setAttribute('aria-hidden','true');pane.classList.remove('is-planning');delete overlay.dataset.teamView;
-   if(map.hasAttribute('src'))map.removeAttribute('src');
-   mapReady=false;return;
+   syncMapActivity(false);return;
   }
   overlay.dataset.teamView='roster';
   pane.inert=!open;pane.setAttribute('aria-hidden',String(!open));
   if(open){
    clearTimeout(hideMapTimer);hideMapTimer=null;
+   const paneWasClosed=!pane.classList.contains('is-planning');
    if(pane.hidden){pane.hidden=false;void pane.offsetWidth;}
    pane.classList.add('is-planning');
-   if(!map.hasAttribute('src'))map.src='/team-map/';
+   if(!map.hasAttribute('src')||mapFailed&&paneWasClosed){mapReady=false;mapFailed=false;mapActive=null;map.src='/team-map/';}
   }else if(pane.classList.contains('is-planning')){
    pane.classList.remove('is-planning');
    if(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)pane.hidden=true;
    else hideMapTimer=setTimeout(()=>{hideMapTimer=null;pane.hidden=true;},300);
   }else if(hideMapTimer===null)pane.hidden=true;
-  if(!mapReady)return;
-  const markers=(team.members??[]).flatMap(m=>{
+  syncMapActivity(open);
+ }
+ function syncMapActivity(open){
+  if(!mapReady||!open&&mapActive===false)return;
+  mapActive=open;
+  // Keep the same document and map tiles. Never leave old team markers in a hidden map.
+  const markers=open?(team.members??[]).flatMap(m=>{
    const p=m.current??m.planned;
    return p?[{id:m.id,x:p.x,z:p.z,self:m.self,host:m.host,name:m.name,live:!!m.current}]:[];
-  });
-  map.contentWindow?.postMessage({type:'sky-team-map:state',
+  }):[];
+  map.contentWindow?.postMessage({type:'sky-team-map:state',active:open,
    enabled:open&&!writing&&!inFlight()&&team.mode==='manual',canWatch:open&&!inFlight(),markers},location.origin);
  }
  function render(){
@@ -300,10 +305,11 @@ export function makeTeamMenu({api,getToken,prepare,showPage,inFlight,canLaunch,s
   }catch(e){writing=false;render();mapNotice(errorText(e),true);}
  }
  addEventListener('message',e=>{
-  if(e.origin!==location.origin||e.source!==map.contentWindow||!hasMap())return;
+  if(e.origin!==location.origin||e.source!==map.contentWindow)return;
   const d=e.data;
-  if(d?.type==='sky-team-map:ready'){mapReady=true;syncMap();return;}
-  if(!planning)return;
+  if(d?.type==='sky-team-map:ready'){mapReady=true;mapActive=null;syncMap();return;}
+  if(d?.type==='sky-team-map:load-error'){mapReady=false;mapFailed=true;return;}
+  if(!hasMap()||!planning)return;
   if(d?.type==='sky-team-map:back')back();
   else if(d?.type==='sky-team-map:outside')mapNotice('请在地图范围内选择起飞点。',true);
   else if(d?.type==='sky-team-map:watch'&&!writing&&!inFlight()&&team.members.some(m=>m.id===d.pilot&&!m.self&&m.current))startWatch(d.pilot);

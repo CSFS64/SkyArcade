@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 // Independent, read-only companion grants. No access to flight control routes.
@@ -42,7 +42,34 @@ export function groundGrants(){
 }
 export const groundMapAssets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
 
-export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readMissionPresentation=()=>null,readSites=()=>[],requestWatch=()=>false}){
+
+// Only the closed static dependency graph is immutable. The document and authenticated
+// telemetry/pairing endpoints must still be fetched from their respective live origins.
+export function groundMapBundle(root,clientDist=null){
+ const file=(name)=>resolve(root,'public',name);
+ const resources=new Map(),version=createHash('sha256');
+ for(const [path,[name,type]] of groundMapAssets){
+  if(path==='/')continue;
+  const key='public/'+name,source=clientDist?.[key];
+  const data=typeof source==='string'?Buffer.from(source):readFileSync(file(name));
+  version.update(path).update('\0').update(createHash('sha256').update(data).digest());
+  resources.set(path,{type,data});
+ }
+ const prefix='/_ground/'+version.digest('hex').slice(0,24);
+ const document=readFileSync(file('ground-station.html'),'utf8')
+  .replace('href="/ground-station.css"','href="'+prefix+'/ground-station.css"')
+  .replace('src="/ground-station-client.mjs"','src="'+prefix+'/ground-station-client.mjs"')
+  .replace('</head>',['ground-station-client.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs']
+   .map(f=>'<link rel="modulepreload" href="'+prefix+'/'+f+'">').join('')+'</head>');
+ return {document,serve(req,res,path){
+  if(!['GET','HEAD'].includes(req.method)||!path.startsWith(prefix+'/'))return false;
+  const entry=resources.get(path.slice(prefix.length));if(!entry)return false;
+  res.writeHead(200,{'Content-Type':entry.type+'; charset=utf-8','Content-Length':entry.data.length,
+   'Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});
+  res.end(req.method==='HEAD'?undefined:entry.data);return true;
+ }};
+}
+export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readMissionPresentation=()=>null,readSites=()=>[],requestWatch=()=>false,bundle=groundMapBundle(root)}){
  const grants=groundGrants();let listening=false;
  // Validate configuration before serving requests.
  groundCookie('',cookieOptions);
@@ -73,6 +100,8 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
     const id=grants.requestPlayer(req);
     return id?send(res,200,{revision:world.revision,...readFlight(id,url.searchParams)}):send(res,401,{error:'Pairing required'});
    }
+   if(bundle.serve(req,res,path))return;
+   if(req.method==='GET'&&path==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(bundle.document);}
    if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204,{'Cache-Control':'public, max-age=86400'});return res.end();}
    if(req.method==='GET'&&assets.has(path)){const [f,type]=assets.get(path),data=readFileSync(resolve(root,'public',f));res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-cache'});return res.end(data);}
    return send(res,404,{error:'not found'});

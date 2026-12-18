@@ -16,7 +16,7 @@ import {makeFlightTeams,teamAnchor} from './flight-teams.mjs';
 import {makeTeamPresence} from './team-presence.mjs';
 import {normalizeHudShare} from './public/hud-compass.mjs';
 import { createServer } from 'node:http';
-import {makeGroundStation,groundMapAssets} from './ground-station.mjs';
+import {makeGroundStation,groundMapAssets,groundMapBundle} from './ground-station.mjs';
 import {newTrail,recordTrail,groundSnapshot} from './ground-tracks.mjs';
 import {makeAccounts} from './accounts.mjs';
 import {makeMissions} from './world-missions.mjs';
@@ -450,7 +450,8 @@ const groundPort=Number(process.env.SKY_GROUND_PORT??(process.env.PORT?0:5181));
 const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
 const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
-const groundStation=makeGroundStation({root,world,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
+const mapBundle=groundMapBundle(root,clientDist);
+const groundStation=makeGroundStation({root,world,bundle:mapBundle,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
  return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
   watchable:watchFleet(id).map(({id})=>id)};
 }});
@@ -468,12 +469,12 @@ const server=createServer(async(req,res)=>{try{
  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
  if(path.startsWith('/api/')&&!['/api/health','/api/account','/api/account/login','/api/account/logout','/api/account/register','/api/account/continue'].includes(path)&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
+ if(mapBundle.serve(req,res,path))return;
  if(req.method==='GET'&&path==='/team-map/'){
-  const f=resolve(root,'public/ground-station.html');
   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
    'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
    'Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
-  return createReadStream(f).pipe(res);
+  return res.end(mapBundle.document);
  }
  if(req.method==='GET'&&path==='/api/team/map')return json(res,200,{world,sites:missions.sites});
  if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
