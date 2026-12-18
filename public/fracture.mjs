@@ -77,9 +77,9 @@ function extent(vs){const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinit
 export function cells(box,count,seed,thin=-1){
  const R=rng(seed*2654435761+17),root={faces:boxFaces(box.c,box.h)},leaves=[root];
  while(leaves.length<count){
-  // split the largest leaf
+  // split the biggest leaf (by its bounds, the thin axis left out so panels split evenly across)
   let best=0,bs=-1;
-  for(let i=0;i<leaves.length;i++){const {lo,hi}=extent(verts(leaves[i].faces)),s=Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]);if(s>bs){bs=s;best=i;}}
+  for(let i=0;i<leaves.length;i++){const {lo,hi}=extent(verts(leaves[i].faces));let s=1;for(let k=0;k<3;k++)if(k!==thin)s*=hi[k]-lo[k];if(s>bs){bs=s;best=i;}}
   const leaf=leaves[best],vs=verts(leaf.faces),{lo,hi}=extent(vs),size=[hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]];
   // the crack crosses the leaf's longest in-plane extent, at a slant
   let long=0;for(let a=1;a<3;a++)if(a!==thin&&size[a]>size[long]||long===thin)long=a;
@@ -126,20 +126,21 @@ function distribute(tree,sources){
 // Pieces of an element. box {c,h} (the solid, a little inside its surfaces), sources Map(key -> soup),
 // count cells, seed, thin axis, coreKey (the material of broken faces; position+normal soup).
 // Returns [{centroid, hull:[[x,y,z]...], volume, size:[sx,sy,sz], parts:Map(key -> soup)}].
-export function fracture(box,sources,{count=6,seed=1,thin=-1,coreKey='core'}={}){
+export function fracture(box,sources,{count=6,seed=1,thin=-1,coreKey='core',core=true}={}){
+ // core:false: a shell (a roof, a porch) breaks into pieces of its surface only, with no solid inside
  const tree=cells(box,Math.max(1,count),seed,thin),split=distribute(tree,sources),coreLayout=[{name:'position',size:3},{name:'normal',size:3}];
  const pieces=[];
  for(const leaf of tree.leaves){
   const parts=split.get(leaf),hull=verts(leaf.faces),{lo,hi}=extent(hull);
   const centroid=[0,0,0];for(const q of hull){centroid[0]+=q[0]/hull.length;centroid[1]+=q[1]/hull.length;centroid[2]+=q[2]/hull.length;}
   // broken faces: every face of the cell (its outer faces lie just inside the element's own surfaces)
-  const core=makeSoup(coreLayout,6,leaf.faces.length*12);
-  for(const f of leaf.faces){
+  const coreSoup=makeSoup(coreLayout,6,leaf.faces.length*12);
+  if(core)for(const f of leaf.faces){
    let nx=0,ny=0,nz=0;for(let i=0;i<f.length;i++){const a=f[i],b=f[(i+1)%f.length];nx+=(a[1]-b[1])*(a[2]+b[2]);ny+=(a[2]-b[2])*(a[0]+b[0]);nz+=(a[0]-b[0])*(a[1]+b[1]);}
    const l=Math.hypot(nx,ny,nz)||1;nx/=l;ny/=l;nz/=l;
-   emit(core,f.map(q=>Float32Array.of(q[0],q[1],q[2],nx,ny,nz)));
+   emit(coreSoup,f.map(q=>Float32Array.of(q[0],q[1],q[2],nx,ny,nz)));
   }
-  const old=parts.get(coreKey);if(old){for(let i=0;i<core.count;i++)pushVertex(old,core.data.subarray(i*6,i*6+6));}else parts.set(coreKey,core);
+  const old=core&&parts.get(coreKey);if(!core){}else if(old){for(let i=0;i<coreSoup.count;i++)pushVertex(old,coreSoup.data.subarray(i*6,i*6+6));}else parts.set(coreKey,coreSoup);
   const size=[hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]];
   pieces.push({centroid,hull,size,volume:size[0]*size[1]*size[2]*.6,parts});
  }

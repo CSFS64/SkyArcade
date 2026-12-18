@@ -22,8 +22,9 @@ import {buildingPaint,HIDDEN_FIXTURES} from './countryside-props.mjs';
 import {fracture,makeSoup,pushVertex} from './fracture.mjs';
 import {fracturePieces} from './fracture-worker.mjs';
 
-const STEP=1/60,MAX_BODIES=64,MAX_RUBBLE_COLLIDERS=320,MAX_SHARDS=3000,BUDGET_MS=5,IDLE_MS=1.2;
-const CORE={panel:0x8e8a83,brick:0x97644f,house:0x9c7f68,wood:0x6f583f};
+const STEP=1/60,MAX_BODIES=64,MAX_CHIPS=1600,PIECE_CAP=900,FAR=160,MAX_SHARDS=3000,BUDGET_MS=5,IDLE_MS=1.2;
+const CORE={panel:0x8e8a83,brick:0x8f5a47,house:0x77706a,wood:0x5e4b38};
+const LINGER=3.5,SINK=2.2;// seconds a piece lies still before it sinks away, and how long that takes
 const tmpM=new THREE.Matrix4(),tmpQ=new THREE.Quaternion(),tmpV=new THREE.Vector3(),tmpV2=new THREE.Vector3(),tmpE=new THREE.Euler(),tmpBox=new THREE.Box3(),UP=new THREE.Vector3(0,1,0);
 
 // ------------------------------------------------------------------ element lookup (building frame)
@@ -201,10 +202,18 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
  const shardGeo=new THREE.BufferGeometry();shardGeo.setAttribute('position',new THREE.Float32BufferAttribute([0,.5,0,-.4,-.45,0,.45,-.3,0],3));shardGeo.computeVertexNormals();
  const shards=new THREE.InstancedMesh(shardGeo,shardMat,MAX_SHARDS);shards.count=1;shards.setMatrixAt(0,new THREE.Matrix4().makeScale(0,0,0));shards.frustumCulled=false;shards.name='destruction-glass';
  shards.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(shards);
+ // Rubble chips: small stand-ins that go with real pieces (and stand in for them far away or when there are
+ // already very many pieces).
+ const chipGeo=new THREE.IcosahedronGeometry(.5,1);if(chipGeo.index)chipGeo.copy(chipGeo.toNonIndexed());
+ {const q=chipGeo.attributes.position;for(let i=0;i<q.count;i++){const x=q.getX(i),y=q.getY(i),z=q.getZ(i),k=.62+.55*hash01(Math.round(x*97+13),Math.round(y*89+z*71));q.setXYZ(i,x*k*1.15,y*k*.7,z*k);}chipGeo.computeVertexNormals();}
+ const chips=new THREE.InstancedMesh(chipGeo,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.96}),MAX_CHIPS);
+ chips.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_CHIPS*3),3);chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ chips.count=1;chips.setMatrixAt(0,new THREE.Matrix4().makeScale(0,0,0));chips.frustumCulled=false;chips.castShadow=true;chips.receiveShadow=true;chips.name='destruction-chips';scene.add(chips);
+ const chipList=[];
  register();
 
- const stats={},live=new Set(),assets=new Map(),built=new Map(),states=new Map(),pieces=[],shardList=[],queue=[],tasks=[],work=[],pools=[],boxCache=new WeakMap();
- let bodies=0,rubbleColliders=0;
+ const stats={},resting=new Set(),live=new Set(),assets=new Map(),built=new Map(),states=new Map(),pieces=[],shardList=[],queue=[],tasks=[],work=[],pools=[],boxCache=new WeakMap();
+ let bodies=0;
 
  // ---------------------------------------------------------------- time-sliced work
  function task(gen,front=false){const t={gen,then:[]};if(front)tasks.unshift(t);else tasks.push(t);return t;}
@@ -267,7 +276,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
  function fixtureMatrix(f,asset){const s=asset.scale*f.scale;return new THREE.Matrix4().compose(new THREE.Vector3(f.x,f.y,f.z),new THREE.Quaternion().setFromAxisAngle(UP,f.angle+(asset.yaw||0)),asset.id==='rainpipe'?new THREE.Vector3(1,f.scale,1):new THREE.Vector3(s,s,s));}
  function setup(bid,key,data,reg){
   const S=data.S;if(!states.has(bid))states.set(bid,newState(S));const st=states.get(bid);
-  const D={bid,key,reg,S,st,data,breaking:new Set(),root:rootMatrix(reg),stand:[],attached:[],fixtures:[],fixed:null,ground:null,colliders:new Map(),structural:st.alive.some(a=>!a),dirty:true,busy:0,piles:new Map(),heap:[],pools:new Map()};
+  const D={bid,key,reg,S,st,data,breaking:new Set(),root:rootMatrix(reg),stand:[],attached:[],fixtures:[],fixed:null,ground:null,colliders:new Map(),structural:st.alive.some(a=>!a),dirty:true,busy:0,pools:new Map()};
   D.inv=D.root.clone().invert();D.rot=new THREE.Quaternion().setFromAxisAngle(UP,reg.angle);
   for(const L of data.parts)D.stand.push(standingMesh(L,L.material,D,{instanced:true,color:buildingPaint(reg,L.material,new THREE.Color())}));
   for(const [k,L] of Object.entries(data.interior))D.stand.push(standingMesh(L,k==='core'?mats.core[S.material]:mats[k],D,{instanced:false}));
@@ -316,7 +325,8 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   // what stands, as few boxes as possible (rebuilt when something goes)
   if(D.colliderVersion===D.version)return;D.colliderVersion=D.version;
   for(const c of D.colliders.values()){boxOf.delete(c.col.handle);phys.removeCollider(c.col,false);}D.colliders.clear();
-  structureBoxes(S,D.st.alive).forEach(([cx,y0,cz,hx,h,hz],i)=>{const hy=h/2;
+  const solid=Uint8Array.from(D.st.alive,(a,i)=>S.els[i].type===TYPE.roof?0:a);
+  structureBoxes(S,solid).forEach(([cx,y0,cz,hx,h,hz],i)=>{const hy=h/2;
    const box=[cx,y0+hy,cz,hx,hy,hz],col=phys.createCollider(R.ColliderDesc.cuboid(hx*sc,hy*sc,hz*sc).setTranslation(cx*sc,(y0+hy)*sc,cz*sc).setFriction(.8),D.fixed);
    D.colliders.set(i,{col,box});boxOf.set(col.handle,{D,box});});
   // the plinth is the building's too
@@ -385,7 +395,7 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   const o=boxOf.get(passMap.has(c1)?c2:c1);if(!o||o.D!==p.D)return R.SolverFlags.COMPUTE_IMPULSE;const b=o.box,e=p.e;
   return Math.abs(b[0]-e.c[0])<b[3]+e.h[0]+.05&&Math.abs(b[1]-e.c[1])<b[4]+e.h[1]+.05&&Math.abs(b[2]-e.c[2])<b[5]+e.h[2]+.05?R.SolverFlags.EMPTY:R.SolverFlags.COMPUTE_IMPULSE;},filterIntersectionPair:()=>true};
  function dropBody(p){if(!p.body)return;for(const [h,q] of passMap)if(q===p)passMap.delete(h);phys.removeRigidBody(p.body);bodies--;p.body=null;}
- function removePiece(p){for(const c of p.chunks)release(c.p,c.off,c.n);dropBody(p);live.delete(p);const i=pieces.indexOf(p);if(i>=0)pieces.splice(i,1);}
+ function removePiece(p){for(const c of p.chunks)release(c.p,c.off,c.n);dropBody(p);live.delete(p);resting.delete(p);const i=pieces.indexOf(p);if(i>=0)pieces.splice(i,1);}
  function giveBody(p,{box=null,through=null}={}){
   if(!phys||bodies>=MAX_BODIES)return;
   const b=phys.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(...p.pos).setRotation(p.quat).setLinvel(...p.vel).setAngvel({x:p.spin[0],y:p.spin[1],z:p.spin[2]})
@@ -428,17 +438,32 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
    for(const p of out)if(p.size[0]*p.size[1]*p.size[2]>.06)giveBody(p);}
   return out;
  }
+ // A roof bay or a porch is a shell, not a solid: it breaks into pieces of its own surface.
+ const shellOf=e=>e.type===TYPE.roof||e.type===TYPE.annex;
  const thinOf=e=>e.h[0]<=e.h[1]&&e.h[0]<=e.h[2]?0:e.h[1]<=e.h[2]?1:2;
  const solidBox=e=>{const t=thinOf(e),h=[...e.h];h[t]=Math.max(.02,h[t]-.035);for(let a=0;a<3;a++)if(a!==t)h[a]=Math.max(.05,h[a]-.01);return {c:e.c,h};};
  function cellsFor(e,D){
   const a=[2*e.h[0],2*e.h[1],2*e.h[2]].sort((x,y)=>y-x),area=a[0]*a[1];
   let n=area/(e.type===TYPE.slab?2.4:1.7);
   if(cam){const w=frameToWorld(D,e.c),d=Math.hypot(w[0]-cam.x,w[1]-cam.y,w[2]-cam.z);if(d>140)n*=.45;else if(d>70)n*=.7;}
-  return Math.max(2,Math.min(9,Math.round(n)));
+  if(shellOf(e))n=8*e.h[0]*e.h[1]*e.h[2]/1.5;// shells: pieces of a metre or two across
+  return Math.max(2,Math.min(shellOf(e)?48:9,Math.round(n)));
  }
  const atBuilding=D=>c=>({pos:frameToWorld(D,c),quat:D.rot});
  const alive=D=>built.get(D.bid)===D;
 
+ // n chips from an element (building frame), thrown with velocity vel (world) and the given spread.
+ function addChips(D,e,n,vel,spread,big=false){
+  const c=CORE[D.S.material],base=[((c>>16)&255)/255,((c>>8)&255)/255,(c&255)/255];
+  for(let k=0;k<n;k++){const r=a=>hash01(e.id*131+k*17+a,(D.seq||0)+a*7);
+   const [x,y,z]=frameToWorld(D,[e.c[0]+(r(1)*2-1)*e.h[0],e.c[1]+(r(2)*2-1)*e.h[1],e.c[2]+(r(3)*2-1)*e.h[2]]),tint=.75+.4*r(8);
+   if(chipList.length>=MAX_CHIPS)chipList.shift();
+   chipList.push({x,y,z,v:[vel[0]+(r(4)-.5)*spread,vel[1]+(r(5)-.3)*spread,vel[2]+(r(6)-.5)*spread],q:new THREE.Quaternion().setFromEuler(tmpE.set(r(9)*6,r(10)*6,r(11)*6)),
+    w:[(r(12)-.5)*14,(r(13)-.5)*14,(r(14)-.5)*14],s:big?.2+r(7)*.35:.05+r(7)*.17,c:base.map(v=>v*tint),D,rest:false,restT:0});}
+  chipsMoved=true;
+ }
+ // Far away, or when very many pieces are about already: the element goes as chips only.
+ const standIn=(D,e)=>pieces.length>PIECE_CAP||cam&&(()=>{const w=frameToWorld(D,e.c);return Math.hypot(w[0]-cam.x,w[1]-cam.y,w[2]-cam.z)>FAR;})();
  // An element breaks up where it stands, thrown by the blast.
  function burst(D,e,blast,ratio,evId){
   if(D.st.glass[e.id])breakGlass(D,e.id,blast);
@@ -447,7 +472,10 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   const dx=e.c[0]-blast.x,dy=e.c[1]-blast.y,dz=e.c[2]-blast.z,l=Math.hypot(dx,dy,dz)||1,sp=Math.min(42,5+16*Math.sqrt(Math.max(0,ratio-1)));
   const dir=new THREE.Vector3(dx/l,dy/l,dz/l).applyQuaternion(D.rot);
   dust(evId,frameToWorld(D,e.c),[dir.x*sp*.12,1+dir.y*sp*.08,dir.z*sp*.12],2.2+Math.max(...e.h)*.8);
-  fractureLater(D,solidBox(e),sources,{count:cellsFor(e,D),seed:e.id*7919+(D.seq=(D.seq||0)+1),thin:thinOf(e),coreKey:'i:core'},frags=>{
+  const v0=[dir.x*sp*.8,dir.y*sp*.8+2,dir.z*sp*.8];
+  if(standIn(D,e)){D.breaking.delete(e.id);leave(D,e);addChips(D,e,Math.min(14,4+Math.round(8*e.h[0]*e.h[1]*e.h[2])),v0,sp*.5,true);return;}
+  addChips(D,e,2+Math.round(hash01(e.id,77)*2),v0,sp*.6);
+  fractureLater(D,solidBox(e),sources,{count:cellsFor(e,D),seed:e.id*7919+(D.seq=(D.seq||0)+1),thin:thinOf(e),coreKey:'i:core',core:!shellOf(e)},frags=>{
    D.breaking.delete(e.id);if(!D.st.alive[e.id]||!alive(D))return;leave(D,e);
    spawn(D,frags,atBuilding(D),f=>{const k=.6+.8*hash01(e.id,Math.round(f.centroid[0]*7+f.centroid[1]*13+f.centroid[2]*17));
     const out=tmpV2.set(f.centroid[0]-e.c[0],f.centroid[1]-e.c[1],f.centroid[2]-e.c[2]).applyQuaternion(D.rot).multiplyScalar(sp*.15);
@@ -456,11 +484,12 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
  // An element without support falls whole, and breaks up when it lands hard.
  function drop(D,e,evId){
   if(D.st.glass[e.id])breakGlass(D,e.id,null);
+  if(standIn(D,e)){leave(D,e);addChips(D,e,Math.min(14,4+Math.round(8*e.h[0]*e.h[1]*e.h[2])),[0,-1,0],2,true);return;}
   const sources=elementSources(D,e.id);leave(D,e);
   const sb=solidBox(e),sc=D.reg.scale;
   // its broken faces: its solid box
-  const core=fracture(sb,new Map(),{count:1,coreKey:'i:core'})[0].parts.get('i:core');
-  sources.push(['i:core',core.layout,core.stride,core.data.slice(0,core.count*core.stride),core.count]);
+  if(!shellOf(e)){const core=fracture(sb,new Map(),{count:1,coreKey:'i:core'})[0].parts.get('i:core');
+   sources.push(['i:core',core.layout,core.stride,core.data.slice(0,core.count*core.stride),core.count]);}
   for(const q of sources){const [,,st,data,n]=q;for(let i=0;i<n;i++){const o=i*st;data[o]=(data[o]-e.c[0])*sc;data[o+1]=(data[o+1]-e.c[1])*sc;data[o+2]=(data[o+2]-e.c[2])*sc;}}
   let spin=[0,0,0],vel=[0,0,0];
   if(e.type===TYPE.wall){// a wall panel tips outward about its foot
@@ -471,13 +500,13 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   if(!p)return;
   p.kind='whole';
   // its box is kept clear of the joints where neighbouring elements interlock
-  giveBody(p,{box:e.h.map((h,a)=>sc*Math.max(h*.55,h-(a===1?Math.min(.06,h*.1):Math.min(.32,h*.3)))),through:true});
+  giveBody(p,{box:shellOf(e)?e.h.map(h=>sc*h*.5):e.h.map((h,a)=>sc*Math.max(h*.55,h-(a===1?Math.min(.06,h*.1):Math.min(.32,h*.3)))),through:true});
  }
  // The whole piece breaks up where it lies (its pose then), keeping its motion.
  function shatter(p){
   if(p.shattering)return;p.shattering=true;
   const D=p.D,e=p.e;
-  fractureLater(D,solidBox(e),elementSources(D,e.id),{count:Math.max(3,cellsFor(e,D)),seed:e.id*104729+3,thin:thinOf(e),coreKey:'i:core'},frags=>{
+  fractureLater(D,solidBox(e),elementSources(D,e.id),{count:Math.max(3,cellsFor(e,D)),seed:e.id*104729+3,thin:thinOf(e),coreKey:'i:core',core:!shellOf(e)},frags=>{
    if(!pieces.includes(p))return;
    const v=p.body?p.body.linvel():{x:p.vel[0],y:p.vel[1],z:p.vel[2]};
    if(p.body){const t=p.body.translation(),r=p.body.rotation();p.pos[0]=t.x;p.pos[1]=t.y;p.pos[2]=t.z;p.quat.set(r.x,r.y,r.z,r.w);}
@@ -485,7 +514,8 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
    removePiece(p);
    spawn(D,frags,c=>{tmpV.set((c[0]-e.c[0])*sc,(c[1]-e.c[1])*sc,(c[2]-e.c[2])*sc).applyQuaternion(q);return {pos:[pos[0]+tmpV.x,pos[1]+tmpV.y,pos[2]+tmpV.z],quat:q};},
     f=>({vel:[v.x*.35+(hash01(e.id,f.hull.length)-.5)*3,Math.max(.5,-v.y*.12)+hash01(e.id,9)*1.5,v.z*.35+(hash01(e.id,f.hull.length+5)-.5)*3],spin:[(hash01(e.id,11)-.5)*4,(hash01(e.id,12)-.5)*2,(hash01(e.id,13)-.5)*4]}),e,p.evId);
-   dust(p.evId,pos,[v.x*.1,1.2,v.z*.1],2.5+Math.max(...e.h));});
+   dust(p.evId,pos,[v.x*.1,1.2,v.z*.1],2.5+Math.max(...e.h));
+   if(!shellOf(e)){const n=chipList.length;addChips(D,e,3,[v.x*.3,2,v.z*.3],4);for(let i=n;i<chipList.length;i++){const g=chipList[i];g.x=pos[0]+(g.x-frameToWorld(D,e.c)[0]);g.y=pos[1]+.3;g.z=pos[2]+(g.z-frameToWorld(D,e.c)[2]);}}});
  }
  // The element is gone from the building; whatever hangs on it comes off with it.
  function leave(D,e){
@@ -534,40 +564,19 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   for(let k=Math.min(S.nf,Math.floor((tmpV.y-S.y0)/S.fh));k>=1;k--){const id=S.index.get(`s:${i}:${j}:${k}`);if(id!==undefined&&D.st.alive[id])return D.reg.y+(S.y0+k*S.fh)*D.reg.scale;}
   return Math.max(g,D.reg.y+S.y0*D.reg.scale);
  }
- // A piece at rest is rubble; big ones become solid for what falls later.
+ // A piece at rest lies still a moment, then sinks away (pieces are each player's own: they do not stay).
  function settle(p){
-  p.rest=true;p.vel=[0,0,0];
-  if(p.body){const t=p.body.translation(),r=p.body.rotation();p.pos=[t.x,t.y,t.z];p.quat.set(r.x,r.y,r.z,r.w);dropBody(p);}
-  write(p);
-  if(phys&&p.hull&&rubbleColliders<MAX_RUBBLE_COLLIDERS&&p.size[0]*p.size[1]*p.size[2]>.08){
-   const pts=Float32Array.from(p.hull.flatMap(h=>{tmpV.set(h[0],h[1],h[2]).applyQuaternion(p.quat);return [tmpV.x,tmpV.y,tmpV.z];}));
-   const desc=R.ColliderDesc.convexHull(pts);if(desc){phys.createCollider(desc.setTranslation(...p.pos).setFriction(.9));rubbleColliders++;}}
+  p.rest=true;p.vel=[0,0,0];p.restT=0;
+  if(p.body){const t=p.body.translation(),r=p.body.rotation();p.pos[0]=t.x;p.pos[1]=t.y;p.pos[2]=t.z;p.quat.set(r.x,r.y,r.z,r.w);dropBody(p);}
+  write(p);live.delete(p);resting.add(p);
  }
- // Final state without the motion (a late arrival, or long over): what is gone lies in heaps.
+ // Final state without the motion (a late arrival, or long over): what is gone is simply gone.
  function applyFinal(D,packed){
   if(D.packed===packed)return;
   const next=unpackState(D.S,packed);
-  for(const e of D.S.els){if(!next.glass[e.id])D.st.glass[e.id]=0;if(D.st.alive[e.id]&&!next.alive[e.id]&&!D.heap.includes(e))D.heap.push(e);}
-  if(D.heap.length)D.structural=true;
+  for(const e of D.S.els){if(!next.glass[e.id])D.st.glass[e.id]=0;if(D.st.alive[e.id]&&!next.alive[e.id]&&!D.breaking.has(e.id)){leave(D,e);D.structural=true;}}
   D.packed=packed;D.dirty=true;D.version=(D.version||0)+1;
  }
- function heap(D,e){
-  if(!D.st.alive[e.id]||D.breaking.has(e.id))return;D.breaking.add(e.id);
-  const sources=elementSources(D,e.id);
-  fractureLater(D,solidBox(e),sources,{count:3,seed:e.id*31+5,thin:thinOf(e),coreKey:'i:core'},frags=>{
-   D.breaking.delete(e.id);if(!D.st.alive[e.id]||!alive(D))return;leave(D,e);
-   for(const f of frags){
-    const out=e.type===TYPE.wall?1.2+hash01(e.id,f.hull.length)*2.5:0,lx=f.centroid[0]+(e.n?.[0]??0)*out+(hash01(e.id,11+f.hull.length)-.5)*1.5,lz=f.centroid[2]+(e.n?.[1]??0)*out+(hash01(e.id,12+f.hull.length)-.5)*1.5;
-    const w=frameToWorld(D,[lx,0,lz]),cell=Math.round(lx/1.6)+':'+Math.round(lz/1.6),base=floorAt(D,w[0],w[2],D.reg.y+.5),pile=D.piles.get(cell)||0;
-    const thick=Math.min(...f.size);D.piles.set(cell,pile+thick*.8);
-    // lying flat: its thin side down, turned at random about the vertical
-    const ta=thinOf(e),thin=new THREE.Vector3(ta===0?1:0,ta===1?1:0,ta===2?1:0).applyQuaternion(D.rot);
-    const q=new THREE.Quaternion().setFromUnitVectors(thin,UP).premultiply(tmpQ.setFromAxisAngle(UP,hash01(e.id,f.hull.length)*6.283)).multiply(D.rot);
-    const [p]=spawn(D,[f],()=>({pos:[w[0],base+pile+thick/2,w[2]],quat:q}),()=>({vel:[0,0,0],spin:[0,0,0]}),e,null,{bodiesFor:false});
-    if(p)settle(p);
-   }});
- }
-
  // ---------------------------------------------------------------- damage records
  const pendingBuild=new Map(),waiting=new Map(),seen=new Set();
  function withBuilding(bid,key,fn,front=false){
@@ -607,7 +616,8 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
 
  // ---------------------------------------------------------------- per frame
  let acc=0,last=performance.now(),cam=null,lastIdle=0;const lap=(k,t)=>{const n=performance.now();stats[k]=(stats[k]||0)+n-t;return n;};
- const shardM=new THREE.Matrix4(),shardS=new THREE.Vector3();let shardsMoved=false,shardsDirty=false;
+ const shardM=new THREE.Matrix4(),shardS=new THREE.Vector3();let shardsMoved=false,shardsDirty=false,chipsMoved=false;
+ const tmpC=new THREE.Color();
  function update(now=performance.now(),camera=null){
   const dt=Math.min(.1,(now-last)/1000);last=now;if(camera)cam=camera.position;
   const t0=performance.now();
@@ -621,7 +631,6 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
   // breaking work first, then preparing building types, within the frame budget
   while(work.length&&performance.now()-t0<BUDGET_MS)work.shift()();
   while(ready.length&&performance.now()-t0<BUDGET_MS+1)ready.shift()();
-  for(const D of built.values())while(D.heap.length&&performance.now()-t0<BUDGET_MS)heap(D,D.heap.shift());
   tl=lap('work',tl);runTasks(t0+BUDGET_MS);tl=lap('tasks',tl);
   for(const D of built.values())if(D.dirty){D.dirty=false;refresh(D);}
   tl=lap('refresh',tl);
@@ -636,6 +645,9 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
    while(acc>=STEP&&n<2){phys.step(events,hooks);events.clear();acc-=STEP;n++;
     for(const p of [...live]){if(!p.body)continue;p.age+=STEP;const v=p.body.linvel(),sp=Math.hypot(v.x,v.y,v.z);
      if(p.kind==='whole'&&p.age>.15&&p.speed-sp>4.5){shatter(p);continue;}
+     // thrown past the ground the physics knows: it comes to rest on the ground there
+     const t=p.body.translation(),g=groundAt(t.x,t.z),hs=Math.min(...p.size)/2;
+     if(t.y<g-hs){p.body.setTranslation({x:t.x,y:g+hs,z:t.z},false);p.pos[0]=t.x;p.pos[1]=g+hs;p.pos[2]=t.z;p.body.setLinvel({x:0,y:0,z:0},false);settle(p);continue;}
      p.speed=sp;p.slow=sp<.2?p.slow+STEP:0;
      if(p.body.isSleeping()||p.slow>.5||p.age>10){if(p.kind==='whole')shatter(p);else settle(p);}}}
    if(n===2)acc=0;}
@@ -655,19 +667,37 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
      p.pos[1]=floor+half;settle(p);continue;}
    }
    write(p);}
+  for(const p of resting){p.restT+=dt;if(p.restT<LINGER)continue;
+   const k=(p.restT-LINGER)/SINK;if(k>=1){removePiece(p);continue;}
+   p.pos[1]-=dt*Math.max(.25,Math.max(...p.size))/SINK;write(p);}
   flush();
   tl=lap('move',tl);
   // glass shards (a resting shard keeps its matrix)
   if(shardsMoved){shardsMoved=false;for(const g of shardList)g.dirty=true;}
   shardList.forEach((g,i)=>{
    if(!g.rest){g.v[1]-=9.81*dt;const dr=Math.exp(-.7*dt);g.v[0]*=dr;g.v[2]*=dr;g.x+=g.v[0]*dt;g.y+=g.v[1]*dt;g.z+=g.v[2]*dt;g.r[0]+=dt*9;g.r[1]+=dt*7;
-    if(g.fy===undefined||Math.abs(g.x-g.fx)+Math.abs(g.z-g.fz)>1){g.fx=g.x;g.fz=g.z;g.fy=floorAt(g.D,g.x,g.z,g.y);}const f=g.fy;if(g.y<f+.01){g.y=f+.01;g.rest=true;g.r[0]=Math.PI/2+(g.r[0]%.4);}g.dirty=true;}
+    if(g.fy===undefined||Math.abs(g.x-g.fx)+Math.abs(g.z-g.fz)>1){g.fx=g.x;g.fz=g.z;g.fy=floorAt(g.D,g.x,g.z,g.y);}const f=g.fy;if(g.y<f+.01){g.y=f+.01;g.rest=true;g.restT=0;g.r[0]=Math.PI/2+(g.r[0]%.4);}g.dirty=true;}
+   else if((g.restT+=dt)>LINGER){g.y-=dt*.05;g.dirty=true;if(g.restT>LINGER+SINK)g.gone=true;}
    if(g.dirty){g.dirty=false;tmpQ.setFromEuler(tmpE.set(g.r[0],g.r[1],g.r[2]));shardM.compose(tmpV.set(g.x,g.y,g.z),tmpQ,shardS.setScalar(g.s));shards.setMatrixAt(i,shardM);shardsDirty=true;}});
+  // gone shards: the last takes the place of each
+  for(let i=shardList.length-1;i>=0;i--)if(shardList[i].gone){const last=shardList.pop();if(i<shardList.length){shardList[i]=last;last.dirty=true;}}
+  for(let i=0;i<shardList.length;i++){const g=shardList[i];if(g.dirty){g.dirty=false;tmpQ.setFromEuler(tmpE.set(g.r[0],g.r[1],g.r[2]));shardM.compose(tmpV.set(g.x,g.y,g.z),tmpQ,shardS.setScalar(g.s));shards.setMatrixAt(i,shardM);shardsDirty=true;}}
   if(!shardList.length&&shards.count!==1){shards.setMatrixAt(0,shardM.makeScale(0,0,0));shards.count=1;shardsDirty=true;}
   else if(shardList.length)shards.count=shardList.length;
   if(shardsDirty){shardsDirty=false;shards.instanceMatrix.needsUpdate=true;}
+  // chips: tumble, land, lie a moment, sink away
+  for(let i=chipList.length-1;i>=0;i--){const g=chipList[i];
+   if(!g.rest){g.v[1]-=9.81*dt;g.x+=g.v[0]*dt;g.y+=g.v[1]*dt;g.z+=g.v[2]*dt;const w=Math.hypot(...g.w);if(w>0){g.q.premultiply(tmpQ.setFromAxisAngle(tmpV.set(g.w[0]/w,g.w[1]/w,g.w[2]/w),w*dt));}
+    const f=floorAt(g.D,g.x,g.z,g.y)+g.s*.3;
+    if(g.y<f){g.y=f;if(Math.abs(g.v[1])>2.5){g.v[1]*=-.3;g.v[0]*=.5;g.v[2]*=.5;g.w=g.w.map(x=>x*.5);}else{g.rest=true;g.restT=0;}}g.dirty=true;}
+   else if((g.restT+=dt)>LINGER){g.y-=dt*g.s/SINK;g.dirty=true;if(g.restT>LINGER+SINK){chipList.splice(i,1);chipsMoved=true;}}}
+  if(chipsMoved){chipsMoved=false;for(const g of chipList)g.dirty=true;}
+  let anyChip=false;
+  chipList.forEach((g,i)=>{if(!g.dirty)return;g.dirty=false;anyChip=true;shardM.compose(tmpV.set(g.x,g.y,g.z),g.q,shardS.setScalar(g.s));chips.setMatrixAt(i,shardM);chips.setColorAt(i,tmpC.setRGB(g.c[0],g.c[1],g.c[2]));});
+  if(chipList.length)chips.count=chipList.length;else if(chips.count!==1){chips.count=1;chips.setMatrixAt(0,shardM.makeScale(0,0,0));anyChip=true;}
+  if(anyChip){chips.instanceMatrix.needsUpdate=true;chips.instanceColor.needsUpdate=true;}
   lap('shards',tl);
  }
  return {crashes,snapshot,update,get count(){return built.size;},
-  stats,debug:()=>({whole:pieces.filter(p=>p.kind==='whole').length,buildings:built.size,pieces:pieces.length,moving:live.size,bodies,rubbleColliders,shards:shardList.length,tasks:tasks.length,work:work.length,assets:[...assets.values()].filter(a=>a.job.done).length,physics:!!phys})};
+  stats,debug:()=>({whole:pieces.filter(p=>p.kind==='whole').length,buildings:built.size,pieces:pieces.length,moving:live.size,bodies,resting:resting.size,chips:chipList.length,shards:shardList.length,tasks:tasks.length,work:work.length,assets:[...assets.values()].filter(a=>a.job.done).length,physics:!!phys})};
 }
