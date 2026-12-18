@@ -8,7 +8,6 @@ import { createWeather } from './weather.mjs';
 import {contactWorker} from './contact-worker.mjs';
 import {gameEnd,gameEndMessage,spawnAfterGroundContact,isCrash} from './game-end.mjs';
 import {makeCrashEvents,groundImpact} from './crash-events.mjs';
-import {parseMediaRange} from './menu-media-http.mjs';
 import { normalizePresentation } from './public/video-preview.mjs';
 import { elevation, contains } from './public/world-pack.mjs';
 import { activePack, allowedAsset } from './world-store.mjs';
@@ -194,6 +193,8 @@ async function readBody(req){let s='';for await(const b of req){s+=b;if(s.length
 const active=()=>{const now=Date.now();for(const [id,p] of live)if(now-p.at>timeout)live.delete(id);return [...live.values()].map(p=>publicPlayer(p.player));};
 function mark(p){live.set(p.id,{player:p,at:Date.now()});}
 function valid(p){if(!p||!['x','y','z','qx','qy','qz','qw'].every(k=>typeof p[k]==='number'&&Number.isFinite(p[k])))return false;let n=Math.hypot(p.qx,p.qy,p.qz,p.qw);return contains(world,p.x,p.z)&&p.y>=20&&p.y<=1400&&Math.abs(n-1)<0.02;}
+const clientPath=resolve(root,'client-dist.json');
+const clientDist=existsSync(clientPath)?JSON.parse(readFileSync(clientPath,'utf8')):null;
 const routes={'/game-end.mjs':['game-end.mjs','text/javascript; charset=utf-8'],'/hud-compass.mjs':['public/hud-compass.mjs','text/javascript; charset=utf-8'],'/video-preview.mjs':['public/video-preview.mjs','text/javascript; charset=utf-8'],'/video-codec-worker.mjs':['public/video-codec-worker.mjs','text/javascript; charset=utf-8'],'/world-light.mjs':['public/world-light.mjs','text/javascript; charset=utf-8'],'/visual-lighting.mjs':['public/visual-lighting.mjs','text/javascript; charset=utf-8'],'/thermal.mjs':['public/thermal.mjs','text/javascript; charset=utf-8'],'/thermal-output.mjs':['public/thermal-output.mjs','text/javascript; charset=utf-8'],'/atmosphere.mjs':['public/atmosphere.mjs','text/javascript; charset=utf-8'],'/countryside-layout.mjs':['public/countryside-layout.mjs','text/javascript; charset=utf-8'],'/countryside-props.mjs':['public/countryside-props.mjs','text/javascript; charset=utf-8'],'/assets/landscape-art.js':['public/assets/landscape-art.js','text/javascript; charset=utf-8'],'/assets/landscape-worker.js':['public/assets/landscape-worker.js','text/javascript; charset=utf-8'],'/world-pack.mjs':['public/world-pack.mjs','text/javascript; charset=utf-8'],'/stream-terrain.mjs':['public/stream-terrain.mjs','text/javascript; charset=utf-8'],'/controller.mjs':['public/controller.mjs','text/javascript; charset=utf-8'],'/assets/tree-broad.png':['public/assets/tree-broad.png','image/png'],'/assets/tree-pine.png':['public/assets/tree-pine.png','image/png'],'/assets/tree-broad-top.png':['public/assets/tree-broad-top.png','image/png'],'/assets/tree-pine-top.png':['public/assets/tree-pine-top.png','image/png'],'/':['public/index.html','text/html; charset=utf-8'],'/main.mjs':['public/main.mjs','text/javascript; charset=utf-8'],'/terrain.mjs':['public/terrain.mjs','text/javascript; charset=utf-8'],'/scenery.mjs':['public/scenery.mjs','text/javascript; charset=utf-8'],'/style.css':['public/style.css','text/css; charset=utf-8'],'/vendor/Sky.js':['node_modules/three/examples/jsm/objects/Sky.js','text/javascript; charset=utf-8'],'/assets/island-art.jpg':['public/assets/island-art.jpg','image/jpeg'],'/assets/ground-diff.jpg':['public/assets/ground-diff.jpg','image/jpeg'],'/assets/ground-normal.jpg':['public/assets/ground-normal.jpg','image/jpeg'],'/assets/ground-rough.jpg':['public/assets/ground-rough.jpg','image/jpeg'],'/vendor/three.module.js':['node_modules/three/build/three.module.js','text/javascript; charset=utf-8'],'/vendor/three.core.js':['node_modules/three/build/three.core.js','text/javascript; charset=utf-8']};
 // The anonymous map renderer is also served by the main origin. The standalone
 // companion remains unframeable and read-only.
@@ -231,8 +232,8 @@ for(const name of ['engine.mjs','link.mjs','jsbsim.mjs','jsbsim.wasm','COPYING',
  routes['/fdm/'+name]=['public/fdm/'+name,type];
 }
 routes['/sky-assets.js']=['public/sky-assets.js','text/javascript; charset=utf-8'];
-routes['/preload/']=['public/preload/index.html','text/html; charset=utf-8'];
-for(const name of ['catalog.js','import.js','welcome.js'])routes['/preload/'+name]=['public/preload/'+name,'text/javascript; charset=utf-8'];
+for(const name of ['share.json','notices.json'])routes['/preload/'+name]=['public/preload/'+name,'application/json; charset=utf-8'];
+for(const name of ['catalog.js','parts.js','welcome.js'])routes['/preload/'+name]=['public/preload/'+name,'text/javascript; charset=utf-8'];
 routes['/weather.mjs']=['weather.mjs','text/javascript; charset=utf-8'];
 routes['/wind.mjs']=['public/wind.mjs','text/javascript; charset=utf-8'];
 routes['/summer-surfaces.mjs']=['public/summer-surfaces.mjs','text/javascript; charset=utf-8'];
@@ -266,7 +267,6 @@ routes['/vehicle-check.html']=['public/vehicle-check.html','text/html; charset=u
 routes['/art-inspector.mjs']=['public/art-inspector.mjs','text/javascript; charset=utf-8'];
 routes['/building-credits.html']=['public/building-credits.html','text/html; charset=utf-8'];
 for(const file of ['scenery-contact.mjs','flight-contact.mjs','contact-assets.mjs'])routes['/'+file]=[file,'text/javascript; charset=utf-8'];
-const menuMediaRoutes={'/menu-media/background.mp4':['public/assets/menu/MenuPage_Background.mp4','video/mp4'],'/menu-media/music.mp3':['public/assets/menu/Closer [LvUsP58IkWU].mp3','audio/mpeg'],'/menu-media/takeoff.mp4':['public/assets/menu/Takeoff.mp4','video/mp4']};
 function toPose(v){const a=v.pitch/2,b=-v.heading/2,c=-v.bank/2, s1=Math.sin(a),s2=Math.sin(b),s3=Math.sin(c),c1=Math.cos(a),c2=Math.cos(b),c3=Math.cos(c);return {...v,qx:s1*c2*c3+c1*s2*s3,qy:c1*s2*c3-s1*c2*s3,qz:c1*c2*s3-s1*s2*c3,qw:c1*c2*c3+s1*s2*s3};}
 const save=db.prepare('UPDATE players SET x=?,y=?,z=?,qx=?,qy=?,qz=?,qw=? WHERE id=?');
 function storePose(p,v){save.run(v.x,v.y,v.z,v.qx,v.qy,v.qz,v.qw,p.id);p=lookup.get(p.token);mark(p);return p;}
@@ -686,24 +686,26 @@ const server=createServer(async(req,res)=>{try{
   if(!stopMatchesNetwork(flights.get(p.id),body))return flightConflict(res);
   stopPlayer(p.id);groundStation.leaveBrowser(req,res,p.id);return json(res,200,{ok:true,player:publicPlayer(lookup.get(p.token))});
  }
- if(req.method==='GET'&&(path.startsWith('/vendor/addons/')||path.startsWith('/assets/models/')||path.startsWith('/assets/surfaces/')||['/assets/waternormals.jpg'].includes(path))){
-  const vendor=path.startsWith('/vendor/addons/'),prefix=vendor?'/vendor/addons/':'/assets/';const rel=path.slice(prefix.length);if(!/^[A-Za-z0-9_./-]+$/.test(rel)||rel.split('/').includes('..'))return json(res,404,{error:'not found'});const ext=rel.split('.').at(-1).toLowerCase();const types={js:'text/javascript; charset=utf-8',gltf:'model/gltf+json',glb:'model/gltf-binary',bin:'application/octet-stream',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};if(!types[ext]||(vendor&&ext!=='js'))return json(res,404,{error:'not found'});const f=resolve(root,vendor?'node_modules/three/examples/jsm':'public/assets',rel);if(!existsSync(f)||!statSync(f).isFile())return json(res,404,{error:'asset not installed'});res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size});return createReadStream(f).pipe(res);
+ // These resources are available only from the verified browser cache.
+ if(path.startsWith('/assets/')||path.startsWith('/vendor/')||path.startsWith('/menu-media/')||
+    path==='/fdm/jsbsim.mjs'||path==='/fdm/jsbsim.wasm')return json(res,404,{error:'Local resource required'});
+ if(path==='/preload/'||path==='/preload/index.html'){
+  res.writeHead(302,{Location:'/','Cache-Control':'no-store'});return res.end();
  }
- if(['GET','HEAD'].includes(req.method)&&Object.hasOwn(menuMediaRoutes,path)){
-  const [rel,type]=menuMediaRoutes[path],f=resolve(root,rel);
-  if(!existsSync(f)||!statSync(f).isFile())return json(res,404,{error:'Optional menu media not installed'});
-  const size=statSync(f).size,range=parseMediaRange(req.headers.range,size),headers={'Content-Type':type,'Accept-Ranges':'bytes','Cache-Control':'no-cache'};
-  if(range===false){res.writeHead(416,{...headers,'Content-Range':'bytes */'+size});return res.end();}
-  const status=range?206:200;headers['Content-Length']=range?range.end-range.start+1:size;
-  if(range)headers['Content-Range']='bytes '+range.start+'-'+range.end+'/'+size;
-  res.writeHead(status,headers);if(req.method==='HEAD'||size===0)return res.end();
-  const stream=createReadStream(f,range||{});stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());return stream.pipe(res);
+ if(['/preload/background.webp','/preload/notice-1.webp','/preload/notice-2.webp'].includes(path)&&req.method==='GET'){
+  const file=resolve(root,'public'+path);
+  if(!existsSync(file)){res.writeHead(204,{'Cache-Control':'no-store'});return res.end()}
+  res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'no-cache'});
+  return createReadStream(file).pipe(res);
  }
- if(req.method==='GET'&&path==='/preload/source.json'){
-  const url=process.env.SKY_ASSET_PACK_URL||'';
-  return json(res,200,{url:url.startsWith('https://')?url:''});
- }
- if(req.method==='GET'&&routes[path]){const [rel,type]=routes[path],f=resolve(root,rel);if(!existsSync(f))return json(res,path.startsWith('/assets/')?404:503,{error:path.startsWith('/assets/')?'Optional art not installed':'Run npm install first'});res.writeHead(200,{'Content-Type':type,'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
+ if(req.method==='GET'&&routes[path]){const [rel,type]=routes[path],f=resolve(root,rel);
+  if(clientDist&&/\.m?js$/.test(rel)){
+   if(!Object.hasOwn(clientDist,rel))return json(res,404,{error:'Not in client build'});
+   const data=clientDist[rel];
+   res.writeHead(200,{'Content-Type':type,'Content-Length':Buffer.byteLength(data),'Cache-Control':'no-store'});
+   return res.end(data);
+  }
+  if(!existsSync(f))return json(res,path.startsWith('/assets/')?404:503,{error:path.startsWith('/assets/')?'Optional art not installed':'Run npm install first'});res.writeHead(200,{'Content-Type':type,'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  json(res,404,{error:'not found'});
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
 const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(visitMode?`Sky Arcade: first-person walk http://${host}:${port}  ·  flight http://${host}:${port}/fly`:`Sky Arcade: http://${host}:${port}`));

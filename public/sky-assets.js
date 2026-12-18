@@ -1,4 +1,4 @@
-// Optional, verified local storage for heavy assets only. Never handle HTML, tokens, game APIs or WSS.
+// Verified local storage for heavy assets only. Never handle HTML, tokens, game APIs or WSS.
 importScripts('/preload/catalog.js');
 const name='sky-assets-'+SKY_PACK.version;
 const index=new Map(SKY_PACK.files.map(row=>[row[0],row]));
@@ -7,7 +7,7 @@ self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{
  const req=e.request,url=new URL(req.url);
  if(url.origin!==self.location.origin||!['GET','HEAD'].includes(req.method)||!index.has(url.pathname))return;
- e.respondWith(local(req,url.pathname).catch(()=>null).then(r=>r||fetch(req)));
+ e.respondWith(local(req,url.pathname).catch(()=>null).then(r=>r||new Response(null,{status:404})));
 });
 async function local(req,path){
  const cache=await caches.open(name);

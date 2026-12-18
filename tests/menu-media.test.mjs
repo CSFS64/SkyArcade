@@ -29,7 +29,7 @@ test('menu pages share one media pair and entry is gated',()=>{
  assert.match(html,/id="menuVolume"[^>]*value="100"/);
  assert.match(server,/spawnAfterGroundContact\(reason,spawnPoint\)/);
  assert.match(server,/if\(spawn\)save\.run\(spawn\.x,spawn\.y,spawn\.z/);
- assert.match(server,/MenuPage_Background\.mp4/);assert.match(server,/Closer \[LvUsP58IkWU\]\.mp3/);
+ assert.match(read('scripts/build-browser-pack.py'),/MenuPage_Background\.mp4/);assert.match(read('scripts/build-browser-pack.py'),/Closer \[LvUsP58IkWU\]\.mp3/);
 });
 
 function mockMenu({rejectFirst=false,saved=null}={}){
@@ -148,7 +148,7 @@ test('takeoff media route and cinematic gate preserve resume and first-frame req
  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
  const html=read('public/index.html'),main=read('public/main.mjs'),server=read('server.mjs'),css=read('public/style.css');
  assert.match(html,/id="takeoffVideo" playsinline preload="metadata"[^>]*src="\/menu-media\/takeoff\.mp4"/);
- assert.match(server,/public\/assets\/menu\/Takeoff\.mp4/);
+ assert.match(read('scripts/build-browser-pack.py'),/Takeoff\.mp4/);
  assert.match(main,/await beginFlight\(mode,wantsFilm\)/);
  assert.match(main,/takeoffMedia\.waitUntil\(TAKEOFF_MIN_SECONDS\)/);
  assert.match(main,/if\(!frameReady\)\{const failure=videoPreview\.signalStatus\(\)\.lastFailure;throw Error\(/);
