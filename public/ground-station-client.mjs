@@ -313,7 +313,7 @@ cv.addEventListener('pointerup',e=>{
 });
 cv.addEventListener('pointercancel',()=>{drag=null;cv.classList.remove('dragging');});
 cv.addEventListener('contextmenu',e=>{if(!drawing)return;e.preventDefault();const r=cv.getBoundingClientRect();let nearest=-1,d=13;for(const [i,p] of points.entries()){const q=screen(p.x,p.z),v=Math.hypot(q.x-(e.clientX-r.left),q.y-(e.clientY-r.top));if(v<d){d=v;nearest=i;}}if(nearest>=0){points.splice(nearest,1);updateDraft();}});
-async function req(path,options={}){const r=await fetch(path,{...options,signal:AbortSignal.timeout(5000)});if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});return r.json();}
+async function req(path,options={}){if(location.pathname==="/station/")path="/station"+path;const r=await fetch(path,{...options,signal:AbortSignal.timeout(5000)});if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});return r.json();}
 function clearTelemetry(){telemetry=null;$('follow').disabled=true;listWatchables([]);redraw();}
 async function poll(){
  if(busy)return;

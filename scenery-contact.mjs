@@ -8,7 +8,7 @@ import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
 import {flightSweep,batches} from './flight-contact.mjs';
 import {contactAssets} from './contact-assets.mjs';
-import {buildStructure,applyBlast,collapse,newState,packState,structureBoxes} from './public/structure.mjs';
+import {buildStructure,applyBlast,collapse,newState,packState,unpackState,structureBoxes} from './public/structure.mjs';
 
 // Damaged buildings (by id "tileX,tileZ,homeIndex"): their structure, state, and the triangles of what still
 // stands, which replace the intact model in collision sweeps.
@@ -211,6 +211,17 @@ export async function makeSceneryContact(world){
  // that follows in stages, and the packed state.
  // Every building as it was (the hourly restoration).
  contact.restore=()=>damaged.clear();
+ contact.snapshot=list=>{
+  for(const {bid,asset:key,state} of list||[]){
+   if(damaged.get(bid)?.packed===state)continue;
+   const [x,z,i]=bid.split(',').map(Number),h=villageForTile(world,x,z)?.homes[i],a=assets.buildings.get(key);
+   if(!h||!a)continue;
+   const d=structureFor(bid,h,key,a,0);if(!d)continue;
+   d.state=unpackState(d.S,state);d.packed=state;
+   d.triangles=d.state.alive.includes(0)?standing(d):null;
+   damaged.set(bid,d);
+  }
+ };
  contact.blast=(p,W)=>{
   const s=world.tileSize,reach=Math.cbrt(W)*24,out=[];
   for(let x=Math.floor((p.x-reach)/s);x<=Math.floor((p.x+reach)/s);x++)for(let z=Math.floor((p.z-reach)/s);z<=Math.floor((p.z+reach)/s);z++){

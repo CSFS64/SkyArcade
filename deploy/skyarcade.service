@@ -1,0 +1,21 @@
+[Unit]
+Description=SkyArcade multiplayer
+After=network.target
+
+[Service]
+Type=simple
+User=skyarcade
+WorkingDirectory=/srv/skyarcade/current
+Environment=HOST=127.0.0.1 PORT=5180 SKY_GROUND_HOST=127.0.0.1 SKY_GROUND_PORT=5181
+Environment=SKY_DB=/var/lib/skyarcade/sky.sqlite
+EnvironmentFile=/etc/skyarcade.env
+ExecStart=/usr/bin/env node server.mjs
+StateDirectory=skyarcade
+UMask=0077
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

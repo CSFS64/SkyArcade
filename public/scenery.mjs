@@ -348,8 +348,8 @@ export async function makeStreamForest(world,scene,renderer,weather){
   // Game-ready walk meshes. The original broadleaf exceeded the triangle budget
   // even at one instance, leaving a flat card right in front of the camera.
   const own=id==='poplar'||id==='birch',tree=id==='pine_tree_01'?'pine':own?id:'orchard';
-  const url=SCENE_PROFILE.walk||own?'/assets/models/village-kit/'+tree+'.glb':'/assets/models/'+id+'/tree.gltf';
-  let compact=SCENE_PROFILE.walk||own;
+  let compact=SCENE_PROFILE.walk||own||globalThis.location?.protocol==='https:';
+  const url=compact?'/assets/models/village-kit/'+tree+'.glb':'/assets/models/'+id+'/tree.gltf';
   const {scene:model}=await loader.loadAsync(url).catch(error=>{
    if(compact)throw error;
    // The full-size forest buffer is optional on a fresh checkout.

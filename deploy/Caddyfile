@@ -1,0 +1,21 @@
+{
+ auto_https disable_redirects
+}
+https://{$SKY_DOMAIN} {
+ encode gzip
+ @foreign {
+  method POST
+  header Origin *
+  not header Origin https://{$SKY_DOMAIN}
+ }
+ respond @foreign 403
+ @deny not method GET HEAD POST
+ respond @deny 405
+ header X-Content-Type-Options nosniff
+ handle_path /station/* {
+  reverse_proxy 127.0.0.1:5181
+ }
+ handle {
+  reverse_proxy 127.0.0.1:5180
+ }
+}

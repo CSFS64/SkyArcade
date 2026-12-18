@@ -15,7 +15,8 @@ def read_state(s):
     f = s['fdm']
     return dict(x=s['x'], y=f['position/h-sl-ft']*FT, z=s['z'],
                 pitch=f['attitude/theta-rad'], bank=f['attitude/phi-rad'], heading=f['attitude/psi-rad'],
-                speed=f['velocities/vc-kts']*KNOT, power=s['power'])
+                vx=f['velocities/v-east-fps']*FT, vy=-f['velocities/v-down-fps']*FT,
+                vz=-f['velocities/v-north-fps']*FT, speed=f['velocities/vc-kts']*KNOT, power=s['power'])
 
 def set_weather(f, weather):
     # Fictional game-wide weather supplied by the server, never the browser.

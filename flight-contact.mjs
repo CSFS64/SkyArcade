@@ -1,10 +1,13 @@
 // Continuous box vs triangle test. All calculations take place in aircraft
 // coordinates. Translate the triangle by -travel instead of moving each cell.
-import {readFileSync} from 'node:fs';
+
 import {Vector3,Quaternion,Matrix4,Box3} from 'three';
 
-const bytes=readFileSync(new URL('./public/assets/models/aircraft/aircraft.glb',import.meta.url));
-const {cells,rotor}=JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12))).extras;
+const bytes=typeof window==='undefined'
+ ?(await import('node:fs')).readFileSync(new URL('./public/assets/models/aircraft/aircraft.glb',import.meta.url))
+ :new Uint8Array(await (await fetch('/assets/models/aircraft/aircraft.glb')).arrayBuffer());
+const length=new DataView(bytes.buffer,bytes.byteOffset).getUint32(12,true);
+const {cells,rotor}=JSON.parse(new TextDecoder().decode(bytes.subarray(20,20+length))).extras;
 // A spinning propeller covers a disc. Slice the disc so its corners are empty.
 const [rx,ry,rz,r,h]=rotor;
 for(let i=-10;i<10;i++){

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地资源 · SkyArcade</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% 0%,#183648 0,transparent 66%),#0b1019;color:#f5f9fc;font:16px/1.7 "Microsoft YaHei",sans-serif;min-height:100vh;display:grid;place-items:center}
+main{width:min(660px,90%);padding:42px 0}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #344552;padding-bottom:20px}
+b{font:italic 1000 27px Arial;letter-spacing:-2px;color:#ffe843}small{font:13px monospace;color:#93aabc}
+h1{margin:40px 0 10px;line-height:1.35;font-size:clamp(26px,5vw,39px)}p{color:#b3c4d1;margin:12px 0}
+section{margin:32px 0;border:1px solid #324554;border-radius:14px;padding:24px;background:#101e2bc9}
+nav{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}button,a{border:0;font:bold 15px "Microsoft YaHei",sans-serif;cursor:pointer;padding:13px 19px;border-radius:6px;background:#ffe84b;color:#131820;text-decoration:none}
+button.secondary{background:#263b4a;color:white}button:disabled{opacity:.45;cursor:default}button:hover,a:hover{filter:brightness(1.1)}
+#meter{height:6px;background:#294050;border-radius:6px;overflow:hidden;margin:14px 0}#bar{height:100%;width:0;background:#67e4ee;transition:width .2s}#status{color:#80edf0;overflow-wrap:anywhere}
+footer{font-size:14px;color:#92a9b8}#clear{background:none;color:#97b2c3;font-size:13px;padding:15px 0;text-decoration:underline}#open{display:inline-block}#open[hidden]{display:none}
+</style></head>
+<body><main><header><b>SKYARCADE</b><small id="size">LOCAL ASSETS</small></header>
+<h1>把飞行资源存到浏览器</h1>
+<p>模型、纹理、音乐和起飞视频只需准备一次。下次用同一浏览器打开游戏，就能直接读取本地资源。登录和联机仍需联网。</p>
+<section><strong id="status" role="status">正在检查本地资源…</strong>
+<div id="meter"><div id="bar"></div></div><small id="count"></small>
+<nav><input type="file" id="file" accept=".pak" hidden><button id="choose" disabled>导入 SkyArcade.pak</button><button id="download" class="secondary" disabled>在线预加载</button><a id="open" href="/" hidden>进入游戏 →</a></nav></section>
+<footer>已有资源包时，选择导入即可，文件不会上传。在线预加载会消耗流量，中途关闭后可从已完成的文件继续。请使用普通窗口，清除网站数据或浏览器回收空间后需要重新准备。<br>
+<button id="clear" disabled>清除本地资源</button>　<a href="/" style="background:none;color:#adc4d1;font-size:13px">直接打开网页版</a></footer>
+<script src="/preload/catalog.js"></script><script src="/preload/import.js"></script>
+</main></body></html>

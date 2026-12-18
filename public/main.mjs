@@ -51,10 +51,32 @@ function resizeView(){
 }
 let sessionEnding=false;
 let walkerAvatars=null; // residents on foot in the same world (first-person walk, --visit)
-let gpuProfiler=null;let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,peers=null,busy=false,netTimer=null,netEpoch=0;
+let gpuProfiler=null;let renderer,scene,camera,lighting,sceneOutput,seed,local,token,scenery,worldRevision,joined=false,peers=null,link=null,netTimer=null,netEpoch=0;
 let flight={speed:0,power:.65,pitch:0,bank:0,heading:0};
 let crashFx=null,crashSeq=-1,damageSeq=-1,damageEpoch=-1,destruction=null; // shared crash explosions (crash-fx.mjs)
-function acceptCrashes(r){if(!crashFx||!r)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;if(destruction&&Number.isSafeInteger(r.damageEpoch)&&r.damageEpoch!==damageEpoch){if(damageEpoch>=0)destruction.reset();damageEpoch=r.damageEpoch;}if(destruction){destruction.crashes(r.crashes);destruction.snapshot(r.damage);}if(Number.isSafeInteger(r.damageSeq))damageSeq=r.damageSeq;}
+let contact=null,carRows=[],sweepFlight;
+async function prepareContact(world){
+ if(world.generator!=='fictional-rolling-v1')return;
+ const {makeSceneryContact}=await import('./scenery-contact.mjs');
+ contact=await makeSceneryContact(world);
+ let warmed=-Infinity;
+ sweepFlight=(a,b)=>{
+  const clearance=Math.min(a.y-elevation(world,a.x,a.z),b.y-elevation(world,b.x,b.z));
+  if(clearance<150&&performance.now()-warmed>1500){contact.warm(a);warmed=performance.now()}
+  if(clearance>=90)return;
+  const cars=carRows.filter(([,id,x,z])=>Math.abs(x-b.x)<25&&Math.abs(z-b.z)<25)
+   .map(([,id,x,z,yaw])=>[id,x,z,yaw,x,z,yaw]);
+  return contact(a,b,cars);
+ };
+}
+function acceptCrashes(r){
+ if(r?.ambient?.cars)carRows=r.ambient.cars;
+ if(contact&&r){
+  if(Number.isSafeInteger(r.damageEpoch)&&r.damageEpoch!==damageEpoch)contact.restore();
+  for(const event of r.crashes||[])contact.snapshot(event.damage);
+  contact.snapshot(r.damage);
+ }
+ if(!crashFx||!r)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;if(destruction&&Number.isSafeInteger(r.damageEpoch)&&r.damageEpoch!==damageEpoch){if(damageEpoch>=0)destruction.reset();damageEpoch=r.damageEpoch;}if(destruction){destruction.crashes(r.crashes);destruction.snapshot(r.damage);}if(Number.isSafeInteger(r.damageSeq))damageSeq=r.damageSeq;}
 let worldClock=()=>Date.now(),clockMode='real';
 async function syncClock(){const start=performance.now();const r=await api('/api/clock',undefined,false);clockMode=r.mode||'real';worldClock=clockMode==='frozen'?()=>r.epochMs:clockFromSample(r.epochMs,start,performance.now(),Number.isFinite(r.rate)?r.rate:1);}
 let flightKind=null,leavingFlight=false;
@@ -101,7 +123,7 @@ async function api(path,body,auth=true){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{
   ...(worldRevision?{'X-Sky-World':worldRevision}:{}),...(body===undefined?{}:{'Content-Type':'application/json'}),
   ...(auth&&credential?{Authorization:'Bearer '+credential}:{})
- },body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(4000)});
+ },body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(path==='/api/civilian/step'?4000:15000)});
  let data;
  try{data=await response.json();}catch(e){if(response.ok)throw e;}
  if(sessionEnding||credential&&credential!==token)throw Object.assign(Error('会话已结束'),{status:401,code:'session_invalid'});
@@ -164,7 +186,7 @@ const missionUI=makeMissionUI({api,isolated:isolatedSession,getToken:()=>token,s
 function handleSessionLoss(){
  if(sessionEnding)return;
  sessionEnding=true;
- joined=false;++netEpoch;clearInterval(netTimer);netTimer=null;
+ joined=false;++netEpoch;clearInterval(netTimer);netTimer=null;link?.close();
  keys.clear();clearMouse();videoPreview.suspend();takeoffMedia.stop();
  location.reload();
 }
@@ -182,9 +204,18 @@ async function beginFlight(mode,hold){
  const data=await api('/api/join',{token:token||undefined,name:$('name').value,prepare:true},false);
  token=data.token;local=data.player;persistFlightToken();
  const hudSent=hudVersion;
- const r=await api('/api/civilian/begin',{mode,hold,name:$('name').value,osd:hudLayout.savedProfile()});
+ const scope=crypto.randomUUID().replaceAll('-','');
+ const [{createEngine,protocol},{FlightLink}]=await Promise.all([import('./fdm/engine.mjs'),import('./fdm/link.mjs')]);
+ const engine=await createEngine();
+ const r=await api('/api/civilian/begin',{protocol,flightNetVersion:1,flightNetScope:scope,mode,hold,name:$('name').value,osd:hudLayout.savedProfile()});
+ try{
+  link=new FlightLink(engine,r,{token,world:worldRevision,post:body=>api('/api/civilian/step',body),
+   onState:receiveFlight,onError:flightFailed,sweep:sweepFlight});
+ }catch(e){
+  await api('/api/civilian/exit',{flightNetScope:scope,flightNetId:r.net?.id}).catch(()=>{});throw e;
+ }
  sentHudVersion=hudSent;
- teamMenu.sync(r.team??null);restore(r.state,true);scenery.acceptAmbient(r.ambient);
+ teamMenu.sync(r.team??null);restore(link.state,true);scenery.acceptAmbient(r.ambient);carRows=r.ambient?.cars??[];
  if(r.station)gameVideoQuality?.setStation(r.station);
  gameVideoQuality?.reset();videoPreview.resetQuality();compass.setWeather(r.weather);
  syncPeers(r.peers);walkerAvatars?.sync(r.walkers);
@@ -314,27 +345,36 @@ function controls(dt){
  const increment=axis('throttleIncrease','throttleDecrease')+readButton(p,prefs.throttleUp)-readButton(p,prefs.throttleDown);
  throttle=clamp(throttle+increment*dt*.32,0,1);return {...command,throttle};
 }
-async function network(){
- if(sessionEnding||!joined||needsRestart||busy||leavingFlight||missionUI.busy()||(launching&&!launchStarted))return;
- const epoch=netEpoch;busy=true;
- try{
-  // Dialogs capture inputs, not simulated time. Keep sending the existing
-  // idle input packet with the current throttle until the dialog closes.
-  const c=inputBlocked()?{aileron:0,elevator:0,rudder:0,throttle}:controls(.05);
-  const hudSent=hudVersion;
-  const r=await api('/api/civilian/step',{controls:c,ambientSeq:scenery.ambientSeq,crashSeq,damageSeq,
-   ...(sentHudVersion!==hudSent?{osd:hudLayout.savedProfile()}:{})});
-  if(epoch!==netEpoch||!joined||leavingFlight)return;
-  sentHudVersion=hudSent;showHostChange(r.hostChange);
-  scenery.acceptAmbient(r.ambient);acceptCrashes(r);
-  const selected=throttle;restore(r.state);throttle=selected;compass.setWeather(r.weather);
-  syncPeers(r.peers);walkerAvatars?.sync(r.walkers);writeText('net','已连接');
- }catch(e){
-  if(sessionEnding||epoch!==netEpoch||leavingFlight||needsRestart)return;
-  if(isCrash(e.reason)){showEndScreen(e.lastState);return;}
-  if(e.status===409){returnToHall(undefined,'飞行已结束，可以重新起飞。');return;}
-  writeText('net','连接中…');
- }finally{busy=false;}
+function sampleFlight(dt){
+ if(inputBlocked())return {aileron:0,elevator:0,rudder:0,throttle};
+ const c=controls(dt);
+ // Positive pilot commands mean nose up / right. The model uses down / left.
+ return {...c,elevator:-c.elevator,rudder:-c.rudder};
+}
+function receiveFlight(r,ws){
+ if(!joined||leavingFlight||needsRestart)return;
+ if(r.hudVersion!==undefined)sentHudVersion=r.hudVersion;
+ showHostChange(r.hostChange);scenery.acceptAmbient(r.ambient);acceptCrashes(r);
+ syncPeers(r.peers);walkerAvatars?.sync(r.walkers);writeText('net',ws?'实时联机':'同步中');
+}
+function flightFailed(e){
+ if(!joined||needsRestart||sessionEnding)return;
+ if(isCrash(e.reason)){
+  const p=link?.impact?.state,q=e.lastState;
+  showEndScreen(p&&q&&Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)<1?p:q);return;
+ }
+ if(e.status===401){missionUI.invalidateSession(e.code,token);return}
+ const id=link.identity;
+ if(e.status!==409)void api('/api/civilian/exit',id).catch(()=>{});
+ returnToHall(undefined,e.message||'飞行已结束，可以重新起飞。');
+}
+function network(){
+ if(!joined||needsRestart||!link||leavingFlight||launching||sessionEnding)return;
+ if(document.hidden)step();
+ if(!joined||link.closed)return;
+ if(performance.now()-link.lastReply>2000)writeText('net','等待服务器确认');
+ link.send({ambientSeq:scenery.ambientSeq,crashSeq,damageSeq,
+   ...(sentHudVersion!==hudVersion?{hudVersion,osd:hudLayout.savedProfile()}:{})});
 }
 async function leaveCurrentFlight(){
  if(!joined||needsRestart||launching||leavingFlight)return;
@@ -342,7 +382,7 @@ async function leaveCurrentFlight(){
  for(const id of ['flightMenuClose','flightMenuBack','flightMenuConfirmExit'])$(id).disabled=true;
  writeText('flightMenuStatus','正在退出本次飞行…');
  try{
-  const r=await api('/api/civilian/exit',{});
+  const r=await api('/api/civilian/exit',link?.identity??{});
   if(!sessionEnding)returnToHall(r.team,r.team?'已退出本次飞行，仍在队伍中。':'已退出本次飞行。');
  }catch(e){if(!sessionEnding)writeText('flightMenuStatus','未能确认退出，请重试。');}
  finally{
@@ -352,7 +392,7 @@ async function leaveCurrentFlight(){
 }
 function returnToHall(teamSnapshot,message=''){
  const mode=flightKind;
- joined=false;needsRestart=false;++netEpoch;flightKind=null;clearInterval(netTimer);netTimer=null;
+ joined=false;needsRestart=false;++netEpoch;flightKind=null;clearInterval(netTimer);netTimer=null;link?.close();
  closeFlightPanels();clearEndScreen();videoPreview.suspend();
  if(teamSnapshot!==undefined)teamMenu.sync(teamSnapshot);
  const team=teamMenu.hasTeam()||(teamSnapshot===undefined&&mode==='team');
@@ -382,6 +422,7 @@ function copyEndFrame(source){
  try{endFrame.width=source.width;endFrame.height=source.height;endContext.drawImage(source,0,0);endFrame.hidden=false;endCapture=false;return true}catch{return false}
 }
 function showEndScreen(lastState){
+ link?.close();
  takeoffMedia.stop();
  needsRestart=true;closeFlightPanels();stopEndWatch();
  $('overlay').hidden=true;teamMenu.show('closed');menuMedia.setVisible(false);document.body.classList.remove('menu-open','live-menu');endNotice.hidden=true;$('endRestart').hidden=true;
@@ -485,7 +526,7 @@ async function startSpectating(id){
   const makeVector=()=>new THREE.Vector3(),makeRotation=()=>new THREE.Quaternion();
   watching={id:null,position:makeVector(),targetPosition:makeVector(),rotation:makeRotation(),targetRotation:makeRotation(),
    requested:null,pilots:[],hudKey:'',lastHud:-Infinity,busy:false,lastReply:performance.now(),lastDraw:-Infinity};
-  if(fromEnd){joined=false;needsRestart=false;++netEpoch;flightKind=null;clearInterval(netTimer);netTimer=null;}
+  if(fromEnd){joined=false;needsRestart=false;++netEpoch;flightKind=null;clearInterval(netTimer);netTimer=null;link?.close();}
   if(thermalView)setThermalView(false);
   if(ownAircraft)ownAircraft.object.visible=false;
   clearEndScreen();setLobby(false);
@@ -645,7 +686,7 @@ function stopForVideoFailure(){
  returnToHall();preflightReady=false;showPreflightFailure();$('videoCheckRetry').disabled=false;
  writeText('videoCheckStatus','视频处理失败，请重新检测');if(failure)console.error('Video processing failed',failure);
  writeText('net','视频处理不可用');
- if(oldToken)fetch('/api/civilian/exit',{method:'POST',headers:{Authorization:'Bearer '+oldToken,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});
+ if(oldToken)fetch('/api/civilian/exit',{method:'POST',headers:{Authorization:'Bearer '+oldToken,'X-Sky-World':worldRevision},body:JSON.stringify(link?.identity??{}),keepalive:true}).catch(()=>{});
 }
 function launchProgress(value,message){$('launchFill').style.width=value+'%';$('launchProgress').setAttribute('aria-valuenow',String(value));writeText('launchStatus',message);}
 async function waitForVideoFrame(){
@@ -681,7 +722,7 @@ async function launchFlight(mode){
   launchProgress(32,'正在建立连接…');
   await beginFlight(mode,wantsFilm);
   // Do not advance the client's network step loop until the view is revealed.
-  // The existing server still owns the flight after begin.
+  // Both engines wait for the first post-reveal control sample.
   if(wantsFilm){videoPreview.suspend();try{await prepareScene();}finally{if(livePresentation())videoPreview.resume();}}
   launchProgress(72,'正在等待稳定视频画面…');
   const filmWait=film?takeoffMedia.waitUntil(TAKEOFF_MIN_SECONDS):Promise.resolve(true);
@@ -710,7 +751,7 @@ async function launchFlight(mode){
   if(!ok||!tail)takeoffMedia.stop();
   if(!ok&&!sessionEnding&&!(joined&&endAt!==null&&!endMenu)){
    if(joined){
-    let snapshot;try{snapshot=(await api('/api/civilian/exit',{})).team;}catch{}
+    let snapshot;try{snapshot=(await api('/api/civilian/exit',link?.identity??{})).team;}catch{}
     if(!sessionEnding)returnToHall(snapshot);
    }else{
     setLobby(true);
@@ -776,14 +817,23 @@ addEventListener('blur',()=>{keys.clear();clearMouse()});document.addEventListen
 addEventListener('pageshow',e=>{if(e.persisted)teamPresence();});
 addEventListener('pagehide',e=>{
  if(e.persisted)return;
- takeoffMedia.stop();videoPreview.dispose();
+ link?.close();takeoffMedia.stop();videoPreview.dispose();
  teamPresence(true);
  // Existing solo cleanup still works. A team browser's brief disappearance is
  // only a hint, so a refresh or delayed request cannot disband its room.
- if(joined&&token&&!teamMenu.hasTeam())fetch('/api/leave',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Sky-World':worldRevision},keepalive:true}).catch(()=>{});
+ if(joined&&token&&!teamMenu.hasTeam())fetch('/api/leave',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Sky-World':worldRevision},body:JSON.stringify(link?.identity??{}),keepalive:true}).catch(()=>{});
 });
 function dead(x){return !Number.isFinite(x)||Math.abs(x)<.13?0:clamp(x,-1,1);}
-function step(dt){if(!joined)return;const t=1-Math.exp(-dt*22);pos.lerp(desiredPos,t);rot.slerp(desiredRot,t);cameraPose();}
+// The camera follows the local JSBSim state. No flight-control feedback or network interpolation.
+function step(){
+ if(!joined||!link||link.closed||launching||needsRestart)return;
+ try{
+  const state=link.advance(performance.now(),sampleFlight);
+  if(!state)return;
+  restore(state,true);
+  compass.setWeather(link.engine.weather);
+ }catch(e){console.error(e);link.fail({message:'本地飞行模拟出错，请重新起飞。'})}
+}
 let last=performance.now(),lastDraw=0,frames=0,lastFps=last,fps=0,lastTelemetry=-Infinity,measuringFps=false;
 // LWIR actions use configurable bindings (default T, Shift+T).
 let thermalView=false,lastThermalOsd=-Infinity,thermalHintTimer=null,padThermalToggle=false,padThermalPalette=false;
@@ -840,8 +890,10 @@ function updateTelemetry(now,ended=false){
  writeText('performanceReadout',`渲染 ${renderRate} FPS · 视频 ${videoRate} FPS · 帧龄 ${frameAge} ms`);
  if(document.body.classList.contains('show-diagnostics'))writeText('linkTelemetry',formatSignalTelemetry({...signal,renderFps:fps}));
 }
-function loop(now){requestAnimationFrame(loop);if(watching){renderSpectating(now);return;}if(preparingScene||transferActive){last=now;lastPerfFrame=null;return;}if(livePresentation()&&lastPerfFrame!==null&&now-lastPerfFrame>50){perfLongFrames.push({at:Math.round(now),ms:Math.round(now-lastPerfFrame),pending:scenery.stats().pending??0,previous:previousFrameState,stages:Object.fromEntries(Object.entries(frameStages).map(([k,v])=>[k,Math.round(v*10)/10])),hidden:document.hidden,focused:document.hasFocus()});if(perfLongFrames.length>120)perfLongFrames.shift();}frameStages={};lastPerfFrame=livePresentation()?now:null;let dt=Math.min(.08,(now-last)/1000);last=now;if(livePresentation())step(dt);if(livePresentation()&&presentation.video.linkMode==='dynamic'&&gameVideoQuality)videoPreview.updateQuality(gameVideoQuality.sample(now,pos,flight,presentation.video));const showHud=hudLayout.active||endAt!==null||livePresentation();if(showHud!==hudVisible||(showHud&&endAt===null&&now-lastHud>=HUD_INTERVAL_MS)){const hudDt=Math.min(.25,Math.max(0,(now-lastHud)/1000));lastHud=now;hudVisible=showHud;compass.update(rot,hudDt,showHud);rollHud.update(rot,showHud);}updateEndScreen(now);updateThermalOsd(now,showHud);pollThermalButtons();if(!livePresentation()&&!endCapture)warmWorld(now);if(!livePresentation()){measuringFps=false;frames=0;fps=0;lastFps=now;if(!endCapture)return;}else if(!measuringFps){measuringFps=true;frames=0;fps=0;lastFps=now;}peers?.update(dt);ownAircraft?.update(dt,0,flight.power??throttle);walkerAvatars?.update(dt);if((endCapture||livePresentation())&&now-lastDraw>=1000/renderLimit){lastDraw=now-(now-lastDraw)%(1000/renderLimit);const epoch=worldClock(now),light=timedStage('lighting',()=>lighting.update(epoch,now/1000));timedStage('sceneryUpdate',()=>scenery.update(camera,now/1000,epoch));if(crashFx)timedStage('crashFx',()=>crashFx.update(camera,now));if(destruction)timedStage('destruction',()=>destruction.update(now,camera));timedStage('materialRegister',()=>lighting.register());$('worldClock').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2'+(clockMode==='frozen'?' · 已固定':'');if(new URLSearchParams(location.search).get('lighting')==='1')$('worldClock').textContent+=' · '+sceneOutput.mode+' · 日照 '+light.elevation.toFixed(1)+'° · 阴影 '+lighting.shadowMaps()+'/3';if(thermalView)sceneOutput.setThermalAir(lighting.thermalClimate?.airC);sceneOutput.setGrade(balance.settings(grade.settings()),now);gpuProfiler?.poll();gpuProfiler?.begin();try{timedStage('renderSubmit',()=>sceneOutput.render(scene,camera));}finally{gpuProfiler?.end();}scenery.setFrameCost(frameStages.renderSubmit??0);previousFrameState={at:Math.round(now),heading:flight.heading,thermal:thermalView,triangles:(sceneOutput.stats??renderer.info.render).triangles,calls:(sceneOutput.stats??renderer.info.render).calls,programs:renderer.info.programs?.length??null,gpu:gpuProfiler?.report()};if(endCapture){endCapture=false;timedStage('videoCapture',()=>videoPreview.captureFinal(performance.now()));}else if(endAt===null)timedStage('videoCapture',()=>videoPreview.capture(performance.now()));if(sceneOutput.gradeSupported&&!thermalView)timedStage('imageBalance',()=>balance.sample(grade.settings(),now));if(livePresentation())frames++;}if(livePresentation())timedStage('videoPresent',()=>videoPreview.present(now));if(livePresentation()&&!launching&&(videoPreview.stats().mode==='failed'||!presentation.video.enabled)){stopForVideoFailure();return;}const fpsSample=livePresentation()&&now-lastFps>=1000;if(fpsSample){fps=frames*1000/(now-lastFps);frames=0;lastFps=now;}if(livePresentation()&&now-lastTelemetry>=250)updateTelemetry(now);if(fpsSample&&document.body.classList.contains('show-diagnostics')){$('renderstats').textContent=`${renderer.domElement.width} × ${renderer.domElement.height} | ${(sceneOutput.stats??renderer.info.render).triangles.toLocaleString()} 三角面 | ${(sceneOutput.stats??renderer.info.render).calls} 绘制 | ${scenery.stats().near} 树木${scenery.stats().tiles!==undefined?' | '+scenery.stats().tiles+' 瓦片 · '+scenery.stats().pending+' 排队 · '+scenery.stats().failures+' 错误 · '+(scenery.stats().hamlets??0)+' 村落':''}`;const vs=videoPreview.stats();$('videoDiagnostics').textContent=vs.mode==='avc'||vs.mode==='approx'?`${vs.fps.toFixed(1)} 视频帧/秒 | ${vs.age.toFixed(0)} 毫秒画面延迟 | ${vs.mode==='avc'?vs.decodeAge.toFixed(0)+' 毫秒解码延迟 | ':''}${vs.discarded+(vs.workerDrops??0)} 丢帧/周期 | ${(vs.intervalMs??0).toFixed(1)} 毫秒帧间隔${vs.mode==='avc'?' | 编码 '+(vs.encodeMs??0).toFixed(1)+' 毫秒 / 解码 '+(vs.decodeMs??0).toFixed(1)+' ms':''}`:'视频：'+({avc:'编码',approx:'预览',raw:'原始',starting:'启动中',suspended:'已暂停'}[vs.mode]||'未知');if(vs.gameQuality!==null&&vs.linkMode==='dynamic')$('videoDiagnostics').textContent+=' | 游戏画质 '+Math.round(vs.gameQuality*100)+'%';$('renderstats').textContent+=' | 长帧 '+perfLongFrames.length+' · 渲染提交峰值 '+Math.round(perfStages.renderSubmit?.max??0)+' ms';$('gradeStatus').textContent=sceneOutput.gradeSupported?'画面调色：'+(grade.settings().enabled?'开启':'关闭'):'直接渲染';}}
+function loop(now){requestAnimationFrame(loop);if(watching){renderSpectating(now);return;}if(preparingScene||transferActive){last=now;lastPerfFrame=null;return;}if(livePresentation()&&lastPerfFrame!==null&&now-lastPerfFrame>50){perfLongFrames.push({at:Math.round(now),ms:Math.round(now-lastPerfFrame),pending:scenery.stats().pending??0,previous:previousFrameState,stages:Object.fromEntries(Object.entries(frameStages).map(([k,v])=>[k,Math.round(v*10)/10])),hidden:document.hidden,focused:document.hasFocus()});if(perfLongFrames.length>120)perfLongFrames.shift();}frameStages={};lastPerfFrame=livePresentation()?now:null;let dt=Math.min(.08,(now-last)/1000);last=now;if(livePresentation())step();if(livePresentation()&&presentation.video.linkMode==='dynamic'&&gameVideoQuality)videoPreview.updateQuality(gameVideoQuality.sample(now,pos,flight,presentation.video));const showHud=hudLayout.active||endAt!==null||livePresentation();if(showHud!==hudVisible||(showHud&&endAt===null&&now-lastHud>=HUD_INTERVAL_MS)){const hudDt=Math.min(.25,Math.max(0,(now-lastHud)/1000));lastHud=now;hudVisible=showHud;compass.update(rot,hudDt,showHud);rollHud.update(rot,showHud);}updateEndScreen(now);updateThermalOsd(now,showHud);pollThermalButtons();if(!livePresentation()&&!endCapture)warmWorld(now);if(!livePresentation()){measuringFps=false;frames=0;fps=0;lastFps=now;if(!endCapture)return;}else if(!measuringFps){measuringFps=true;frames=0;fps=0;lastFps=now;}peers?.update(dt);ownAircraft?.update(dt,0,flight.power??throttle);walkerAvatars?.update(dt);if((endCapture||livePresentation())&&now-lastDraw>=1000/renderLimit){lastDraw=now-(now-lastDraw)%(1000/renderLimit);const epoch=worldClock(now),light=timedStage('lighting',()=>lighting.update(epoch,now/1000));timedStage('sceneryUpdate',()=>scenery.update(camera,now/1000,epoch));if(crashFx)timedStage('crashFx',()=>crashFx.update(camera,now));if(destruction)timedStage('destruction',()=>destruction.update(now,camera));timedStage('materialRegister',()=>lighting.register());$('worldClock').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2'+(clockMode==='frozen'?' · 已固定':'');if(new URLSearchParams(location.search).get('lighting')==='1')$('worldClock').textContent+=' · '+sceneOutput.mode+' · 日照 '+light.elevation.toFixed(1)+'° · 阴影 '+lighting.shadowMaps()+'/3';if(thermalView)sceneOutput.setThermalAir(lighting.thermalClimate?.airC);sceneOutput.setGrade(balance.settings(grade.settings()),now);gpuProfiler?.poll();gpuProfiler?.begin();try{timedStage('renderSubmit',()=>sceneOutput.render(scene,camera));}finally{gpuProfiler?.end();}scenery.setFrameCost(frameStages.renderSubmit??0);previousFrameState={at:Math.round(now),heading:flight.heading,thermal:thermalView,triangles:(sceneOutput.stats??renderer.info.render).triangles,calls:(sceneOutput.stats??renderer.info.render).calls,programs:renderer.info.programs?.length??null,gpu:gpuProfiler?.report()};if(endCapture){endCapture=false;timedStage('videoCapture',()=>videoPreview.captureFinal(performance.now()));}else if(endAt===null)timedStage('videoCapture',()=>videoPreview.capture(performance.now()));if(sceneOutput.gradeSupported&&!thermalView)timedStage('imageBalance',()=>balance.sample(grade.settings(),now));if(livePresentation())frames++;}if(livePresentation())timedStage('videoPresent',()=>videoPreview.present(now));if(livePresentation()&&!launching&&(videoPreview.stats().mode==='failed'||!presentation.video.enabled)){stopForVideoFailure();return;}const fpsSample=livePresentation()&&now-lastFps>=1000;if(fpsSample){fps=frames*1000/(now-lastFps);frames=0;lastFps=now;}if(livePresentation()&&now-lastTelemetry>=250)updateTelemetry(now);if(fpsSample&&document.body.classList.contains('show-diagnostics')){$('renderstats').textContent=`${renderer.domElement.width} × ${renderer.domElement.height} | ${(sceneOutput.stats??renderer.info.render).triangles.toLocaleString()} 三角面 | ${(sceneOutput.stats??renderer.info.render).calls} 绘制 | ${scenery.stats().near} 树木${scenery.stats().tiles!==undefined?' | '+scenery.stats().tiles+' 瓦片 · '+scenery.stats().pending+' 排队 · '+scenery.stats().failures+' 错误 · '+(scenery.stats().hamlets??0)+' 村落':''}`;const vs=videoPreview.stats();$('videoDiagnostics').textContent=vs.mode==='avc'||vs.mode==='approx'?`${vs.fps.toFixed(1)} 视频帧/秒 | ${vs.age.toFixed(0)} 毫秒画面延迟 | ${vs.mode==='avc'?vs.decodeAge.toFixed(0)+' 毫秒解码延迟 | ':''}${vs.discarded+(vs.workerDrops??0)} 丢帧/周期 | ${(vs.intervalMs??0).toFixed(1)} 毫秒帧间隔${vs.mode==='avc'?' | 编码 '+(vs.encodeMs??0).toFixed(1)+' 毫秒 / 解码 '+(vs.decodeMs??0).toFixed(1)+' ms':''}`:'视频：'+({avc:'编码',approx:'预览',raw:'原始',starting:'启动中',suspended:'已暂停'}[vs.mode]||'未知');if(vs.gameQuality!==null&&vs.linkMode==='dynamic')$('videoDiagnostics').textContent+=' | 游戏画质 '+Math.round(vs.gameQuality*100)+'%';$('renderstats').textContent+=' | 长帧 '+perfLongFrames.length+' · 渲染提交峰值 '+Math.round(perfStages.renderSubmit?.max??0)+' ms';$('gradeStatus').textContent=sceneOutput.gradeSupported?'画面调色：'+(grade.settings().enabled?'开启':'关闭'):'直接渲染';}}
 if(leaseCredential)teamPresence(false,leaseCredential);
+$('resourceGate')?.remove();
+$('startGame').disabled=$('startGame').hidden=false;
 if(sessionExitNotice())menuMedia.reopenAccount();
 await menuMedia.waitForEntry();
-try{const health=await api('/api/health',undefined,false);worldRevision=health.world.revision;externalViewAllowed=health.externalViewAllowed===true;externalView=false;if(dialog.open)fillSettings();showMenuPage('account');writeText('message','');await missionUI.restore();await missionUI.waitForAdmission();showMenuPage('check');writeText('videoCheckStatus','正在加载场景…');setInterval(()=>missionUI.poll(),1000);void missionUI.poll();compass.setWeather(health.weather);await syncPresentation();if(document.hidden)videoPreview.suspend();setInterval(()=>syncPresentation().catch(()=>{}),5000);await syncClock();setInterval(()=>syncClock().catch(()=>{}),5000);initWorld(health.world);await scenery.ready;lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}writeText('message','');preflightReady=true;requestAnimationFrame(loop);await checkVideoBeforeJoin();}catch(e){$('join').disabled=true;writeText('message',String(e.message||e).startsWith('Building assets ')?'建筑资产加载失败：'+e.message:'加载失败，请刷新重试；如图形初始化失败，请检查浏览器硬件加速。');if(!missionUI.admitted()){showMenuPage('account');writeText('accountStatus','连接失败，请刷新页面重试。');}else{await setTutorialLink();showPreflightFailure();$('videoCheckRetry').disabled=false;}console.error(e);}
+try{const health=await api('/api/health',undefined,false);worldRevision=health.world.revision;externalViewAllowed=health.externalViewAllowed===true;externalView=false;if(dialog.open)fillSettings();showMenuPage('account');writeText('message','');await missionUI.restore();await missionUI.waitForAdmission();showMenuPage('check');writeText('videoCheckStatus','正在加载场景…');setInterval(()=>missionUI.poll(),1000);void missionUI.poll();compass.setWeather(health.weather);await syncPresentation();if(document.hidden)videoPreview.suspend();setInterval(()=>syncPresentation().catch(()=>{}),5000);await syncClock();setInterval(()=>syncClock().catch(()=>{}),5000);initWorld(health.world);await Promise.all([scenery.ready,prepareContact(health.world)]);lighting.register();try{await renderer.compileAsync?.(scene,camera);}catch(e){console.warn('Shader warm-up skipped',e);}writeText('message','');preflightReady=true;requestAnimationFrame(loop);await checkVideoBeforeJoin();}catch(e){$('join').disabled=true;writeText('message',String(e.message||e).startsWith('Building assets ')?'建筑资产加载失败：'+e.message:'加载失败，请刷新重试；如图形初始化失败，请检查浏览器硬件加速。');if(!missionUI.admitted()){showMenuPage('account');writeText('accountStatus','连接失败，请刷新页面重试。');}else{await setTutorialLink();showPreflightFailure();$('videoCheckRetry').disabled=false;}console.error(e);}

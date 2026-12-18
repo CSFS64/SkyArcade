@@ -1,6 +1,6 @@
 // Read position streams from the same local assets as the browser. No texture
 // decoding, network requests, WebGL or exported duplicate collision meshes.
-import {readFileSync,existsSync} from 'node:fs';
+
 import {Box3,Matrix4,Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
@@ -9,14 +9,23 @@ import {VEHICLE_ART} from './public/vehicle-art.mjs';
 import {YARD_ART} from './public/yard-art.mjs';
 import {batches} from './flight-contact.mjs';
 
-const base=new URL('./public/assets/models/',import.meta.url);
+const fs=typeof window==='undefined'?await import('node:fs'):null;
+const base=new URL(fs?'./public/assets/models/':'/assets/models/',import.meta.url);
+async function bytes(url){
+ if(fs)return fs.existsSync(url)?fs.readFileSync(url):null;
+ const response=await fetch(url);
+ if(response.status===404)return null;
+ if(!response.ok)throw Error('Missing collision asset '+url.pathname);
+ return new Uint8Array(await response.arrayBuffer());
+}
 const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 async function readScene(path){
  const url=new URL(path,base);
- if(!existsSync(url))return null;
- const data=readFileSync(url),packed=path.endsWith('.glb');
- const n=packed?data.readUInt32LE(12):0;
- const g=JSON.parse(packed?data.subarray(20,20+n):data);
+
+ const data=await bytes(url),packed=path.endsWith('.glb');
+ if(!data)return null;
+ const n=packed?new DataView(data.buffer,data.byteOffset).getUint32(12,true):0;
+ const g=JSON.parse(new TextDecoder().decode(packed?data.subarray(20,20+n):data));
  delete g.images;delete g.textures;delete g.materials;delete g.samplers;
  for(const m of g.meshes)for(const p of m.primitives)delete p.material;
 
@@ -25,15 +34,15 @@ async function readScene(path){
  else{
   const file=new URL(g.buffers[0].uri,url);
   if(!file.href.startsWith(new URL('.',url).href))throw Error('Unexpected model buffer');
-  bin=readFileSync(file);
+  bin=await bytes(file);
   delete g.buffers[0].uri;
  }
- const raw=Buffer.from(JSON.stringify(g)),json=Buffer.alloc((raw.length+3)&~3,32);
- raw.copy(json);
- const glb=Buffer.alloc(28+json.length+bin.length);
- glb.write('glTF');glb.writeUInt32LE(2,4);glb.writeUInt32LE(glb.length,8);
- glb.writeUInt32LE(json.length,12);glb.write('JSON',16);json.copy(glb,20);
- glb.writeUInt32LE(bin.length,20+json.length);glb.write('BIN',24+json.length);bin.copy(glb,28+json.length);
+ const raw=new TextEncoder().encode(JSON.stringify(g)),len=(raw.length+3)&~3;
+ const glb=new Uint8Array(28+len+bin.length),view=new DataView(glb.buffer);
+ const u32=(at,v)=>view.setUint32(at,v,true);
+ u32(0,0x46546c67);u32(4,2);u32(8,glb.length);u32(12,len);u32(16,0x4e4f534a);
+ glb.fill(32,20,20+len);glb.set(raw,20);
+ u32(20+len,bin.length);u32(24+len,0x004e4942);glb.set(bin,28+len);
  const {scene}=await loader.parseAsync(glb.buffer,'');
  scene.updateMatrixWorld(true);return scene;
 }
