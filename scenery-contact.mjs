@@ -167,7 +167,7 @@ export async function makeSceneryContact(world){
     if(dmg&&dmg.state.alive.some(v=>!v)){const c=Math.cos(dmg.angle),sn=Math.sin(dmg.angle);
      for(const [lx,ly,lz,hx,hh,hz] of structureBoxes(dmg.S,dmg.state.alive)){const cx=dmg.x+c*lx+sn*lz,cz=dmg.z-sn*lx+c*lz;
       if(Math.hypot(cx-p.x,cz-p.z)>R+Math.hypot(hx,hz))continue;
-      boxes.push([+cx.toFixed(2),+(dmg.y+ly).toFixed(2),+cz.toFixed(2),+hx.toFixed(2),+hh.toFixed(2),+hz.toFixed(2),+dmg.angle.toFixed(4)]);}
+      boxes.push([+cx.toFixed(2),+(dmg.y+ly).toFixed(2),+cz.toFixed(2),+hx.toFixed(2),+hh.toFixed(2),+hz.toFixed(2),+dmg.angle.toFixed(4),x+','+z+','+hi]);}
      continue;}
     const spec=selectVisual(family,h,world.seed,true);
     const a=assets.buildings.get(spec?'kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound):'sk-'+h.assetId);if(!a)continue;
@@ -177,7 +177,7 @@ export async function makeSceneryContact(world){
     for(const [rx,rz,rw,rd] of (h.rects?.length?h.rects:[[0,0,w,d]])){
      const cx=h.x+c*rx+sn*rz,cz=h.z-sn*rx+c*rz,ext=Math.hypot(rw,rd)/2;
      if(Math.hypot(cx-p.x,cz-p.z)>R+ext)continue;
-     boxes.push([+cx.toFixed(2),+y.toFixed(2),+cz.toFixed(2),+(rw/2).toFixed(2),+top.toFixed(2),+(rd/2).toFixed(2),+h.angle.toFixed(4)]);
+     boxes.push([+cx.toFixed(2),+y.toFixed(2),+cz.toFixed(2),+(rw/2).toFixed(2),+top.toFixed(2),+(rd/2).toFixed(2),+h.angle.toFixed(4),x+','+z+','+hi]);// last: the building's id
     }
    }
   }

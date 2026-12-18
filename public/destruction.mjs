@@ -310,6 +310,10 @@ export function makeDestruction(scene,{buildings,setHidden,groundAt,register=()=
    for(const [el,r] of L.ranges){if(el>=0&&!st.alive[el])continue;const end=el>=0&&!st.glass[el]?r[1]:r[2];if(end>r[0]){A.set(L.sorted.subarray(r[0]*3,end*3),n);n+=(end-r[0])*3;}}
    s.mesh.geometry.setDrawRange(0,n);idx.clearUpdateRanges();idx.addUpdateRange(0,Math.max(1,n));idx.needsUpdate=true;}
   const tc=performance.now();if(phys&&D.structural)syncColliders(D);stats.colliders=(stats.colliders||0)+performance.now()-tc;
+  // the explosions round it take its new shape (their smoke and fire are never held by walls that are gone)
+  if(crashFx?.building&&D.envVersion!==(D.version||0)&&D.st.alive.some(a=>!a)){D.envVersion=D.version||0;
+   const c=Math.cos(D.reg.angle),s=Math.sin(D.reg.angle),sc=D.reg.scale;
+   crashFx.building(D.bid,structureBoxes(D.S,D.st.alive).map(([lx,y0,lz,hx,h,hz])=>[D.reg.x+(c*lx+s*lz)*sc,D.reg.y+y0*sc,D.reg.z+(-s*lx+c*lz)*sc,hx*sc,h*sc,hz*sc,D.reg.angle]));}
  }
  function syncColliders(D){
   const S=D.S,sc=D.reg.scale;

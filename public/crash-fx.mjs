@@ -12,7 +12,7 @@
 // whose baked temperature gives the turbulent fire; each hot puff hands over smoothly to the ray-marched volume
 // as it cools, so the rising plume and everything after it is the continuous medium.
 import * as THREE from '/vendor/three.module.js';
-import {addDust,createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall,tickBlend} from './crash-sim.mjs';
+import {addDust,createExplosion,advance,KIND,LIFETIME_S,opticalWeight,CAP_KINDS,nearestWall,tickBlend,replaceBuilding} from './crash-sim.mjs';
 import {makeDepthCapture,smokeGridAxis} from './crash-render-depth.mjs';
 
 const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=1200,MAX_SPARKS=900,MAX_DEBRIS=2600,MAX_TRAIL_PTS=9000;
@@ -420,14 +420,31 @@ void main(){
   vec4 hit=depthInverseProjection*vec4(ndc,z*2.-1.,1.);
   if(abs(hit.w)<1e-7)discard;
   float gap=length(hit.xyz/hit.w-(viewMatrix*vec4(vWorld,1.)).xyz);
-  e*=1.-smoothstep(.5,2.5,gap);
+  e*=1.-smoothstep(.2,.6,gap);
  }
  e*=1.0-shadowed(vWorld+vN*.2,light.xyz);
  gl_FragColor=vec4(vec3(1.0,.45,.13)*e,1.0);
  #include <colorspace_fragment>
 }`;
-const SCORCH_FRAG=`varying vec4 vColor;void main(){gl_FragColor=vec4(mix(vec3(1.0),vColor.rgb,vColor.a),1.0);}`;
-const SCORCH_VERT=`attribute vec4 color;varying vec4 vColor;void main(){vColor=color;gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.0);}`;
+// Scorch and soot darken only surfaces that are really there (the scene's depth agrees with the decal):
+// where a wall has since broken away there is nothing to blacken, so nothing hangs in the air. Without a
+// depth snapshot the soot on walls is left out (the ground scorch lies on the ground anyway).
+const SCORCH_FRAG=`uniform sampler2D sceneZ;uniform float depthValid;uniform vec4 depthViewport;uniform mat4 depthInverseProjection;
+varying vec4 vColor;varying vec3 vWorld;varying float vWall;
+void main(){
+ if(depthValid>.5){
+  ivec2 pixel=ivec2(gl_FragCoord.xy);
+  if(any(lessThan(pixel,ivec2(0)))||any(greaterThanEqual(pixel,textureSize(sceneZ,0))))discard;
+  float z=texelFetch(sceneZ,pixel,0).r;if(z>=1.)discard;
+  vec2 ndc=(gl_FragCoord.xy-depthViewport.xy)/depthViewport.zw*2.-1.;
+  vec4 hit=depthInverseProjection*vec4(ndc,z*2.-1.,1.);if(abs(hit.w)<1e-7)discard;
+  float gap=length(hit.xyz/hit.w-(viewMatrix*vec4(vWorld,1.)).xyz);
+  if(gap>mix(.6,.3,vWall))discard;
+ }else if(vWall>.5)discard;
+ gl_FragColor=vec4(mix(vec3(1.0),vColor.rgb,vColor.a),1.0);
+}`;
+const SCORCH_VERT=`attribute vec4 color;attribute float wall;varying vec4 vColor;varying vec3 vWorld;varying float vWall;
+void main(){vColor=color;vWall=wall;vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
 
 
 function debrisGeometries(){
@@ -561,7 +578,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  const debrisMeshes=debrisGeometries().map((g,i)=>{const h=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS),1);h.setUsage(THREE.DynamicDrawUsage);g.setAttribute('iHeat',h);
   const m=new THREE.InstancedMesh(g,debrisMat,MAX_DEBRIS);m.count=0;m.frustumCulled=false;m.name='crash-debris-'+i;m.castShadow=true;
   m.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEBRIS*3),3);m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(m);return {m,h};});
- const scorchMat=new THREE.ShaderMaterial({vertexShader:SCORCH_VERT,fragmentShader:SCORCH_FRAG,side:THREE.DoubleSide,forceSinglePass:true,transparent:true,depthWrite:false,blending:THREE.CustomBlending,
+ const scorchMat=new THREE.ShaderMaterial({uniforms:depthUniforms(),vertexShader:SCORCH_VERT,fragmentShader:SCORCH_FRAG,side:THREE.DoubleSide,forceSinglePass:true,transparent:true,depthWrite:false,blending:THREE.CustomBlending,
   blendSrc:THREE.ZeroFactor,blendDst:THREE.SrcColorFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-6});
  const glowBase={toneMapped:false,side:THREE.DoubleSide,forceSinglePass:true,vertexShader:GLOW_VERT,fragmentShader:GLOW_FRAG,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-8};
 
@@ -570,14 +587,15 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  function surfaceMeshes(st){
   // Scorch: blackened ground (or roof) around the impact, soot on facades within reach; fire-light receivers.
   const S=st.S,P=st.hit.surface==='wall'?{x:st.P.x+st.N[0]*3,z:st.P.z+st.N[2]*3}:st.P,R0=(st.water?0:7.5*S),R1=55*S;
-  const sc=[],scC=[],gl=[],glN=[],R=st.seedR;
+  const sc=[],scC=[],scW=[],gl=[],glN=[],R=st.seedR;
   const ground=(r,cell,out,cols,nrm,lift)=>{const n=Math.ceil(r*2/cell);
    for(let j=0;j<n;j++)for(let i=0;i<n;i++){const q=[[i,j],[i+1,j],[i+1,j+1],[i,j],[i+1,j+1],[i,j+1]];
     for(const [a,b] of q){const x=P.x-r+a*cell,z=P.z-r+b*cell,y=groundAt(x,z)+lift;out.push(x,y,z);
      if(cols){const d=Math.hypot(x-P.x,z-P.z)/r,ns=Math.sin(x*1.7+z*.9)*.5+Math.sin(x*.43-z*.61+st.ev.seed)*.5;
       const k=Math.max(0,Math.min(1,(1-d)*1.5+ns*.35-.1));cols.push(.16,.14,.12,k*.92);}
      if(nrm){const e=1,hx=groundAt(x+e,z)-groundAt(x-e,z),hz=groundAt(x,z+e)-groundAt(x,z-e),l=Math.hypot(hx,2,hz);nrm.push(-hx/l,2/l,-hz/l);}}}};
-  if(R0>0&&st.hit.surface!=='roof')ground(R0,1.2,sc,scC,null,.06);
+  const mark=f=>{while(scW.length<sc.length/3)scW.push(f);};// per scorch vertex: on a wall (1) or not
+  if(R0>0&&st.hit.surface!=='roof')ground(R0,1.2,sc,scC,null,.06);mark(0);
   ground(R1,3.5,gl,null,glN,.12);
   // Walls (and the struck roof) within reach.
   for(const b of st.env.boxes){
@@ -592,17 +610,18 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
     if(dist<12*S){const u=Math.max(-half,Math.min(half,along)),w=(9-dist*.5)*S,h0=Math.max(b.y0,st.C.y-4),h1=Math.min(b.y1,st.C.y+16*S);
      if(w>1&&h1>h0){const n=6;for(let j=0;j<n;j++)for(let i=0;i<n;i++){const ua=u-w+2*w*i/n,ub=u-w+2*w*(i+1)/n,ya=h0+(h1-h0)*j/n,yb=h0+(h1-h0)*(j+1)/n;
       for(const [uu,yy] of [[ua,ya],[ub,ya],[ub,yb],[ua,ya],[ub,yb],[ua,yb]]){const cu=Math.max(-half,Math.min(half,uu));sc.push(cx+tx*cu+nx*.07,yy,cz+tz*cu+nz*.07);
-       const du=Math.abs(cu-u)/w,dy=(yy-h0)/(h1-h0),k=Math.max(0,(1-du*du)*(1-dy*.85)-dist/(14*S))*(.75+.25*Math.sin(cu*2.1+yy*.7));scC.push(.12,.11,.1,Math.min(.9,k*1.3));}}}}
+       const du=Math.abs(cu-u)/w,dy=(yy-h0)/(h1-h0),k=Math.max(0,(1-du*du)*(1-dy*.85)-dist/(14*S))*(.75+.25*Math.sin(cu*2.1+yy*.7));scC.push(.12,.11,.1,Math.min(.9,k*1.3));mark(1);}}}}
    }
    if(st.hit.surface==='roof'&&st.hit.box===b){const r=6*S,cell=1.5,n=Math.ceil(2*r/cell);
     for(let j=0;j<n;j++)for(let i=0;i<n;i++)for(const [a,c] of [[i,j],[i+1,j],[i+1,j+1],[i,j],[i+1,j+1],[i,j+1]]){
      let x=P.x-r+a*cell,z=P.z-r+c*cell;const dx=x-b.cx,dz=z-b.cz,lx=Math.max(-b.hx,Math.min(b.hx,b.c*dx-b.s*dz)),lz=Math.max(-b.hz,Math.min(b.hz,b.s*dx+b.c*dz));
-     x=b.cx+b.c*lx+b.s*lz;z=b.cz-b.s*lx+b.c*lz;sc.push(x,b.y1+.08,z);const d=Math.hypot(x-P.x,z-P.z)/r;scC.push(.14,.12,.1,Math.max(0,1-d)*.9);}}
+     x=b.cx+b.c*lx+b.s*lz;z=b.cz-b.s*lx+b.c*lz;sc.push(x,b.y1+.08,z);const d=Math.hypot(x-P.x,z-P.z)/r;scC.push(.14,.12,.1,Math.max(0,1-d)*.9);mark(0);}}
   }
   void R;
   const out=[];
-  if(sc.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(sc,3));g.setAttribute('color',new THREE.Float32BufferAttribute(scC,4));
-   const m=new THREE.Mesh(g,scorchMat);m.renderOrder=5;m.frustumCulled=false;m.name='crash-scorch';scene.add(m);out.push(m);}
+  if(sc.length){mark(0);
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(sc,3));g.setAttribute('color',new THREE.Float32BufferAttribute(scC,4));g.setAttribute('wall',new THREE.Float32BufferAttribute(scW,1));
+   const m=new THREE.Mesh(g,scorchMat);m.onBeforeRender=bindSceneDepth;m.renderOrder=5;m.frustumCulled=false;m.name='crash-scorch';scene.add(m);out.push(m);}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(gl,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(glN,3));
   const occ=st.env.boxes.map(b=>({b,d:Math.hypot(b.cx-st.C.x,b.cz-st.C.z)})).sort((a,b)=>a.d-b.d).slice(0,MAX_OCC);
   const occA=Array.from({length:MAX_OCC},(_,i)=>{const o=occ[i]?.b;return o?new THREE.Vector4(o.cx,o.cz,o.hx,o.hz):new THREE.Vector4(0,0,0,0);});
@@ -613,7 +632,8 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   return {meshes:out,glow};
  }
 
- function dispose(ev){for(const m of ev.surf?.meshes||[]){scene.remove(m);m.geometry.dispose();if(m.material!==scorchMat)m.material.dispose();}for(const v of volumes)if(v.owner===ev)v.owner=null;}
+ function disposeSurface(ev){for(const m of ev.surf?.meshes||[]){scene.remove(m);m.geometry.dispose();if(m.material!==scorchMat)m.material.dispose();}ev.surf=null;}
+ function dispose(ev){disposeSurface(ev);for(const v of volumes)if(v.owner===ev)v.owner=null;}
  function sync(list){
   if(!Array.isArray(list))return;
   const now=performance.now();
@@ -623,6 +643,11 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    events.set(ev.id,{st,start:now-ev.age,surf:null,ready:false});
   }
   while(events.size>8){const [id,old]=events.entries().next().value;dispose(old);events.delete(id);}
+ }
+ // A building changed (destruction.mjs): the explosions round it take its new shape; their scorch and
+ // light receivers are made again (after a short pause, so a collapsing block is not rebuilt every frame).
+ function building(bid,boxes){
+  for(const ev of events.values()){if(!replaceBuilding(ev.st,bid,boxes))continue;ev.stale=true;}
  }
  function setWind(w){if(w&&Number.isFinite(w.eastMs)&&Number.isFinite(w.northMs))wind=[w.eastMs,0,-w.northMs];}
  const fwd=new THREE.Vector3(),tmp=new THREE.Vector3();let shakeAmp=0;
@@ -783,6 +808,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    // actual time by carrying each parcel along its velocity for the remainder, or the cloud moves in jumps.
    st._a=tickBlend(st,age);st._dtAge=(1-st._a)*(st.lastDt||0);
    if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
+   if(ev.ready&&ev.stale&&nowMs-(ev.rebuilt||0)>400){ev.stale=false;ev.rebuilt=nowMs;disposeSurface(ev);ev.surf=surfaceMeshes(st);}
    if(!ev.ready)continue;
    ev.surf.glow.visible=!thermal&&dist<2500&&st.light.i>.005;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
    for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
@@ -850,6 +876,6 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  // Dust from damaged buildings (destruction.mjs) joins the cloud of the explosion that caused it.
  function dust(id,points){const st=events.get(id)?.st;if(!st)return false;for(const q of points)addDust(st,q.x,q.y,q.z,q);return true;}
  return {sync,setWind,update,dust,get shake(){return shakeAmp;},get count(){return events.size;},
-  debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface,ready:e.ready}))};
+  building,debugList:()=>[...events.values()].map(e=>({t:e.st.t,parts:e.st.parts.length,surface:e.st.hit.surface,ready:e.ready}))};
 }
 const smoothstep=(a,b,v)=>{const t=Math.max(0,Math.min(1,(v-a)/(b-a)));return t*t*(3-2*t);};

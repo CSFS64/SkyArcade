@@ -143,3 +143,19 @@ test('the box grid of a broken building gives the same answers as testing every 
   assert.deepEqual(pushOut(a,p,r),pushOut(b,q,r));assert.deepEqual([p.x,p.y,p.z],[q.x,q.y,q.z]);
   assert.deepEqual(nearestWall(a,p,12),nearestWall(b,p,12));}
 });
+
+import {replaceBuilding} from '../public/crash-sim.mjs';
+test('a running explosion takes the new shape of a building that breaks after it began',()=>{
+ const wall=[0,0,0,20,25,6.5,0,'1,2,3'],other=[60,0,0,5,6,5,0,'1,2,4'];
+ const st=createExplosion({id:'y',seed:4,x:0,y:9,z:-6.6,vx:0,vy:-20,vz:40,kind:'building',env:{boxes:[wall,other],trees:[],ground:'paved'}},{groundAt:()=>0});
+ assert.ok(st.wall,'held by the facade while it stands');
+ // the front of the block breaks away: only its back half and the side walls stand
+ const changed=replaceBuilding(st,'1,2,3',[[0,0,3,20,25,3.5,0],[-19.5,0,-4,.5,25,2.5,0]]);
+ assert.ok(changed);
+ assert.equal(st.wall,null,'no longer held by a wall that is gone');
+ assert.equal(st.env.boxes.filter(b=>b.bid==='1,2,3').length,2);
+ assert.equal(st.env.boxes.filter(b=>b.bid==='1,2,4').length,1,'other buildings untouched');
+ // where the front wall was, a particle is no longer pushed out
+ const p={x:0,y:9,z:-6};assert.equal(pushOut(st.env,p,.3),null);
+ assert.equal(replaceBuilding(st,'9,9,9',[]),false,'far buildings do not matter');
+});

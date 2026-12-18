@@ -57,17 +57,36 @@ const mix3=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
 // ---------------------------------------------------------------- environment
 // Boxes arrive as [cx,y0,cz,hx,height,hz,yaw] (village layout frame: world = c + R(yaw)·local).
 export function prepareEnvironment(env){
- const box=([cx,y0,cz,hx,h,hz,yaw])=>({cx,cz,y0,y1:y0+h,hx,hz,c:Math.cos(yaw),s:Math.sin(yaw)});
- const boxes=(env?.boxes||[]).map(box);
+ const boxes=(env?.boxes||[]).map(envBox);
  const trees=(env?.trees||[]).map(([x,y,z,h,sp])=>{const r=h*(sp===2?.12:sp===3?.2:.27);return {x,z,y,h,r,cy:y+h*(sp===2?.55:.62)};});
  // impact: the surfaces before the blast near the point (present when the blast broke into a building)
- const out={boxes,trees,ground:env?.ground in GROUND_DUST?env.ground:'grass',impact:env?.impact?env.impact.map(box):null,grid:null};
- // A broken building is many boxes: a coarse grid keeps the per-particle tests few.
- if(boxes.length>24){const G=new Map(),C=8;
-  for(const b of boxes){const ex=Math.abs(b.c)*b.hx+Math.abs(b.s)*b.hz,ez=Math.abs(b.s)*b.hx+Math.abs(b.c)*b.hz;
-   for(let i=Math.floor((b.cx-ex)/C);i<=Math.floor((b.cx+ex)/C);i++)for(let j=Math.floor((b.cz-ez)/C);j<=Math.floor((b.cz+ez)/C);j++){const k=i*65536+j;let l=G.get(k);if(!l)G.set(k,l=[]);l.push(b);}}
-  out.grid={G,C,stamp:0};boxes.forEach((b,i)=>{b.stamp=0;b.index=i;});}
+ const out={boxes,trees,ground:env?.ground in GROUND_DUST?env.ground:'grass',impact:env?.impact?env.impact.map(envBox):null,grid:null};
+ indexEnvironment(out);
  return out;
+}
+// [cx,y0,cz,hx,height,hz,yaw,building id]
+const envBox=([cx,y0,cz,hx,h,hz,yaw,bid])=>({cx,cz,y0,y1:y0+h,hx,hz,c:Math.cos(yaw),s:Math.sin(yaw),bid:bid??null});
+// A broken building is many boxes: a coarse grid keeps the per-particle tests few.
+function indexEnvironment(env){
+ const boxes=env.boxes;env.grid=null;
+ if(boxes.length<=24)return;
+ const G=new Map(),C=8;
+ for(const b of boxes){const ex=Math.abs(b.c)*b.hx+Math.abs(b.s)*b.hz,ez=Math.abs(b.s)*b.hx+Math.abs(b.c)*b.hz;
+  for(let i=Math.floor((b.cx-ex)/C);i<=Math.floor((b.cx+ex)/C);i++)for(let j=Math.floor((b.cz-ez)/C);j<=Math.floor((b.cz+ez)/C);j++){const k=i*65536+j;let l=G.get(k);if(!l)G.set(k,l=[]);l.push(b);}}
+ env.grid={G,C,stamp:0};boxes.forEach((b,i)=>{b.stamp=0;b.index=i;});
+}
+// What stands of a building changed after the explosion began (it broke, or a later blast broke it): the
+// explosion's surroundings follow, so smoke and fire are never held by walls that are gone. Returns whether
+// anything near the explosion changed.
+export function replaceBuilding(st,bid,raw){
+ const env=st.env,R=90,near=b=>Math.hypot(b.cx-st.C.x,b.cz-st.C.z)<R+Math.hypot(b.hx,b.hz);
+ const had=env.boxes.some(b=>b.bid===bid),next=raw.map(q=>envBox([...q.slice(0,7),bid])).filter(near);
+ if(!had&&!next.length)return false;
+ env.boxes=env.boxes.filter(b=>b.bid!==bid).concat(next);indexEnvironment(env);
+ // the facade the fire was held against: only while that very box still stands
+ if(st.wall&&st.hit.box?.bid===bid){const h=st.hit.box;
+  if(!next.some(b=>Math.abs(b.cx-h.cx)<.05&&Math.abs(b.cz-h.cz)<.05&&Math.abs(b.hx-h.hx)<.05&&Math.abs(b.hz-h.hz)<.05&&Math.abs(b.y1-h.y1)<.05))st.wall=null;}
+ return true;
 }
 // Boxes that may touch the disc of radius r round (x, z).
 function near(env,x,z,r){
