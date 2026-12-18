@@ -8,7 +8,7 @@ import {villageLife,houseLinks,populateYard} from './public/village-life.mjs';
 import {PARKED_CARS} from './public/vehicle-art.mjs';
 import {flightSweep,batches} from './flight-contact.mjs';
 import {contactAssets} from './contact-assets.mjs';
-import {buildStructure,applyBlast,collapse,newState,packState} from './public/structure.mjs';
+import {buildStructure,applyBlast,collapse,newState,packState,structureBoxes} from './public/structure.mjs';
 
 // Damaged buildings (by id "tileX,tileZ,homeIndex"): their structure, state, and the triangles of what still
 // stands, which replace the intact model in collision sweeps.
@@ -160,8 +160,15 @@ export async function makeSceneryContact(world){
     for(let k=0;k<lists.length;k++)for(const t of lists[k]){const dx=t.x-p.x,dz=t.z-p.z;if(dx*dx+dz*dz<r2)trees.push([+t.x.toFixed(2),+t.y.toFixed(2),+t.z.toFixed(2),+(t.height??10+t.r*9).toFixed(2),k]);}}
    const v=villageForTile(world,x,z);if(!v)continue;
    const family=visualFamily(world.seed,x,z);
-   for(const h of v.homes){
+   for(let hi=0;hi<v.homes.length;hi++){const h=v.homes[hi];
     if(Math.hypot(h.x-p.x,h.z-p.z)>R+60)continue;
+    // A damaged building: what still stands of it, so the blast flows through the breaches.
+    const dmg=damaged.get(x+','+z+','+hi);
+    if(dmg&&dmg.state.alive.some(v=>!v)){const c=Math.cos(dmg.angle),sn=Math.sin(dmg.angle);
+     for(const [lx,ly,lz,hx,hh,hz] of structureBoxes(dmg.S,dmg.state.alive)){const cx=dmg.x+c*lx+sn*lz,cz=dmg.z-sn*lx+c*lz;
+      if(Math.hypot(cx-p.x,cz-p.z)>R+Math.hypot(hx,hz))continue;
+      boxes.push([+cx.toFixed(2),+(dmg.y+ly).toFixed(2),+cz.toFixed(2),+hx.toFixed(2),+hh.toFixed(2),+hz.toFixed(2),+dmg.angle.toFixed(4)]);}
+     continue;}
     const spec=selectVisual(family,h,world.seed,true);
     const a=assets.buildings.get(spec?'kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound):'sk-'+h.assetId);if(!a)continue;
     const scale=a.scale??1,w=Math.max(a.size.x,a.size.z)*scale,d=Math.min(a.size.x,a.size.z)*scale;

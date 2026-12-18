@@ -48,7 +48,7 @@ test('walls stop the blast: no gas inside the building, surge thrown back from t
  assert.ok(surge.filter(p=>p.x<10).length>surge.length*.9,'surge stays on the open side');
  assert.ok(st.debris.filter(d=>d.age>0).every(d=>!inside(d)),'debris bounces off');
  // A wall hit leaves a fire at the foot of the wall and a burning patch on it.
- assert.ok(st.fires.length>=2&&st.fires.some(f=>f.y>104));
+ assert.equal(st.fires.length,0,'no lingering fires (switched off)');
 });
 
 test('ground under the blast picks the dust colour; rubble near buildings whitens it',()=>{
@@ -133,7 +133,7 @@ test('aloft soot turns pale, becomes optically thin and finally disperses',()=>{
  assert.equal(opacity(140),0);
 });
 
-test('wind changes affect future motion only and the glow stays at the wreck',()=>{
+test('wind changes affect future motion only and the light stays at the blast',()=>{
  let east=2;
  const st=createExplosion(field,{groundAt:flat,windAt:()=>[east,0,0],quality:.25});
  advance(st,60);
@@ -147,8 +147,9 @@ test('wind changes affect future motion only and the glow stays at the wreck',()
  advance(st,66);
  assert.ok(st.lowDrift.x<before);
  assert.equal(st.lowDrift.z,0);
- assert.equal(st.light.x,st.fires[0].x);
- assert.equal(st.light.z,st.fires[0].z);
+ // no lingering fire: the light stays where the fireball was
+ assert.equal(st.light.x,st.C.x);
+ assert.equal(st.light.z,st.C.z);
 });
 
 test('smoke climbs a rotated facade, clears its eaves and leaves dust at both sides of the foot',()=>{

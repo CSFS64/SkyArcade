@@ -33,6 +33,13 @@ export function makeCrashEvents({environment=null,blast=null,now=()=>Date.now()}
   if(blast){
    try{ev.damage=await blast({x,y:y+.8,z},blastCharge(ev));}catch(e){console.warn('Crash damage:',e.message);ev.damage=[];}
    for(const d of ev.damage||[]){buildings.set(d.bid,{bid:d.bid,asset:d.asset,state:d.state,seq:++damageSeq});}
+   // The fireball and smoke fill what the blast opened: the environment after the damage. What the aircraft
+   // struck is still the surface before it (impact: the boxes before the blast near the point).
+   if(ev.damage?.some(d=>d.failed?.length)&&environment){
+    try{const after=await environment({x,y,z});
+     const impact=ev.env.boxes.filter(b=>Math.hypot(b[0]-x,b[2]-z)<Math.hypot(b[3],b[5])+6);
+     ev.env={...after,impact};}catch(e){console.warn('Crash environment after damage:',e.message);}
+   }
   }
   list.push(ev);prune(at);return ev;
  }

@@ -57,21 +57,41 @@ const mix3=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
 // ---------------------------------------------------------------- environment
 // Boxes arrive as [cx,y0,cz,hx,height,hz,yaw] (village layout frame: world = c + R(yaw)·local).
 export function prepareEnvironment(env){
- const boxes=(env?.boxes||[]).map(([cx,y0,cz,hx,h,hz,yaw])=>({cx,cz,y0,y1:y0+h,hx,hz,c:Math.cos(yaw),s:Math.sin(yaw)}));
+ const box=([cx,y0,cz,hx,h,hz,yaw])=>({cx,cz,y0,y1:y0+h,hx,hz,c:Math.cos(yaw),s:Math.sin(yaw)});
+ const boxes=(env?.boxes||[]).map(box);
  const trees=(env?.trees||[]).map(([x,y,z,h,sp])=>{const r=h*(sp===2?.12:sp===3?.2:.27);return {x,z,y,h,r,cy:y+h*(sp===2?.55:.62)};});
- return {boxes,trees,ground:env?.ground in GROUND_DUST?env.ground:'grass'};
+ // impact: the surfaces before the blast near the point (present when the blast broke into a building)
+ const out={boxes,trees,ground:env?.ground in GROUND_DUST?env.ground:'grass',impact:env?.impact?env.impact.map(box):null,grid:null};
+ // A broken building is many boxes: a coarse grid keeps the per-particle tests few.
+ if(boxes.length>24){const G=new Map(),C=8;
+  for(const b of boxes){const ex=Math.abs(b.c)*b.hx+Math.abs(b.s)*b.hz,ez=Math.abs(b.s)*b.hx+Math.abs(b.c)*b.hz;
+   for(let i=Math.floor((b.cx-ex)/C);i<=Math.floor((b.cx+ex)/C);i++)for(let j=Math.floor((b.cz-ez)/C);j<=Math.floor((b.cz+ez)/C);j++){const k=i*65536+j;let l=G.get(k);if(!l)G.set(k,l=[]);l.push(b);}}
+  out.grid={G,C,stamp:0};boxes.forEach((b,i)=>{b.stamp=0;b.index=i;});}
+ return out;
+}
+// Boxes that may touch the disc of radius r round (x, z).
+function near(env,x,z,r){
+ if(!env.grid)return env.boxes;
+ r+=3;// a push can carry the point a little further
+ const {G,C}=env.grid,i0=Math.floor((x-r)/C),i1=Math.floor((x+r)/C),j0=Math.floor((z-r)/C),j1=Math.floor((z+r)/C);
+ if((i1-i0+1)*(j1-j0+1)>36)return env.boxes;
+ const stamp=++env.grid.stamp,out=[];
+ for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const l=G.get(i*65536+j);if(l)for(const b of l)if(b.stamp!==stamp){b.stamp=stamp;out.push(b);}}
+ return out.length>1?out.sort((a,b)=>a.index-b.index):out;// the same order as the full list
 }
 const toLocal=(b,x,z)=>{const dx=x-b.cx,dz=z-b.cz;return [b.c*dx-b.s*dz,b.s*dx+b.c*dz];};
 const toWorldDir=(b,lx,lz)=>[b.c*lx+b.s*lz,-b.s*lx+b.c*lz];
 // Push a sphere (radius r) out of any box it overlaps. Returns the outward normal used, or null.
 export function pushOut(env,p,r){
  let n=null;
- for(const b of env.boxes){
+ for(const b of near(env,p.x,p.z,r)){
   if(p.y-r>b.y1||p.y+r<b.y0)continue;
   const [lx,lz]=toLocal(b,p.x,p.z),ex=b.hx+r,ez=b.hz+r;
   if(Math.abs(lx)>=ex||Math.abs(lz)>=ez)continue;
-  const dx=ex-Math.abs(lx),dz=ez-Math.abs(lz),dy=b.y1+r-p.y;
+  const dx=ex-Math.abs(lx),dz=ez-Math.abs(lz),dy=b.y1+r-p.y,db=p.y+r-b.y0;
   if(dy<dx&&dy<dz&&p.y>b.y1-1){p.y=b.y1+r;n=[0,1,0];continue;}
+  // under a floor of a broken building (ordinary boxes stand on the ground)
+  if(db<dx&&db<dz&&db<dy&&p.y<b.y0+1&&b.y0>.5){p.y=b.y0-r;n=[0,-1,0];continue;}
   if(dx<dz){const sx=Math.sign(lx)||1,[wx,wz]=toWorldDir(b,sx,0);p.x+=wx*dx;p.z+=wz*dx;n=[wx,0,wz];}
   else{const sz=Math.sign(lz)||1,[wx,wz]=toWorldDir(b,0,sz);p.x+=wx*dz;p.z+=wz*dz;n=[wx,0,wz];}
  }
@@ -81,7 +101,7 @@ export function pushOut(env,p,r){
 // followed by half-span, centre along the tangent (-nz,nx), and roof height.
 export function nearestWall(env,p,range){
  let best=null,bd=range;
- for(const b of env.boxes){
+ for(const b of near(env,p.x,p.z,range)){
   if(p.y>b.y1+range||p.y<b.y0-range)continue;
   const dx=p.x-b.cx,dz=p.z-b.cz,lx=b.c*dx-b.s*dz,lz=b.s*dx+b.c*dz;
   const ox=Math.abs(lx)-b.hx,oz=Math.abs(lz)-b.hz,dist=Math.max(ox,oz);
@@ -152,7 +172,9 @@ export function addDust(st,x,y,z,{size=4,vx=0,vy=1,vz=0,amount=1}={}){
 export function blastScale(ev){const R=rng(ev.seed||1),speed=Math.hypot(ev.vx||0,ev.vy||0,ev.vz||0)||30;return lerp(.85,1.15,R())*clamp(.85+speed/220,.9,1.15);}
 export const blastCharge=ev=>160*blastScale(ev)**3;
 export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
- const R=rng(ev.seed||1),env=prepareEnvironment(ev.env),hit=classifyImpact(ev,env,groundAt);
+ const R=rng(ev.seed||1),env=prepareEnvironment(ev.env),hit=classifyImpact(ev,env.impact?{...env,boxes:env.impact}:env,groundAt);
+ // A wall that the blast broke through no longer holds the fire back: no facade constraint then.
+ const breached=env.impact&&hit.box&&!env.boxes.some(b=>Math.abs(b.cx-hit.box.cx)<.05&&Math.abs(b.cz-hit.box.cz)<.05&&Math.abs(b.hx-hit.box.hx)<.05&&Math.abs(b.hz-hit.box.hz)<.05);
  const speed=Math.hypot(ev.vx||0,ev.vy||0,ev.vz||0)||30,vh=[(ev.vx||0)/speed,(ev.vy||0)/speed,(ev.vz||0)/speed];
  const S=lerp(.85,1.15,R())*clamp(.85+speed/220,.9,1.15),q=clamp(quality,.25,1.5);/* = blastScale(ev) */
  const N=hit.n,P=hit.p;
@@ -167,7 +189,7 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  // A facade has a finite span. The constraint must end at the corner and
  // at the eaves, even on a rotated building.
  let wall=null;
- if(hit.surface==='wall'){
+ if(hit.surface==='wall'&&!breached){
   const b=hit.box,tx=-N[2],tz=N[0];
   const alongX=Math.abs(tx*b.c-tz*b.s)>.5,half=alongX?b.hx:b.hz;
   wall={nx:N[0],nz:N[2],tx,tz,half,cx:b.cx,cz:b.cz,top:b.y1,
@@ -251,8 +273,11 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
    add({k:KIND.SPRAY,born:R()*.2,x:C.x,y:.5,z:C.z,vx:d[0]*sp*.5,vy:Math.abs(d[1])*sp+8,vz:d[2]*sp*.5,size:(2+2*R())*S,grow:(6+4*R())*S,growTau:1,life:lerp(3,7,R()),drag:.6,buoy:-9.81,dens:.65,alb:[.88,.9,.92],fall:true});}
  }
  // Debris: dark chunks on ballistic arcs; rubble near buildings, clods in fields, branches under trees.
- const nDeb=Math.round((170+90*rubble)*q);
- const debCol=hit.surface==='tree'||env.ground==='forest'?[.16,.11,.07]:dustC.map(v=>v*.55);
+ // Where the blast really broke a building, its pieces are the building's own (destruction.mjs): only the
+ // wreck and a little ground are thrown here.
+ const broke=(ev.damage||[]).some(d=>d.failed?.length);
+ const nDeb=Math.round((broke?45:170+90*rubble)*q);
+ const debCol=hit.surface==='tree'||env.ground==='forest'?[.16,.11,.07]:broke?[.1,.095,.09]:dustC.map(v=>v*.55);
  for(let i=0;i<nDeb;i++){
   const d=hemi(),el=lerp(.12,1,Math.pow(R(),.7)),sp=lerp(30,115,Math.pow(R(),1.4))*Math.sqrt(S);
   const h=[d[0],0,d[2]],hl=Math.hypot(h[0],h[2])||1;
@@ -260,7 +285,7 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
   const big=R()<.08,sz=big?lerp(.4,1,R()):R()<.6?lerp(.04,.14,R()):lerp(.14,.35,R());
   st.debris.push({x:C.x,y:C.y,z:C.z,vx:up[0]*sp+vh[0]*6,vy:up[1]*sp,vz:up[2]*sp+vh[2]*6,size:sz,drag:big?.02:lerp(.05,.2,R()),
    rx:R()*6,ry:R()*6,rz:R()*6,spin:[(R()-.5)*14,(R()-.5)*14,(R()-.5)*14],shape:Math.floor(R()*3),
-   col:R()<.6?debCol:(R()<.5?SOOT:[.09,.085,.08]),trail:sz>.12&&R()<.046,burn:!water&&sz>.12&&R()<.045?lerp(15,80,R()):0,heat:1,rest:false,age:0,born:R()*.05});
+   col:R()<.6?debCol:(R()<.5?SOOT:[.09,.085,.08]),trail:sz>.12&&R()<.046,burn:0,heat:1,rest:false,age:0,born:R()*.05});
   const last=st.debris[st.debris.length-1];if(last.burn&&sz>.25)last.trail=true;
  }
  // Sparks: short bright streaks thrown far.
@@ -268,7 +293,8 @@ export function createExplosion(ev,{groundAt,quality=1,windAt=()=>[0,0,0]}){
  for(let i=0;i<nSpark;i++){const d=hemi(),sp=lerp(40,115,R());st.sparks.push({x:C.x,y:C.y,z:C.z,vx:d[0]*sp,vy:d[1]*sp+5,vz:d[2]*sp,life:lerp(.35,1.6,R()),age:-R()*.12,heat:1});}
  // Fires: the burning wreck (on the roof, at the foot of the wall, on the ground, in the crown) and a burning
  // patch where it struck a wall.
- const fire=(x,y,z,r,dur,power)=>st.fires.push({x,y,z,r,dur,power,acc:0,sacc:0,age:0,phase:R()*6});
+ // (Lingering fires are switched off for now: only the fireball burns.)
+ const fire=()=>{};
  const wreckDur=lerp(140,260,R());
  if(hit.surface==='roof')fire(P.x,P.y,P.z,3.5*S,wreckDur,1);
  else if(hit.surface==='wall'){
@@ -413,7 +439,7 @@ function stepOnce(st,dt){
   const g=groundAt(d.x,d.z)+d.size*.3;
   if(st.water&&d.y<0){d.rest=true;d.heat=0;continue;}
   if(d.y<g){d.y=g;if(Math.abs(d.vy)<2.5&&sp<5){d.rest=true;d.vx=d.vy=d.vz=0;
-    if(d.burn>20&&d.size>.35&&st.fires.length<7)st.fires.push({x:d.x,y:d.y,z:d.z,r:1.2,dur:d.burn,power:.35,acc:0,sacc:0,age:0,phase:R()*6});}
+}
    else{d.vy=-d.vy*.3;d.vx*=.55;d.vz*=.55;d.spin=d.spin.map(s=>s*.6);}}
   if(env.boxes.length){const n=pushOut(env,d,d.size*.5);if(n){const vn=d.vx*n[0]+d.vy*n[1]+d.vz*n[2];if(vn<0){d.vx-=1.4*vn*n[0];d.vy-=1.4*vn*n[1];d.vz-=1.4*vn*n[2];d.vx*=.6;d.vz*=.6;}}}
   for(const tr of env.trees){const dx=d.x-tr.x,dz=d.z-tr.z,dy=(d.y-tr.cy)/1.4;if(dx*dx+dz*dz+dy*dy<tr.r*tr.r){d.vx*=Math.exp(-4*dt);d.vz*=Math.exp(-4*dt);d.vy*=Math.exp(-2*dt);}}

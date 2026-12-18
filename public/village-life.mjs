@@ -205,11 +205,14 @@ export function makeKit(world,areas=null){
   return u;
  }
  function finish(){for(const t of Object.values(B)){t.position=t.position.slice(0,t.n*3);t.normal=t.normal.slice(0,t.n*3);t.uv=t.uv.slice(0,t.n*2);t.color=t.color.slice(0,t.n*3);delete t.cap;}return B;}
- return {B,ground,tile,tri,quad,box,tube,sweep,cable,panel,patch,kerb,pavementStrip,finish};
+ // Vertex counts per material so far (to record which vertices belong to what).
+ const counts=()=>{const o={};for(const k in B)o[k]=B[k].n;return o;};
+ const since=(before,tag,out)=>{for(const k in B){const n0=before[k]||0;if(B[k].n>n0)out.push([tag,k,n0,B[k].n-n0]);}};
+ return {B,ground,tile,tri,quad,box,tube,sweep,cable,panel,patch,kerb,pavementStrip,finish,counts,since};
 }
 
 export function villageLife(world,v,opts={}){
- const seed=world.seed,props=[],areas=opts.walk?[]:null,K=makeKit(world,areas),{ground,tile,tri,quad,box,tube,sweep,cable,panel,patch,kerb,pavementStrip}=K;
+ const seed=world.seed,props=[],attached=[],areas=opts.walk?[]:null,K=makeKit(world,areas),{ground,tile,tri,quad,box,tube,sweep,cable,panel,patch,kerb,pavementStrip}=K;
  const uvOf=(x,z)=>{const lx=x-v.x,lz=z-v.z,u=lx*v.co+lz*v.si;return {u,w:-lx*v.si+lz*v.co-v.curve(u)};};
  // Steelwork helpers (heating mains, gas portals).
  const STEEL=0x59605f,CLAD=0xa9aca8,WOOL=0x7d6a52,BAND=0x8c908c,CONC=0xa8a397;
@@ -535,9 +538,11 @@ export function villageLife(world,v,opts={}){
  // Gables of the panel blocks: a painted mural on one end wall (folk designs, public/assets/surfaces/murals.jpg
  // from scripts/murals.py) and steelwork on the other: a fire ladder to the roof (caged on the tall blocks), or on
  // the tallest an open switchback escape stair with a steel door at every floor.
+ // (What each block carries is recorded per home, so it can break and fall with the wall it is fixed to.)
  const GABLE_FLOORS={'sa-panel5':5,'sa-panel5s':5,'sa-panel9':9,'sa-panel12':12,'sa-tower16':16};
  for(const h of v.homes){
   const nf=GABLE_FLOORS[h.assetId],spec=nf&&catalog(h.assetId);if(!spec)continue;
+  const before=K.counts();try{
   const [rx,rz,W,D]=(h.rects||[[0,0,spec.width,spec.depth]])[0],f=frame(h),tall=nf>=9;
   const base=footingHeights(world,h.x,h.z,Math.max(spec.width,spec.depth),Math.min(spec.width,spec.depth),h.angle,0).high-.07,y0=base+.7,fh=2.8,top=y0+nf*fh;
   const ms=H(h.x,h.z,160)<.5?1:-1,mural=H(h.x,h.z,161)<(tall?.7:.35);
@@ -599,6 +604,7 @@ export function villageLife(world,v,opts={}){
     for(let y=cy;y<top+.4;y+=1.05){const pts=[];for(let k=0;k<=8;k++){const [aa,bb]=ring(k/8*Math.PI);pts.push(G(sx,aa,b+bb,y));}sweep('metal',pts,.017,steel,4);}
     for(let k=1;k<=5;k++){const [aa,bb]=ring(k/6*Math.PI);tube('metal',G(sx,aa,b+bb,cy),G(sx,aa,b+bb,top+.35),.013,steel,4);}}
   }
+  }finally{K.since(before,v.homes.indexOf(h),attached);}
  }
  // Forecourts of public buildings and the church: square paving from the road (or the pavement) right up to
  // the walls and round the front corners; a kerb where it meets the road, soil and leaves along the other edges.
@@ -936,7 +942,7 @@ export function villageLife(world,v,opts={}){
   }
   weeds.length=n;
  }
- return {obstacles,areas:areas?new Float32Array(areas):null,links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
+ return {attached,obstacles,areas:areas?new Float32Array(areas):null,links:[...links.values()].filter(l=>l.lot>=0),weeds:new Float32Array(weeds),batches:K.finish(),props,poles:pairs.reduce((a,b)=>a+b,0),gasified,...(opts.audit?{claims:claims.all}:{})};
 }
 
 
@@ -944,10 +950,11 @@ export function villageLife(world,v,opts={}){
 // street-facing wall, and the gas branch from the main to the wall with its riser and meter. walls:
 // per link, the wall's ends in world space (a, b at ground level), outward normal and the eave height.
 export function houseLinks(world,v,links,walls){
- const K=makeKit(world),{ground,box,tube,sweep,cable}=K;
+ const K=makeKit(world),{ground,box,tube,sweep,cable}=K,attached=[];
  const frame=(x,z)=>{const lx=x-v.x,lz=z-v.z,u=lx*v.co+lz*v.si;return {u,w:-lx*v.si+lz*v.co-v.curve(u)};};
  for(let i=0;i<links.length;i++){
   const l=links[i],wall=walls[i];if(!wall)continue;const lot=v.lots[l.lot];if(!lot)continue;
+  const before=K.counts();try{
   const {a,b,out,eave,y}=wall,len=Math.hypot(b[0]-a[0],b[2]-a[2]);if(len<2)continue;
   const along=[(b[0]-a[0])/len,(b[2]-a[2])/len],onWall=t=>[a[0]+along[0]*t,y,a[2]+along[1]*t],yaw=-Math.atan2(along[1],along[0]);
   if(l.pole){
@@ -983,8 +990,10 @@ export function houseLinks(world,v,links,walls){
    for(let t=2.4;t<run-1.2;t+=3){const x=P0[0]+(Pm[0]-P0[0])*t/run,z=P0[2]+(Pm[2]-P0[2])*t/run,gy=ground(x,z);if(Math.abs(t-(lot.fence-l.gas.d))<.8)continue;
     box('concrete',x,gy-.18,z,.2,.2,.2,yaw,0x9f9b91);tube('metal',[x,gy,z],[x,P0[1]-.05,z],.022,0x4c4e50,8,.022,true);box('metal',x,P0[1]-.05,z,.04,.025,.12,yaw,0x4c4e50);}
   }
+  }finally{K.since(before,i,attached);}
  }
- return K.finish();
+ // attached: [link index, material, first vertex, vertex count] of what each link put on its house.
+ const out=K.finish();Object.defineProperty(out,'attached',{value:attached,enumerable:false});return out;
 }
 // Shared deterministic placement for rendering and aircraft contact.
 export function populateYard(world,v,life,yardArt,yard){

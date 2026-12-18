@@ -113,7 +113,7 @@ function loop(now){
  if(lastDraw)frameAvg+=(Math.min(.25,(now-lastDraw)/1000)-frameAvg)*.05;
  lastDraw=now;
  if(now-lastScaleCheck>2000){lastScaleCheck=now;const next=frameAvg>1/45?Math.max(.6,renderScale-.1):frameAvg<1/57?Math.min(1,renderScale+.05):renderScale;if(Math.abs(next-renderScale)>.001){renderScale=next;tuneDetail();resize();}}
- const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);output.setSun?.(lighting.shared.direction.value,lighting.shared.direct.value);updateWind(now/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);crashFx?.update(camera,now);destruction?.update(now);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
+ const start=performance.now(),epoch=clock(now),light=lighting.update(epoch,now/1000);walkSky?.update(lighting.shared,now/1000);output.setSun?.(lighting.shared.direction.value,lighting.shared.direct.value);updateWind(now/1000);walkGrass?.update(camera);scenery.update(camera,now/1000,epoch);crashFx?.update(camera,now);destruction?.update(now,camera);lighting.register();output.render(scene,camera,now);frameMs=performance.now()-start;scenery.setFrameCost(frameMs);frames++;
  if(now-lastHud>=1000){$('worldTime').textContent=worldTimeLabel(light.hour)+' 世界时间 · UTC+2';$('perf').textContent=Math.round(frames*1000/(now-lastHud))+' FPS · '+Math.round(frameMs)+' ms · '+Math.round(renderScale*100)+'% · '+(scenery.stats().pending??0)+' 场景任务';lastHud=now;frames=0;}
 }
 try{

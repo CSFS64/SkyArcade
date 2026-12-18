@@ -240,6 +240,20 @@ export function setBuildingHidden(bid,hidden){
  for(const mesh of b.meshes){const u=mesh.userData;if(!u.bids)continue;
   for(let i=0;i<mesh.count;i++)if(u.bids[i]===bid){mesh.setMatrixAt(i,hidden?ZERO_MATRIX:slotMatrix.multiplyMatrices(u.src[i][0],u.src[i][1]));mesh.instanceMatrix.needsUpdate=true;}}
 }
+// Street fixtures (street-art.mjs) taken down by destruction: "bid#index".
+export const HIDDEN_FIXTURES=new Set();
+// Paint of a building part (the instance colour its batch gives it): same rule as the batches below.
+export function buildingPaint(reg,material,color){
+ const role=String(material.userData.thermalRole||''),p=reg.paint||{tint:1};
+ const key=material.userData.noPaint?null:role==='plaster'?'wall':role==='wood'&&p.authored&&material.map?'plank':/metalRoof/.test(role)&&!/dome|steel/.test(role)?'roof':null;
+ const paint=key&&p[key];
+ return paint?color.setRGB(paint[0]*p.tint,paint[1]*p.tint,paint[2]*p.tint):color.setScalar(p.tint);
+}
+// Vertex ranges of merged street-life meshes that belong to a building: [tag, material, first, count].
+function attach(list,bidOf,meshes){
+ for(const [tag,k,start,count] of list||[]){const bid=bidOf(tag),reg=bid&&BUILDINGS.get(bid),mesh=meshes[k];if(!reg||!mesh)continue;
+  (reg.attached??=[]).push({mesh,start,count});}
+}
 export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[],weather=null,{flightCoverage=false}={}){
  const contact=SCENE_PROFILE.walk?makeStreetContact(THREE,SCENE_PROFILE.range):null;
  const chunks=new Map(),unit=new THREE.BoxGeometry(1,1,1),dummy=new THREE.Object3D();
@@ -699,9 +713,10 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    }
    scene.add(group);chunks.set(key,group);return;
   }
-  const placed=new Map();
+  const placed=new Map(),streetExtra=[];let fillStreet=null;
   for(const a of v.homes){const spec=selectVisual(family,a,world.seed,allKit);const asset=(spec?originalArt.get(spec):null)||assets.get(a.assetId);if(!asset)throw Error('Missing building art '+a.assetId);const list=models.get(asset)||[];const w=Math.max(asset.size.x,asset.size.z)*asset.scale,d=Math.min(asset.size.x,asset.size.z)*asset.scale;const f=footingHeights(world,a.x,a.z,w,d,a.angle,t.lod);const compound=a.assetId==='farm-house'||spec?.wing;const y=compound?f.center-.10:f.high-.07;const bid=t.x+','+t.z+','+v.homes.indexOf(a);list.push({...a,groundY:y,bid});models.set(asset,list);placed.set(a,{asset,y});
-   if(t.lod===0)BUILDINGS.set(bid,{bid,tile:key,asset,home:a,x:a.x,y,z:a.z,angle:a.angle+(asset.yaw||0),scale:asset.scale||1,meshes:new Set()});
+   if(t.lod===0)BUILDINGS.set(bid,{bid,tile:key,asset,home:a,x:a.x,y,z:a.z,angle:a.angle+(asset.yaw||0),scale:asset.scale||1,meshes:new Set(),
+    key:spec?'kit-'+spec.family+'-'+spec.index+'-'+Number(spec.compound):'sk-'+a.assetId});// the server's name for its art
    if(asset.baseRects&&a.kind!=='outbuilding'){
     const c=Math.cos(a.angle),s=Math.sin(a.angle),transform=(x,z)=>({x:a.x+c*x+s*z,z:a.z-s*x+c*z});
     for(const r of asset.baseRects){
@@ -711,15 +726,21 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
    }else if(!compound&&f.high-f.low>.13)footings.push({x:a.x,z:a.z,y:(y+f.low-.12)/2,w:w*.94,d:d*.94,h:Math.max(.16,y-f.low+.12),angle:a.angle,color:0xaaa49a});
   }
   if(t.lod===0&&streetIds.length){
-   const fixtures=[];
+   // Each building's fixtures are listed with it (destruction takes down what hangs on a broken wall);
+   // hidden ones (already fallen) stay out when the tile's list is rebuilt.
+   const regs=[];
    for(const [home,{asset,y}] of placed){
-    const c=Math.cos(home.angle),s=Math.sin(home.angle);
+    const c=Math.cos(home.angle),s=Math.sin(home.angle),bid=t.x+','+t.z+','+v.homes.indexOf(home),reg=BUILDINGS.get(bid);
     const random=i=>hash(Math.round(home.x),Math.round(home.z),world.seed+730+i);
-    for(const f of streetFixtures(asset,random)){
-     fixtures.push(home.x+c*f.x+s*f.z,y+f.y,home.z-s*f.x+c*f.z,home.angle+(f.turn||0),f.scale,streetIds.indexOf(f.id));
-    }
+    const list=streetFixtures(asset,random).map((f,i)=>({i,id:f.id,x:home.x+c*f.x+s*f.z,y:y+f.y,z:home.z-s*f.x+c*f.z,angle:home.angle+(f.turn||0),scale:f.scale,
+     local:[f.x,f.y,f.z]}));
+    if(reg){reg.fixtures=list;regs.push(reg);}else regs.push({bid,fixtures:list});
    }
-   if(fixtures.length){tileNear[STREET].set(key,new Float32Array(fixtures));nearDirty=true;}
+   fillStreet=()=>{const fixtures=[...streetExtra];
+    for(const r of regs)for(const f of r.fixtures)if(!HIDDEN_FIXTURES.has(r.bid+'#'+f.i))fixtures.push(f.x,f.y,f.z,f.angle,f.scale,streetIds.indexOf(f.id));
+    if(fixtures.length||tileNear[STREET].has(key)){tileNear[STREET].set(key,new Float32Array(fixtures));nearDirty=true;}};
+   fillStreet();
+   for(const r of regs)if(r.meshes){r.refreshFixtures=fillStreet;r.fixtureAsset=id=>{const a=yardArt.find(q=>q.id===id);return a&&{asset:a,mesh:nearSets?.[STREET]?.[streetIds.indexOf(id)]?.meshes};};}
   }
   if(skirts.indices.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(skirts.vertices,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(skirts.uv,2));if(skirts.above)g.setAttribute('aboveSoil',new THREE.Float32BufferAttribute(skirts.above,1));g.setIndex(skirts.indices);g.computeVertexNormals();const mesh=new THREE.Mesh(g,skirtMat);mesh.receiveShadow=true;mesh.castShadow=t.lod===0;group.add(mesh);}
   const combined=new THREE.Matrix4(),tint=new THREE.Color();
@@ -732,7 +753,8 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
     const wall=a.kind==='house'?WALL_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+611)*WALL_PAINT.length)]:panel;
     const roof=a.kind==='house'||a.kind==='outbuilding'?ROOF_PAINT[Math.floor(hash(Math.round(a.x),Math.round(a.z),world.seed+612)*ROOF_PAINT.length)]:null;
     const plank=wall&&hash(Math.round(a.x),Math.round(a.z),world.seed+613)<.75?wall.map(c=>c*2.3):null;
-    return {matrix:dummy.matrix.clone(),tint:authored?.94+.06*a.tint:.91+.09*a.tint,wall,roof,plank,bid:a.bid};
+    const tintV=authored?.94+.06*a.tint:.91+.09*a.tint,reg=t.lod===0&&BUILDINGS.get(a.bid);if(reg)reg.paint={tint:tintV,wall,roof,plank,authored};
+    return {matrix:dummy.matrix.clone(),tint:tintV,wall,roof,plank,bid:a.bid};
    });
    // Split the existing instance batch by walking distance. Refill only
    // when a building crosses a boundary, keeping each house in exactly one LOD.
@@ -806,20 +828,23 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   if(streetIds.length){
    const extras=life.props.filter(p=>streetIds.includes(p.kind));
    if(extras.length){
-    const arr=Array.from(tileNear[STREET].get(key)||[]);
-    for(const p of extras)arr.push(p.x,p.y,p.z,p.angle,p.scale??1,streetIds.indexOf(p.kind));
-    tileNear[STREET].set(key,new Float32Array(arr));nearDirty=true;
+    for(const p of extras)streetExtra.push(p.x,p.y,p.z,p.angle,p.scale??1,streetIds.indexOf(p.kind));
+    if(fillStreet)fillStreet();else{tileNear[STREET].set(key,new Float32Array(streetExtra));nearDirty=true;}
    }
   }
   if(life.weeds?.length){tileNear[0].set(key,life.weeds);nearDirty=true;}
   if(life.areas?.length)setGroundAreas(key,life.areas);
   {const list=life.props.filter(p=>propIds.includes(p.kind));if(list.length){const arr=new Float32Array(list.length*6);list.forEach((p,i)=>arr.set([p.x,p.y,p.z,p.angle,1,propIds.indexOf(p.kind)],i*6));tileNear[PROPS].set(key,arr);nearDirty=true;}}
   {const cars=life.props.filter(p=>p.kind==='car');if(cars.length){const arr=new Float32Array(cars.length*6);cars.forEach((c,i)=>arr.set([c.x,c.y,c.z,c.angle,1,Math.min(PARKED_CARS.length-1,Math.floor(c.r*PARKED_CARS.length))],i*6));tileNear[1].set(key,arr);nearDirty=true;}}
+  const lifeMeshes={};
   for(const [k,b] of Object.entries(life.batches)){
    if(!b.position.length)continue;
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
    const patchy=k.startsWith('pv-'),m=makeStreetMesh(g,k==='pv-road'?roadPatch(roadKey):lifeMats[k]);m.castShadow=k!=='wire'&&k!=='chain'&&k!=='mural'&&!patchy;m.receiveShadow=true;m.matrixAutoUpdate=false;if(patchy)m.renderOrder=PATCH_ORDER[k]||3;group.add(m);
+   lifeMeshes[k]=m;
   }
+  // What the blocks carry (murals, fire ladders, escape stairs): vertex ranges per building.
+  attach(life.attached,i=>t.x+','+t.z+','+i,lifeMeshes);
   // Light pools under the street lamps (a small grid that follows the ground).
   {const lamps=life.props.filter(p=>p.kind==='lamp');if(lamps.length){const pos=[],uv=[],idx=[],N=4,R=9;
    for(const l of lamps){const base=pos.length/3;for(let j=0;j<=N;j++)for(let i=0;i<=N;i++){const x=l.x+(i/N-.5)*2*R,z=l.z+(j/N-.5)*2*R;pos.push(x,nearGroundHeight(world,x,z)+.06,z);uv.push(i/N,j/N);}
@@ -837,12 +862,15 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
     const A=p.asset,swap=Math.abs(Math.sin(A.yaw||0))>.7,X=(swap?A.size.z:A.size.x)*A.scale/2,Z=(swap?A.size.x:A.size.z)*A.scale/2;
     const f=A.anchors?.front||{x0:-X+.35,x1:X-.35,z:-Z+.3,eave:A.size.y*A.scale*.5};
     const c=Math.cos(home.angle),s=Math.sin(home.angle),W=(x,z)=>[home.x+c*x+s*z,p.y,home.z-s*x+c*z];
-    return {a:W(f.x0,f.z),b:W(f.x1,f.z),out:[-s,-c],eave:f.eave,y:p.y};});
-   for(const [k,b] of Object.entries(houseLinks(world,v,life.links,walls))){
+    return {a:W(f.x0,f.z),b:W(f.x1,f.z),out:[-s,-c],eave:f.eave,y:p.y,bid:t.x+','+t.z+','+v.homes.indexOf(home)};});
+   const linkBatches=houseLinks(world,v,life.links,walls),linkMeshes={};
+   for(const [k,b] of Object.entries(linkBatches)){
     if(!b.position.length)continue;const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.BufferAttribute(b.position,3));g.setAttribute('normal',new THREE.BufferAttribute(b.normal,3));g.setAttribute('uv',new THREE.BufferAttribute(b.uv,2));g.setAttribute('color',new THREE.BufferAttribute(b.color,3));g.computeBoundingSphere();
-    const m=makeStreetMesh(g,lifeMats[k]);m.castShadow=k!=='wire';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);
+    const m=makeStreetMesh(g,lifeMats[k]);m.castShadow=k!=='wire';m.receiveShadow=true;m.matrixAutoUpdate=false;group.add(m);linkMeshes[k]=m;
    }
+   // Gas risers, meters and service-drop brackets on each house wall.
+   attach(linkBatches.attached,i=>walls[i]?.bid,linkMeshes);
   }
   // Decorative front-garden plants, seating, containers and planters. 
   // Keep these small details near the camera; no additional gameplay data.

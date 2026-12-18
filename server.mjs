@@ -235,6 +235,8 @@ routes['/crash-fx.mjs']=['public/crash-fx.mjs','text/javascript; charset=utf-8']
 routes['/crash-render-depth.mjs']=['public/crash-render-depth.mjs','text/javascript; charset=utf-8'];
 routes['/structure.mjs']=['public/structure.mjs','text/javascript; charset=utf-8'];
 routes['/destruction.mjs']=['public/destruction.mjs','text/javascript; charset=utf-8'];
+routes['/fracture.mjs']=['public/fracture.mjs','text/javascript; charset=utf-8'];
+routes['/fracture-worker.mjs']=['public/fracture-worker.mjs','text/javascript; charset=utf-8'];
 routes['/vendor/rapier.mjs']=['node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs','text/javascript; charset=utf-8'];
 routes['/crash-sim.mjs']=['public/crash-sim.mjs','text/javascript; charset=utf-8'];
 // --visit: the first-person walk opens at / (the flight menu moves to /fly). Both run in the same

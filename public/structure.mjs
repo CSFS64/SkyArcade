@@ -264,3 +264,27 @@ export function unpackState(S,text){
  return st;
 }
 export const typeName=t=>TYPES[t];
+
+// What still stands, as few boxes as possible (building frame): runs of intact wall panels per side, intact
+// floor areas per level, inner wall runs, roof bays, annexes. [cx,y0,cz,hx,height,hz] each. For the shape of
+// an explosion around a damaged building: smoke and fire pass through what is broken.
+export function structureBoxes(S,alive){
+ const out=[],els=S.els;
+ // grid: (a,b) -> element id or -1; greedy rectangles over intact cells
+ const merge=(na,nb,at)=>{const used=new Uint8Array(na*nb);
+  for(let b=0;b<nb;b++)for(let a=0;a<na;a++){const id=at(a,b);if(id<0||!alive[id]||used[b*na+a])continue;
+   let a1=a;while(a1+1<na){const n=at(a1+1,b);if(n<0||!alive[n]||used[b*na+a1+1])break;a1++;}
+   let b1=b;grow:while(b1+1<nb){for(let q=a;q<=a1;q++){const n=at(q,b1+1);if(n<0||!alive[n]||used[(b1+1)*na+q])break grow;}b1++;}
+   let lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
+   for(let y=b;y<=b1;y++)for(let x=a;x<=a1;x++){used[y*na+x]=1;const e=els[at(x,y)];for(let c=0;c<3;c++){lo[c]=Math.min(lo[c],e.c[c]-e.h[c]);hi[c]=Math.max(hi[c],e.c[c]+e.h[c]);}}
+   out.push([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2,(hi[0]-lo[0])/2,hi[1]-lo[1],(hi[2]-lo[2])/2]);
+  }};
+ const id=k=>{const v=S.index.get(k);return v===undefined?-1:v;};
+ for(let s=0;s<4;s++)merge(s===0||s===2?S.nx:S.nz,S.nf,(i,k)=>id(`w:${s}:${i}:${k}`));
+ for(let k=1;k<=S.nf;k++)merge(S.nx,S.nz,(i,j)=>id(`s:${i}:${j}:${k}`));
+ for(const b of S.cross)merge(S.nz,S.nf,(j,k)=>id(`x:${b}:${j}:${k}`));
+ if(S.spine>0)merge(S.nx,S.nf,(i,k)=>id(`z:${i}:${S.spine}:${k}`));
+ if(!S.flat)merge(S.nx,S.nz,(i,j)=>id(`r:${i}:${j}`));
+ for(const e of els)if(e.type===TYPE.annex&&alive[e.id])out.push([e.c[0],e.c[1]-e.h[1],e.c[2],e.h[0],2*e.h[1],e.h[2]]);
+ return out;
+}
