@@ -541,3 +541,8 @@ img,a{-webkit-user-drag:none}
  #packStories button::after{display:none}
  #packCode{gap:10px}
 }
+
+/* The update state uses the existing full-bleed launch layout, logo and buttons. */
+#resourceGate .pack-update{padding-block:clamp(16px,4vh,50px);max-width:64ch;overflow-wrap:anywhere}
+#resourceGate .pack-update h2{margin-bottom:12px}
+#resourceGate #packContinue,#resourceGate #packRetry{max-width:100%;margin-block:8px}

@@ -16,6 +16,7 @@ import {makeFlightTeams,teamAnchor} from './flight-teams.mjs';
 import {makeTeamPresence} from './team-presence.mjs';
 import {normalizeHudShare} from './public/hud-compass.mjs';
 import { createServer } from 'node:http';
+import { clientUpdate } from './client-update.mjs';
 import {makeGroundStation,groundMapAssets,groundMapBundle} from './ground-station.mjs';
 import {newTrail,recordTrail,groundSnapshot} from './ground-tracks.mjs';
 import {makeAccounts} from './accounts.mjs';
@@ -233,7 +234,7 @@ for(const name of ['engine.mjs','link.mjs','jsbsim.mjs','jsbsim.wasm','COPYING',
 }
 routes['/sky-assets.js']=['public/sky-assets.js','text/javascript; charset=utf-8'];
 for(const name of ['share.json','notices.json'])routes['/preload/'+name]=['public/preload/'+name,'application/json; charset=utf-8'];
-for(const name of ['catalog.js','parts.js','welcome.js'])routes['/preload/'+name]=['public/preload/'+name,'text/javascript; charset=utf-8'];
+for(const name of ['catalog.js','parts.js','update-store.js','welcome.js'])routes['/preload/'+name]=['public/preload/'+name,'text/javascript; charset=utf-8'];
 routes['/weather.mjs']=['weather.mjs','text/javascript; charset=utf-8'];
 routes['/wind.mjs']=['public/wind.mjs','text/javascript; charset=utf-8'];
 routes['/summer-surfaces.mjs']=['public/summer-surfaces.mjs','text/javascript; charset=utf-8'];
@@ -464,12 +465,13 @@ const teamPresenceTimer=setInterval(()=>{
   for(const id of gone){presence.forget(id);stopPlayer(id);watchIntents.delete(id);groundStation.revokePlayer(id);}
  }catch(e){console.warn('Team presence:',e.message);}
 },2000);teamPresenceTimer.unref();
+const launcher=clientUpdate(root,routes,clientDist);
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
  if(path.startsWith('/api/')&&!['/api/health','/api/account','/api/account/login','/api/account/logout','/api/account/register','/api/account/continue'].includes(path)&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
- if(mapBundle.serve(req,res,path))return;
+ if(mapBundle.serve(req,res,path)||launcher.serve(req,res,path))return;
  if(req.method==='GET'&&path==='/team-map/'){
   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
    'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
