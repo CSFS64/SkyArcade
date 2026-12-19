@@ -21,7 +21,13 @@ export const THERMAL_PALETTE_LABELS = Object.freeze({whitehot:'WHITE HOT',blackh
 // exhausts, chimneys) keep the brightest levels and warm roads or woodland are not pushed to white.
 // heLinear is a straight temperature ramp from the ground's coldest few percent (groundPercentile) to the top.
 export const THERMAL_SENSOR = Object.freeze({width:640,height:360,supersample:1.5,noiseK:.22,vignette:.16,minSpanK:5,statsGrid:[64,36],
- plateau:.03,heLinear:.4,skyROI:1/3,skyWeight:.25,curveTau:.35,ddeGain:.07,ddeRefK:1.6,hiPercentile:.995,headroomK:1.5,groundPercentile:.02});
+ plateau:.03,heLinear:.4,skyROI:1/3,skyWeight:.25,curveTau:.35,ddeGain:.07,ddeRefK:1.6,hiPercentile:.995,headroomK:1.5,groundPercentile:.02,
+ // High-gain ceiling of an uncooled core: anything hotter (a fireball) saturates. hotShare: share of the frame a source
+ // far hotter than the scene must cover before the AGC starts / fully follows it up to that ceiling.
+ saturationC:150,hotShare:[.0015,.015],
+ // Wide digital detail enhancement: the dark ring round a saturated source and the crisp "drawn" edges of real
+ // footage. Radii in sensor pixels; gain grows with local contrast.
+ haloRadii:[3.5,7],haloGain:[.16,.5]});
 
 // g: solar excess (degC at full sun, scaled by absorptance), r: clear-night radiative cooling (degC) of a surface
 // facing the open sky (vertical surfaces lose half of it, downward-facing ones none),
@@ -286,6 +292,8 @@ export const THERMAL_FRAGMENT = `
  uniform float thermalDdeGain;
  uniform float thermalDdeRef;
  uniform float thermalVignette;
+ uniform vec2 thermalHaloR;
+ uniform vec2 thermalHaloGain;
  varying vec2 screenUV;
  float thSample(vec2 uv){return texture2D(sceneColor,uv).g;}
  float thHash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
@@ -316,7 +324,15 @@ export const THERMAL_FRAGMENT = `
   float tn=thHash(cell+thermalTime*17.13)+thHash(cell*1.37+thermalTime*9.71)-1.0;
   float fpn=(thHash(vec2(cell.x,3.7))-.5)*.5+(thHash(vec2(1.9,cell.y))-.5)*.25;
   float n=(tn+fpn)*thermalNoise;
-  float v=thCurve((e+n-thermalLo)/max(thermalHi-thermalLo,.0001));
+  float span=max(thermalHi-thermalLo,.0001);
+  float v=thCurve((e+n-thermalLo)/span);
+  // Wide detail band in display levels (bounded even next to a 600 C fireball): a dark ring outside a saturated
+  // source, a bright one inside, and stronger edges where the local contrast is high.
+  float wide=0.0;
+  for(int k=0;k<6;k++){float a=float(k)*1.0472;vec2 d=vec2(cos(a),sin(a))*px;
+   wide+=thCurve((thSample(screenUV+d*thermalHaloR.x)-thermalLo)/span)+thCurve((thSample(screenUV+d.yx*vec2(1.0,-1.0)*thermalHaloR.y)-thermalLo)/span);}
+  float halo=v-wide/12.0;
+  v+=halo*mix(thermalHaloGain.x,thermalHaloGain.y,smoothstep(.08,.3,abs(halo)));
   v+=thermalDdeGain*clamp(detail/thermalDdeRef,-1.0,1.0);
   v=floor(clamp(v,0.0,1.0)*255.0+.5)/255.0;   // 8-bit video output
   vec2 xy=screenUV*2.0-1.0;
@@ -332,23 +348,33 @@ export const THERMAL_STATS_FRAGMENT = `
   vec2 size=vec2(textureSize(sceneColor,0));
   vec2 cell=size/grid;vec2 origin=floor(gl_FragCoord.xy)*cell;float sum=0.0,top=-1.0;
   for(int j=0;j<6;j++)for(int i=0;i<6;i++){vec2 p=origin+(vec2(float(i),float(j))+.5)*cell/6.0;float t=texelFetch(sceneColor,ivec2(p),0).g;sum+=t;top=max(top,t);}
-  float e=clamp((sum/36.0+.6)/2.0,0.0,1.0),m=clamp((top+.6)/2.0,0.0,1.0);
+  float e=clamp((sum/36.0+.6)/8.0,0.0,1.0),m=clamp((top+.6)/8.0,0.0,1.0);
   // rg: cell mean, ba: cell maximum (16 bits each).
   gl_FragColor=vec4(floor(e*255.0)/255.0,fract(e*255.0),floor(m*255.0)/255.0,fract(m*255.0));
  }`;
-export const encodeStat=e=>{const v=Math.max(0,Math.min(1,(e+.6)/2));return [Math.floor(v*255),Math.round((v*255-Math.floor(v*255))*255)];};
-export const decodeStat=(hi,lo)=>((hi+lo/255)/255)*2-.6; // bytes -> degC/100
+export const encodeStat=e=>{const v=Math.max(0,Math.min(1,(e+.6)/8));return [Math.floor(v*255),Math.round((v*255-Math.floor(v*255))*255)];};
+export const decodeStat=(hi,lo)=>((hi+lo/255)/255)*8-.6; // bytes -> degC/100 (-60..740 C)
 
 // ---- AGC --------------------------------------------------------------------------------------
 export function percentile(sorted,p){const i=Math.min(sorted.length-1,Math.max(0,Math.round(p*(sorted.length-1))));return sorted[i];}
 // samples in degC/100. Fast to take in a new extreme, slow to give range back, like a real AGC loop.
 // maxSamples (optional): per-cell maxima; the top of the range then follows small hot objects too, with
 // headroom, but never further than 40 K above the mean field (the sun disc must not darken the scene).
+// A large source far hotter than that (a fireball, a burning wreck: hotShare of the frame) takes the top up to
+// the detector's high-gain ceiling instead, as a real camera does: the source saturates white and the gain on
+// everything else drops, so the rest of the scene darkens within a fraction of a second.
 export function agcStep(state,samples,dt,minSpan=THERMAL_SENSOR.minSpanK/100,maxSamples=null){
- const sorted=Float64Array.from(samples).sort();
+ const S=THERMAL_SENSOR,sorted=Float64Array.from(samples).sort(),ceiling=S.saturationC/100;
  const p1=percentile(sorted,.01),p99=percentile(sorted,.99);
- let top=p99;
- if(maxSamples){const m=Float64Array.from(maxSamples).sort();top=Math.max(p99,Math.min(percentile(m,THERMAL_SENSOR.hiPercentile),p99+.4))+THERMAL_SENSOR.headroomK/100;}
+ let top=Math.min(p99,ceiling);
+ if(maxSamples){
+  const m=Float64Array.from(maxSamples).sort(),cap=p99+.4;
+  const ordinary=Math.min(ceiling,Math.max(p99,Math.min(percentile(m,S.hiPercentile),cap)));
+  const base=percentile(sorted,.97)+.4;let hot=0;for(const v of maxSamples)if(v>base)hot++;
+  const share=hot/maxSamples.length,[a,b]=S.hotShare,x=Math.max(0,Math.min(1,(share-a)/(b-a))),w=x*x*(3-2*x);
+  const hotTop=Math.min(ceiling,percentile(m,1-share*.5));
+  top=Math.max(ordinary,ordinary+(hotTop-ordinary)*w)+S.headroomK/100;
+ }
  const span=Math.max(top-p1,minSpan),mid=(top+p1)/2;
  const tLo=Math.min(p1-.04*span,mid-span/2),tHi=Math.max(top+(maxSamples?0:.04*span),mid+span/2);
  const k=(target,current,widening)=>current+(target-current)*(1-Math.exp(-dt/(widening?.15:.9)));

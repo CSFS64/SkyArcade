@@ -294,6 +294,9 @@ export function makeCountryside(scene,world,surfaces={},buildingArt=[],yardArt=[
   lamp:new THREE.MeshStandardMaterial({color:0x9a9c9e,emissive:0xffc98a,emissiveIntensity:7,roughness:.3})
  };
  if(SCENE_PROFILE.walk)pavingMaterial(lifeMats.slab,!!surfaces.slab);
+// Street lamps stay dark in both flight and visit for now (lenses unlit, no light pools or halos); they come back
+ // with the first-person ground scene. Set to true to restore them.
+ const STREET_LAMPS=false;
  const lampNight={value:0},thermalOn=weather?.light?.thermalOn||{value:0};
  const stableDetails=flightCoverage&&!SCENE_PROFILE.walk;
  const wire=lifeMats.wire,wireProjectedDiameter={value:0},wireViewport=new THREE.Vector4();
@@ -678,7 +681,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   contact?.update(p.x,p.z,selected);
  }
  function drop(key){for(const [bid,b] of BUILDINGS)if(b.tile===key)BUILDINGS.delete(bid);contact?.drop(key);walkTiles.delete(key);if(GROUND_AREAS.has(key))setGroundAreas(key,null);buildingLODs.delete(key);decorations.delete(key);for(const m of tileNear)if(m.delete(key))nearDirty=true;const g=chunks.get(key);if(!g)return;scene.remove(g);g.traverse(o=>{if(o.isInstancedMesh)o.dispose();else if(o.isMesh)o.geometry.dispose();});chunks.delete(key);}
- return {contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=Math.min(1,Math.max(0,(.32-day)/.27));INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
+ return {contact,drop,blocksWalk,updateNear,updateWireMaterial,setNight(day){lampNight.value=STREET_LAMPS?Math.min(1,Math.max(0,(.32-day)/.27)):0;INTERIOR_NIGHT.value=Math.min(1,Math.max(0,(.42-day)/.3));},setParkedArt(list){if(!list?.length||parkedArt.length)return;parkedArt=list;for(const sets of nearSets||[])for(const set of sets)for(const m of set?.meshes||[]){scene.remove(m);m.dispose();}nearSets=null;nearDirty=true;},wantsLife(key){return decorations.has(key);},decorate(key,life=null){const d=decorations.get(key);decorations.delete(key);if(d&&chunks.get(key)===d.group)d.run(life);},get count(){let count=0;for(const g of chunks.values())if(g.userData.village)count++;return count;},add(key,t){
   drop(key);const v=villageForTile(world,t.x,t.z);
   const group=new THREE.Group(),models=new Map(),trim=[],footings=[],skirts={vertices:[],uv:[],indices:[],above:contact?[]:null},ribbons=new Map(),yard=new Map(),family=visualFamily(world.seed,t.x,t.z);
   // Mid/far tiles already have the continuous baked road surface mask.
@@ -846,7 +849,7 @@ vec3 flagRot(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y
   // What the blocks carry (murals, fire ladders, escape stairs): vertex ranges per building.
   attach(life.attached,i=>t.x+','+t.z+','+i,lifeMeshes);
   // Light pools under the street lamps (a small grid that follows the ground).
-  {const lamps=life.props.filter(p=>p.kind==='lamp');if(lamps.length){const pos=[],uv=[],idx=[],N=4,R=9;
+  {const lamps=STREET_LAMPS?life.props.filter(p=>p.kind==='lamp'):[];if(lamps.length){const pos=[],uv=[],idx=[],N=4,R=9;
    for(const l of lamps){const base=pos.length/3;for(let j=0;j<=N;j++)for(let i=0;i<=N;i++){const x=l.x+(i/N-.5)*2*R,z=l.z+(j/N-.5)*2*R;pos.push(x,nearGroundHeight(world,x,z)+.06,z);uv.push(i/N,j/N);}
     for(let j=0;j<N;j++)for(let i=0;i<N;i++){const a=base+j*(N+1)+i;idx.push(a,a+N+1,a+1,a+1,a+N+1,a+N+2);}}
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeBoundingSphere();
