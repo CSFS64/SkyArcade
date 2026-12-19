@@ -19,8 +19,10 @@ import time
 import urllib.request as web
 from urllib.error import HTTPError
 
-TARGET='e81c691f040a1b0988fcf8b7ebc2d4d4f156788e'
-BASES=('ebe7fd4dd0c6ef18a4c53ae6899a43f77254686f',
+TARGET='980b42926462dfc007b0d5c69b0c2ee3a161eef9'
+BASES=('774e7e3666265e5240448e45f95f92b3941e5c8d',
+       'e81c691f040a1b0988fcf8b7ebc2d4d4f156788e',
+       'ebe7fd4dd0c6ef18a4c53ae6899a43f77254686f',
        'f44cd33b856f6f6a348c74f974862dd2d7704239',
        '43f5bdfcfa493e6c6f92f193f53541db1a24e5ec',
        'e4d810c973217235eb341df8d87a3b5c7d4cde82',
@@ -31,7 +33,7 @@ BASES=('ebe7fd4dd0c6ef18a4c53ae6899a43f77254686f',
 ROOT=Path.home()/'skyarcade-test'
 UNIT='skyarcade-test.service'
 FILES='''server.mjs ground-station.mjs client-update.mjs world-missions.mjs flight-replay.mjs maintenance-window.mjs
- public/index.html public/style.css public/main.mjs public/mission-ui.mjs
+ public/index.html public/style.css public/main.mjs public/mission-ui.mjs public/world-light.mjs
  public/ground-station-client.mjs public/ground-station.css public/ground-station.html
  public/ground-map-worker.mjs public/sky-assets.js public/favicon.svg
  public/preload/welcome.js public/preload/update-store.js public/menu-media.mjs
@@ -108,6 +110,8 @@ def verify(stage):
     require(b'name="sky-client-release"' in html and b'id="launcherDevice"' in html,'首页未提供新版启动器')
     require('暂不支持手机或平板游玩'.encode() in get(5180,'/preload/welcome.js')[0],'线上前端没有新版移动提示')
     require(b'id="flightMenuGround"' in html and b'id="packServerStatus"' in html and b'/favicon.svg' in html,'首页缺少新地面站入口、状态或图标')
+    require(all(key in html for key in (b'id="launchWorldTime"',b'id="launchWeather"',b'id="clientVersion"')),
+            '首页缺少起飞环境面板或版本标签')
     status,status_headers=get(5180,'/api/server-status')
     require(json.loads(status).get('status') in ('online','maintenance') and status_headers.get('Cache-Control')=='no-store',
             '服务器状态接口检查失败')
@@ -124,7 +128,13 @@ def verify(stage):
         require(body==(stage/'public'/route[1:]).read_bytes() and headers.get('Content-Type')=='image/webp',
                 '线上海报不是本次发布文件：'+name)
     for port,route in [(5180,'/team-map/'),(5181,'/')]:
+        raw_clock,clock_headers=get(port,'/api/clock')
+        world_clock=json.loads(raw_clock)
+        require(clock_headers.get('Cache-Control')=='no-store' and world_clock.get('mode') in ('real','running','frozen') and
+                isinstance(world_clock.get('epochMs'),(int,float)) and isinstance(world_clock.get('rate'),(int,float)) and
+                isinstance(world_clock.get('visualWeather'),str), '游戏/地面站世界时钟验证失败')
         html,_=get(port,route)
+        require(b'id="groundClock"' in html,'地面站缺少世界时钟')
         uri=re.search(rb'/_ground/[a-f0-9]{24}/[a-zA-Z0-9./_-]+\.mjs',html)
         require(uri and 'immutable' in get(port,uri[0].decode())[1].get('Cache-Control','') and b'id="missionEntries"' in html
                 and b'id="missionHint"' not in html,'地面站任务面板或资源检查失败')
@@ -252,7 +262,7 @@ update.serve({method:"GET",headers:{host:"skyarcade-check.local"}},{
             run('sudo','-n','systemctl','start',UNIT,timeout=45)
             print('旧版服务已重新启动。',flush=True)
             raise
-        print('发布成功：'+TARGET[:7]+'；首页、手机提示、维护状态、图标、海报、任务 API 及地面站已检查。')
+        print('发布成功：'+TARGET[:7]+'；首页、手机提示、维护状态、世界时间、图标、海报、任务 API 及地面站已检查。')
 
 if __name__=='__main__':
     main()
