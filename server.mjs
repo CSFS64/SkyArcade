@@ -465,7 +465,7 @@ const teamPresenceTimer=setInterval(()=>{
   for(const id of gone){presence.forget(id);stopPlayer(id);watchIntents.delete(id);groundStation.revokePlayer(id);}
  }catch(e){console.warn('Team presence:',e.message);}
 },2000);teamPresenceTimer.unref();
-const launcher=clientUpdate(root,routes,clientDist);
+const launcher=clientUpdate(root,routes,clientDist,visitMode?'/fly':'/');
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}

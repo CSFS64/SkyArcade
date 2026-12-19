@@ -551,3 +551,6 @@ img,a{-webkit-user-drag:none}
 #overlay{--sky-launch-poster:url('/preload/background.webp')}
 @media(max-width:700px){#overlay{--sky-launch-poster:url('/preload/background-small.webp')}}
 body:not(.live-menu) #overlay[data-page]{background-image:var(--sky-launch-poster);background-position:center 46%;background-size:cover;background-repeat:no-repeat}
+
+/* A blocked device keeps the launcher artwork, wordmark and existing text styles, but has no actions. */
+#resourceGate[data-compatibility=blocked] :is(.pack-base,.pack-deck,#packUpdate){display:none}

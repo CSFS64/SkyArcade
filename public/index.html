@@ -1,6 +1,12 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPV Simulator</title><link rel="preload" as="image" href="/preload/background-small.webp" media="(max-width:700px)" fetchpriority="high"><link rel="preload" as="image" href="/preload/background.webp" media="(width > 700px)" fetchpriority="high"><link rel="stylesheet" href="/style.css"></head><body><script>if(new URLSearchParams(location.search).get("lighting")==="1")document.body.classList.add("show-diagnostics");
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPV Simulator</title><script id="launcherDevice">(()=>{
+ const n=navigator,ua=n.userAgent||'',data=n.userAgentData,platform=n.platform||'';
+ const iPadDesktop=(platform==='MacIntel'||/Macintosh/i.test(ua))&&n.maxTouchPoints>1;
+ if(data?.mobile===true||/Android|iOS/i.test(data?.platform||'')||iPadDesktop||
+    /Android|iPhone|iPad|iPod|Windows Phone|IEMobile|BlackBerry|BB10|webOS|Opera Mini|Opera Mobi|Kindle|Silk\/|Mobile\b/i.test(ua))
+  document.documentElement.dataset.skyDevice='mobile';
+})();</script><link rel="preload" as="image" href="/preload/background-small.webp" media="(max-width:700px)" fetchpriority="high"><link rel="preload" as="image" href="/preload/background.webp" media="(width > 700px)" fetchpriority="high"><link rel="stylesheet" href="/style.css"></head><body><script>if(new URLSearchParams(location.search).get("lighting")==="1")document.body.classList.add("show-diagnostics");
 (()=>{try{
- if(sessionStorage.getItem('sky.session.ended'))return;
+ if(document.documentElement.dataset.skyDevice==='mobile'||sessionStorage.getItem('sky.session.ended'))return;
  const isolated=new URLSearchParams(location.search).get('guest')==='1';
  const credential=(isolated?sessionStorage:localStorage).getItem(isolated?'sky.isolated.session':'sky.session');
  if(!credential)return;
@@ -16,6 +22,9 @@
 <div class="pack-layout">
 <div class="pack-head"><div class="menu-title-lockup"><h1 aria-label="SkyArcade"><span class="wordmark-sky">SKY</span><span class="wordmark-arcade">ARCADE</span></h1><div class="wordmark-rule" aria-hidden="true"><i></i><i></i><i></i></div></div>
 <div class="pack-region">香港服务器 <i></i> <time id="packClock"></time></div></div>
+<div class="pack-update" id="packCompatibility" role="status" hidden>
+<h2 id="packCompatibilityTitle"></h2><p id="packCompatibilityText"></p>
+</div>
 <div class="pack-update" id="packUpdate" hidden><h2 id="packUpdateTitle">客户端更新</h2><p id="packUpdateText"></p></div>
 <div class="pack-deck" id="packIntro" hidden>
 <div class="pack-instructions">

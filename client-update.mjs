@@ -5,11 +5,11 @@ import {resolve} from 'node:path';
 
 const sha=/^[a-f0-9]{64}$/;
 const packId=/^[a-f0-9]{16}$/;
-export function clientUpdate(root,routes,dist){
+export function clientUpdate(root,routes,dist,entry='/'){
  const raw=readFileSync(resolve(root,'public/index.html'),'utf8');
  const signature=createHash('sha256').update(raw);
  for(const [url,[rel]] of Object.entries(routes).sort(([a],[b])=>a.localeCompare(b))){
-  if(!/\.(?:m?js|css|html)$/.test(rel)||url==='/')continue;
+  if(!/\.(?:m?js|css|html)$/.test(rel)||url===entry)continue;
   const bytes=dist?.[rel]??(existsSync(resolve(root,rel))?readFileSync(resolve(root,rel)):'');
   signature.update(url+'\0').update(bytes).update('\0');
  }
@@ -35,7 +35,7 @@ export function clientUpdate(root,routes,dist){
  }
  const manifest=JSON.stringify({version:catalog.version,digests:[...files.keys()]});
  function serve(req,res,path){
-  if(req.method==='GET'&&path==='/'){
+  if(req.method==='GET'&&path===entry){
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Length':Buffer.byteLength(html)});
    res.end(html);return true;
   }

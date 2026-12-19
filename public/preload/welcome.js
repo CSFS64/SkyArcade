@@ -1,6 +1,20 @@
 'use strict';
 (()=>{
  const $=name=>document.getElementById('pack'+name);
+ const restriction=(title,copy)=>{
+  document.getElementById('resourceGate').dataset.compatibility='blocked';
+  $('CompatibilityTitle').textContent=title;
+  $('CompatibilityText').textContent=copy;
+  $('Compatibility').hidden=false;
+ };
+ if(document.documentElement.dataset.skyDevice==='mobile'){
+  restriction('暂不支持手机或平板游玩','请在电脑上使用最新版 Edge 或 Chrome 打开游戏。本设备不会下载游戏资源。');
+  return;
+ }
+ if(!navigator.serviceWorker||!self.caches||!self.crypto?.subtle){
+  restriction('当前浏览器不受支持','请使用最新版 Edge 或 Chrome，并允许保存网站数据。');
+  return;
+ }
  const pack=self.SKY_PACK,parts=self.SKY_PARTS;
  const release=document.querySelector('meta[name="sky-client-release"]')?.content;
  const store=self.SkyAssetStore;
@@ -193,7 +207,7 @@
   if(busy||started)return;
   busy=true;mode(false);status('正在检测本地资源…');
   try{
-   if(!pack||!parts||!store||!navigator.serviceWorker||!self.caches||!crypto.subtle)throw Error('请使用最新版 Edge 或 Chrome，并允许保存网站数据。');
+   if(!pack||!parts||!store)throw Error('启动器未加载完整，请刷新重试。');
    if(!assets){
     registration=await navigator.serviceWorker.register('/sky-assets.js',{scope:'/',updateViaCache:'none'});
     state=await store.openState();installed=await store.get(state,'installed');

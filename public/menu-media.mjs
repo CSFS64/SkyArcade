@@ -78,7 +78,7 @@ export function installMenuMedia(doc=document,store=null){
  installed.set(doc,controller);sync();return controller;
 }
 // The small module is also loaded directly by the HTML, before main.mjs.
-if(typeof document!=='undefined'&&document.getElementById('menuBackground'))installMenuMedia();
+if(typeof document!=='undefined'&&document.documentElement.dataset.skyDevice!=='mobile'&&document.getElementById('menuBackground'))installMenuMedia();
 
 /* Cinematic playback is clocked by the media itself, not the loading timer. */
 export const TAKEOFF_MIN_SECONDS=7;
