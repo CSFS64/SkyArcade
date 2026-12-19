@@ -17,6 +17,7 @@ import {makeTeamPresence} from './team-presence.mjs';
 import {normalizeHudShare} from './public/hud-compass.mjs';
 import { createServer } from 'node:http';
 import { clientUpdate } from './client-update.mjs';
+import { maintenanceWindow } from './maintenance-window.mjs';
 import {makeGroundStation,groundMapAssets,groundMapBundle} from './ground-station.mjs';
 import {newTrail,recordTrail,groundSnapshot} from './ground-tracks.mjs';
 import {makeAccounts} from './accounts.mjs';
@@ -29,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 const root=dirname(fileURLToPath(import.meta.url));
 const visitMode=process.argv.includes('--visit');
 const maintenanceFlag=resolve(process.env.SKY_MAINTENANCE_FLAG||resolve(root,'maintenance.flag'));
-const pausedForMaintenance=()=>existsSync(maintenanceFlag);
+
 const maintenanceEntryRoutes=new Set(['/api/account/login','/api/account/register','/api/account/continue','/api/join','/api/civilian/begin']);
 const pack=activePack(root);
 const dbPath=resolve(process.env.SKY_DB || resolve(root,'data','sky.sqlite'));
@@ -40,6 +41,8 @@ const presentationPath=resolve(process.env.SKY_PRESENTATION||resolve(root,'prese
 let presentation=normalizePresentation();
 function readPresentation(){try{presentation=normalizePresentation(JSON.parse(readFileSync(presentationPath,'utf8')))}catch(e){if(e.code!=='ENOENT')console.warn('Presentation: '+e.message)}return presentation;}
 const db=new DatabaseSync(dbPath);
+const maintenance=maintenanceWindow({db,file:maintenanceFlag,...(process.env.NODE_ENV==='test'&&Number(process.env.SKY_TEST_MAINTENANCE_MS)>0?
+ {grace:Number(process.env.SKY_TEST_MAINTENANCE_MS)}:{})});
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 CREATE TABLE IF NOT EXISTS players(id TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, name TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, qx REAL NOT NULL, qy REAL NOT NULL, qz REAL NOT NULL, qw REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS retired_account_sessions(player_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, cause TEXT NOT NULL);
@@ -163,6 +166,7 @@ const tokenDigest=value=>createHash('sha256').update(value).digest('hex');
 const bearer=req=>String(req.headers.authorization||'').replace(/^Bearer /,'');
 function invalidSession(res,value){
  const cause=typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)?rememberedExit.get(tokenDigest(value))?.cause:null;
+ if(cause==='maintenance')return json(res,401,{error:'服务器维护，当前账号已自动下线。',code:'session_maintenance'});
  return json(res,401,{error:cause==='replaced'?'此账号已在另一窗口或设备登录。':'会话已失效，请重新登录。',code:cause==='replaced'?'session_replaced':'session_invalid'});
 }
 function rotateAccountSession(id,cause,expected=null){
@@ -176,6 +180,21 @@ function rotateAccountSession(id,cause,expected=null){
  return lookup.get(token);
 }
 function newPlayer(name){const id=randomBytes(12).toString('hex'),token=randomBytes(32).toString('hex');db.prepare('INSERT INTO players VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,token,name,spawnPoint.x,spawnPoint.y,spawnPoint.z,0,0,0,1);return lookup.get(token);}
+function noteOnline(p){if(p)maintenance.note(p.id,tokenDigest(p.token));}
+function maintenanceState(force=false){return maintenance.poll(parts=>{
+ const ended=[];
+ for(const [id,digest] of parts){
+  const p=playerById.get(id);
+  if(!p||tokenDigest(p.token)!==digest)continue;
+  const flight=flights.get(id);
+  if(flight?.state&&!flight.ended)storePose(p,flight.state);
+  if(!rotateAccountSession(id,'maintenance',p.token))continue;
+  stopPlayer(id);watchIntents.delete(id);missionOnline.delete(id);presence.forget(id);
+  groundStation.revokePlayer(id);ended.push(id);
+ }
+ if(ended.length)teams.disconnect(ended);
+ closeSockets.disconnect();
+},force);}
 function stopPlayer(id){live.delete(id);if(flights.has(id)){const replay=flights.get(id).replay;flights.delete(id);if(!replay)fdm.call({op:'drop',id}).catch(()=>{});}}
 const missionPresentationPath=resolve(process.env.SKY_MISSION_PRESENTATION||resolve(root,'mission-presentation.json'));
 const missionBoardCopy={
@@ -335,6 +354,9 @@ function netSnapshot(entry,seq){
  return entry.netV===1?{net:{seq,ack:entry.netInputSeq??0,at:entry.netStateAt,now:performance.now()}}:{};
 }
 function exchange(credential,b,now){
+ const candidate=lookup.get(credential);noteOnline(candidate);
+ const window=maintenance.read();
+ if(window&&Date.now()>=window.deadline)maintenanceState();
  const p=lookup.get(credential);
  if(!p)return [401,{code:'session_invalid',error:'会话已失效'}];
  const entry=flights.get(p.id);
@@ -459,7 +481,7 @@ const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
 const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
 const mapBundle=groundMapBundle(root,clientDist);
-const groundStation=makeGroundStation({root,world,bundle:mapBundle,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
+const groundStation=makeGroundStation({root,world,bundle:mapBundle,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,status:maintenanceState,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
  return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
   watchable:watchFleet(id).map(({id})=>id)};
 }});
@@ -475,14 +497,17 @@ const teamPresenceTimer=setInterval(()=>{
 const launcher=clientUpdate(root,routes,clientDist,visitMode?'/fly':'/');
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
+ if(path.startsWith('/api/')&&req.headers.authorization)noteOnline(lookup.get(bearer(req)));
+ const window=path.startsWith('/api/')?maintenance.read():null;
+ if(window&&Date.now()>=window.deadline)maintenanceState();
  if(['GET','HEAD'].includes(req.method)&&['/favicon.ico','/favicon.svg'].includes(path)){
   const icon=readFileSync(resolve(root,'public/favicon.svg'));
   res.writeHead(200,{'Content-Type':'image/svg+xml; charset=utf-8','Cache-Control':'no-cache',
    'X-Content-Type-Options':'nosniff','Content-Length':icon.length});
   return res.end(req.method==='HEAD'?undefined:icon);
  }
- if(req.method==='GET'&&path==='/api/server-status')return json(res,200,{status:pausedForMaintenance()?'maintenance':'online'});
- if(req.method==='POST'&&maintenanceEntryRoutes.has(path)&&pausedForMaintenance())
+ if(req.method==='GET'&&path==='/api/server-status')return json(res,200,maintenanceState(true));
+ if(req.method==='POST'&&maintenanceEntryRoutes.has(path)&&maintenance.read(true))
   return json(res,503,{code:'server_maintenance',error:'服务器维护中，请稍后再试。'});
  if(path.startsWith('/api/')&&!['/api/health','/api/account','/api/account/login','/api/account/logout','/api/account/register','/api/account/continue'].includes(path)&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
@@ -728,4 +753,6 @@ const server=createServer(async(req,res)=>{try{
  }catch(e){console.error(e.message);if(!res.headersSent)json(res,400,{error:'invalid request'});else res.end();}});
 const port=Number(process.env.PORT||5180),host=process.env.HOST||'127.0.0.1';server.listen(port,host,()=>console.log(visitMode?`Sky Arcade: first-person walk http://${host}:${port}  ·  flight http://${host}:${port}/fly`:`Sky Arcade: http://${host}:${port}`));
 const closeSockets=attachFlightSocket(server,exchange);
-function stop(){stopping=true;closeSockets();groundStation.close();clearInterval(flightTimer);clearInterval(ambientTimer);clearInterval(teamPresenceTimer);clearInterval(missionTimer);contacts?.stop();fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);
+const maintenanceTimer=setInterval(()=>{try{maintenanceState()}catch(error){console.warn('Maintenance:',error.message);}},350);
+maintenanceTimer.unref();
+function stop(){stopping=true;clearInterval(maintenanceTimer);closeSockets();groundStation.close();clearInterval(flightTimer);clearInterval(ambientTimer);clearInterval(teamPresenceTimer);clearInterval(missionTimer);contacts?.stop();fdm.stop();server.close(()=>{db.close();process.exit(0)});setTimeout(()=>process.exit(0),1500).unref();}process.on('SIGTERM',stop);process.on('SIGINT',stop);

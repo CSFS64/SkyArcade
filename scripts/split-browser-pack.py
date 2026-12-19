@@ -1,4 +1,4 @@
-"""Build four standard ZIPs for direct browser import. Never change the source pack."""
+"""Build standard ZIPs for direct browser import. Never change the source pack."""
 from pathlib import Path
 import hashlib,json,sys,zipfile
 base=Path(__file__).resolve().parents[1]/'public/preload'
@@ -10,7 +10,7 @@ for row in pack['files']:
     if groups[-1] and row[1]+row[2]-groups[-1][0][1]>94_000_000:
         groups.append([])
     groups[-1].append(row)
-assert len(groups)==4
+assert groups and all(groups), "The pack catalog is empty"
 parts=[]
 with src.open('rb') as data:
     for i,rows in enumerate(groups,1):

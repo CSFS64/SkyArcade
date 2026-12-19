@@ -3,12 +3,18 @@
 export function formatRank(rank){return Number.isSafeInteger(rank)&&rank>0?(rank>999?'999+':String(rank).padStart(2,'0')):'—';}
 const exitNoticeKey='sky.session.ended',missionNoticeKey='sky.mission.last-refresh';
 export function sessionExitNotice(){try{return sessionStorage.getItem(exitNoticeKey)||'';}catch{return '';}}
-const exitHint=cause=>cause==='session_replaced'?'此账号已在另一窗口或设备登录，你已退出。':'会话已失效，请重新登录。';
+const exitHint=cause=>cause==='session_maintenance'?'服务器维护，当前账号已自动下线。':cause==='session_replaced'?'此账号已在另一窗口或设备登录，你已退出。':'会话已失效，请重新登录。';
 function setExitNotice(cause){try{if(cause)sessionStorage.setItem(exitNoticeKey,cause);else sessionStorage.removeItem(exitNoticeKey);}catch{}}
+
+export function maintenanceMinute(state){
+ if(state?.status!=='maintenance'||!Number.isFinite(state.deadline)||!Number.isFinite(state.serverTime))return 0;
+ return Math.max(0,Math.min(5,Math.ceil((state.deadline-state.serverTime)/60000)));
+}
 
 export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=false,onMode=()=>{},onLogout=()=>{},onLogoutError=()=>{},onSessionLoss=()=>{}}){
  const $=id=>document.getElementById(id);
  let account=null,authBusy=false,lastRefresh=null,noticeTimer=null,pollBusy=false,rankAt=0,initialized=false,mode='login',admitted=false,checkBusy=false,exitMessage='';
+ let noticeKind='',queuedMission=null,maintenanceBusy=false,lastMaintenance=null;
  let resolveAdmission;const admission=new Promise(resolve=>{resolveAdmission=resolve;});
  const sessionKey=isolated?'sky.isolated.session':'sky.session',storage=()=>isolated?sessionStorage:localStorage;
  const saveToken=t=>{
@@ -98,10 +104,52 @@ export function makeMissionUI({api,getToken,setToken,isJoined,isFlying,isolated=
    $('ownRankNumber').textContent=formatRank(r.own?.rank);$('ownRankName').textContent=r.own?'我的排名':'游客 · 未排名';$('ownRankPoints').textContent=r.own?String(r.own.points):'—';
   }catch{}
  }
- function showNotice(p){
-  clearTimeout(noticeTimer);$('missionSpeaker').textContent=p.speaker;$('missionText').textContent=p.message;
-  $('missionPortrait').src=p.avatar;$('missionNotice').hidden=false;noticeTimer=setTimeout(()=>$('missionNotice').hidden=true,p.durationMs);
+ function hideNotice(){
+  const box=$('missionNotice');clearTimeout(noticeTimer);
+  if(typeof box.hidePopover==='function'&&box.matches(':popover-open'))box.hidePopover();
+  box.removeAttribute('popover');box.hidden=true;noticeKind='';
+  const next=queuedMission;queuedMission=null;if(next&&isFlying())showNotice(next);
  }
+ function layerMaintenance(){
+  const box=$('missionNotice');
+  if(noticeKind!=='maintenance'||typeof box.showPopover!=='function')return;
+  try{
+   if(box.matches(':popover-open'))box.hidePopover();
+   box.setAttribute('popover','manual');box.showPopover();
+  }catch{box.removeAttribute('popover');}
+ }
+ function showNotice(p,kind='mission'){
+  if(kind==='mission'&&noticeKind==='maintenance'){queuedMission=p;return;}
+  clearTimeout(noticeTimer);noticeKind=kind;
+  $('missionSpeaker').textContent=p.speaker;$('missionText').textContent=p.message;
+  $('missionPortrait').src=p.avatar;$('missionNotice').hidden=false;
+  if(kind==='maintenance')layerMaintenance();
+  noticeTimer=setTimeout(hideNotice,p.durationMs);
+ }
+ async function pollMaintenance(){
+  if(maintenanceBusy||!getToken())return;
+  maintenanceBusy=true;
+  try{
+   const state=await api('/api/server-status');
+   if(state.status==='online'){
+    lastMaintenance=null;
+    if(noticeKind==='maintenance')hideNotice();
+    return;
+   }
+   const minute=maintenanceMinute(state);
+   if(!minute||lastMaintenance?.deadline===state.deadline&&lastMaintenance.minute<=minute)return;
+   lastMaintenance={deadline:state.deadline,minute};
+   try{
+    const previous=JSON.parse(sessionStorage.getItem('sky.maintenance.notice')||'null');
+    if(previous?.deadline===state.deadline&&previous.minute<=minute)return;
+    sessionStorage.setItem('sky.maintenance.notice',JSON.stringify(lastMaintenance));
+   }catch{}
+   showNotice({speaker:'服务器维护',message:'还有 '+minute+' 分钟自动下线，请尽快退出飞行。',avatar:'/favicon.svg',durationMs:7000},'maintenance');
+  }catch{}finally{maintenanceBusy=false;}
+ }
+ setInterval(pollMaintenance,2000);
+ addEventListener('focus',pollMaintenance);
+ $('flightMenu')?.addEventListener('toggle',()=>{if($('flightMenu').open)layerMaintenance();});
  $('missionPortrait').addEventListener('error',()=>{if(!$('missionPortrait').src.endsWith('/mission-avatar.svg'))$('missionPortrait').src='/mission-avatar.svg';});
  async function poll(){
   if(pollBusy)return;pollBusy=true;

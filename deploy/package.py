@@ -1,8 +1,6 @@
 """Build a Linux server release from the Windows tree. No credentials, database or service state."""
 import argparse
 import hashlib
-import json
-import re
 from pathlib import Path
 import tarfile
 
@@ -19,15 +17,6 @@ for folder in ("deploy","flight_models","public","worlds","scripts/wasm"):
     paths.extend((root / folder).rglob("*"))
 paths.extend(root / path for path in (
     "scripts/build-browser-pack.py","scripts/build-client.cjs","scripts/build-client-delta.py","scripts/civilian_fdm.py","scripts/check-online.mjs","scripts/check-fdm.mjs","tests/flight-replay.test.mjs"))
-for manifest in (root / "client-delta").glob("*/manifest.json"):
-    version = manifest.parent.name
-    if not re.fullmatch(r"[a-f0-9]{16}", version) or manifest.is_symlink():
-        raise ValueError(str(manifest))
-    meta = json.loads(manifest.read_text(encoding="utf8"))
-    if meta["version"] != version or not isinstance(meta["digests"], list) or any(not re.fullmatch(r"[a-f0-9]{64}", v) for v in meta["digests"]):
-        raise ValueError(str(manifest))
-    paths.append(manifest)
-    paths.extend(manifest.parent / digest for digest in set(meta["digests"]))
 with tarfile.open(archive, "x:gz", compresslevel=2) as out:
     for p in sorted(paths):
         rel = p.relative_to(root).as_posix()

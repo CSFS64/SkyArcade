@@ -77,10 +77,10 @@ test('real server reissues solo and shared team missions on each new takeoff',as
   const team3=await board(A,ids(team2));
   assert.deepEqual(ids((await B('/api/missions')).round),ids(team3));
   writeFileSync(flag,'');
-  const paused=await request('/api/server-status');assert.deepEqual(paused.data,{status:'maintenance'});assert.equal(paused.req.headers.get('cache-control'),'no-store');
+  const paused=await request('/api/server-status');assert.equal(paused.data.status,'maintenance');assert.ok(paused.data.deadline>paused.data.serverTime);assert.equal(paused.req.headers.get('cache-control'),'no-store');
   assert.equal((await request('/api/join',{name:'Blocked QA'})).req.status,503);
   await a.step();await A('/api/civilian/exit',a.identity);
-  unlinkSync(flag);assert.deepEqual(await call('/api/server-status'),{status:'online'});
+  unlinkSync(flag);assert.equal((await call('/api/server-status')).status,'online');
   assert.ok(await create('Recovered QA'));
   const icon=await fetch(base+'/favicon.svg');assert.equal(icon.status,200);assert.match(icon.headers.get('content-type'),/image\/svg\+xml/);assert.match(await icon.text(),/viewBox="0 0 201 200"/);
  }finally{const done=once(child,'exit');if(child.exitCode===null){child.kill();await done}rmSync(d,{recursive:true,force:true});}

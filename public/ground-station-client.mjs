@@ -341,6 +341,19 @@ async function poll(){
  linkMessage=t.status==='ended'?'飞行结束':!p||t.status==='held'?'等待起飞':'';status();redraw();
  }catch(e){if(generation!==pairGeneration)return;clearTelemetry();linkMessage=e.status===401?(explicitPair?'已解除配对，请从游戏重新打开。':'等待起飞…'):'连接中断';status();if(e.status===401){token=null;trail=null;focusedFlight=null;try{sessionStorage.removeItem('sky.ground.token');}catch{}}}finally{busy=false;}
 }
+let maintenanceRead=false;
+async function groundMaintenance(){
+ const badge=$('groundMaintenance');
+ if(lobbyMap||maintenanceRead||!mapActive())return;
+ maintenanceRead=true;
+ try{
+  const s=await req('/api/server-status');
+  const minutes=Math.max(0,Math.min(5,Math.ceil((s.deadline-s.serverTime)/60000)));
+  badge.hidden=s.status!=='maintenance';
+  const message=minutes?'服务器维护 · '+minutes+' 分钟后下线':'服务器维护 · 游戏会话已到期';
+  if(!badge.hidden&&badge.textContent!==message)badge.textContent=message;
+ }catch{badge.hidden=true}finally{maintenanceRead=false}
+}
 async function pairFromHash(){
  const code=new URLSearchParams(location.hash.slice(1)).get('pair');
  if(!code)return;
@@ -376,7 +389,7 @@ try{
   status();redraw();
  };
  worker.onerror=()=>{workerReady=false;mapMessage='地图生成失败';mapLoadFailed();status();};worker.postMessage({kind:'init',world,compact:lobbyMap,active:mapActive()});
- if(!lobbyMap){setInterval(poll,500);void poll();setInterval(pollMissions,2000);void pollMissions();}
+ if(!lobbyMap){setInterval(poll,500);void poll();setInterval(pollMissions,2000);void pollMissions();setInterval(groundMaintenance,2000);void groundMaintenance();}
  addEventListener('resize',()=>{if(mapActive())resize();});
  document.addEventListener('visibilitychange',updateActivity);
 }catch(e){mapMessage='地图加载失败';mapLoadFailed();status();console.error(e);}

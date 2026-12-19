@@ -42,9 +42,8 @@
  const pack=self.SKY_PACK,parts=self.SKY_PARTS;
  const release=document.querySelector('meta[name="sky-client-release"]')?.content;
  const store=self.SkyAssetStore;
- let assets,state,registration,installed,ready=new Set(),busy=false,bytes=0,shared=false,hasUpdate=false,usedDelta=false;
+ let assets,state,registration,installed,ready=new Set(),busy=false,bytes=0,distribution=null,selectedDelta=null,hasUpdate=false;
  let started=false;
- const mib=n=>(n/1048576).toFixed(n<1048576?2:1)+' MiB';
  function updateTitle(title,copy){
   $('Update').hidden=false;$('UpdateTitle').textContent=title;$('UpdateText').textContent=copy;
  }
@@ -69,22 +68,39 @@
  function needed(part){
   return pack.files.filter(([path,pos])=>!ready.has(path)&&pos>=part.start&&pos<part.start+part.length);
  }
+ function selectDistribution(){
+  const rows=pack.files.filter(row=>!ready.has(row[0]));
+  const source=installed?.version;
+  const delta=distribution?.deltas?.[source];
+  // A supported old cache can jump directly to this target, but evicted unchanged files need the full repair ZIPs.
+  selectedDelta=source&&source!==pack.version&&delta&&rows.length&&rows.every(row=>delta.paths.includes(row[0]))?delta:null;
+  const offer=selectedDelta??distribution?.full;
+  $('Download').removeAttribute('href');
+  if(offer?.url){$('Download').href=offer.url;$('Download').removeAttribute('aria-disabled')}
+  else $('Download').setAttribute('aria-disabled','true');
+  $('DownloadText').textContent=selectedDelta?'下载本次增量 ZIP':'前往下载完整资源包';
+  $('Password').textContent=offer?.code??'';
+  $('IntroTitle').textContent=hasUpdate?'更新飞行资源':'准备飞行资源';
+  $('How').textContent=selectedDelta?'你只需下载一份增量 ZIP，可直接更新到当前版本。':
+   hasUpdate?'请下载当前版本的资源包。已校验、内容未变的文件仍会复用。':
+   '首次游玩，请下载全部 '+parts.length+' 个 ZIP 文件。';
+  $('Choose').textContent='无需解压，下载后点击「检测资源包」选择 ZIP 文件。';
+ }
  function promptUser(message){
-  mode(true);
+  selectDistribution();mode(true);
   const missing=parts.filter(p=>needed(p).length);
   if(message)status(message,true);
-  else if(hasUpdate)status('这次尚未提供可在线下载的完整增量。请选中仍缺的第 '+missing.map(p=>parts.indexOf(p)+1).join('、')+' 份 ZIP，保留其余本地资源。');
-  else if(bytes)status('还需选择第 '+missing.map(p=>parts.indexOf(p)+1).join('、')+' 份 ZIP 文件。');
-  else status(shared?'':'蓝奏云链接待发布。已有资源包可直接检测。');
+  else if(!distribution?.configured)status('当前版本的下载链接尚未发布。已有正确 ZIP 的玩家仍可检测。',true);
+  else if(selectedDelta)status('');
+  else if(bytes)status('只需选择仍缺的第 '+missing.map(p=>parts.indexOf(p)+1).join('、')+' 份当前 ZIP 文件。');
+  else status('');
  }
- async function share(){
+ async function readDistribution(){
   try{
-   const r=await fetch('/preload/share.json',{cache:'no-store',signal:AbortSignal.timeout(5000)});
-   const {url,code}=await r.json();
-   if(!url||new URL(url).protocol!=='https:')return;
-   $('Download').href=url;$('Download').removeAttribute('aria-disabled');shared=true;
-   if(code)$('Password').textContent=code;
-  }catch{}
+   const response=await fetch('/preload/release.json',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+   const next=await response.json();
+   distribution=response.ok&&next.target===pack.version&&next.configured===true?next:null;
+  }catch{distribution=null}
  }
  async function scan(){
   ready.clear();bytes=0;
@@ -100,22 +116,33 @@
  }
  async function importFile(file){
   const full=file.size===pack.size;
-  const part=full?{start:0,length:pack.size}:parts.find(p=>p.size===file.size);
-  if(!part)throw Error('请选择下载好的 SkyArcade ZIP 文件或完整的 SkyArcade.pak。');
-  const rows=needed(part);if(!rows.length)return;
-  let blob=file;
-  if(!full){
-   // Only unpack our exact archives. No arbitrary ZIP paths, code or unbounded input.
-   if(await digest(file)!==part.digest)throw Error(part.name+' 文件不完整，请重新下载。');
-   const compressed=file.slice(part.offset,part.offset+part.compressed);
-   blob=await new Response(compressed.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
-   if(blob.size!==part.length)throw Error('解压失败，请重新下载 '+part.name);
+  const offered=selectedDelta?.archive;
+  const candidates=parts.filter(p=>p.size===file.size);
+  const deltaCandidate=offered?.size===file.size;
+  if(!full&&!deltaCandidate&&!candidates.length)throw Error('请选择启动页显示的本次增量 ZIP 或当前版本的完整资源包。');
+  let current=null,delta=false,blob=file;
+  if(deltaCandidate||candidates.length){
+   const hash=await digest(file);
+   delta=deltaCandidate&&hash===offered.digest;
+   current=delta?offered:candidates.find(p=>p.digest===hash);
   }
-  for(const row of rows){
-   const [path,pos,size,,hash]=row;
-   const chunk=blob.slice(pos-part.start,pos-part.start+size);
-   if(chunk.size!==size||await digest(chunk)!==hash)throw Error('资源包损坏或版本不匹配，请下载最新版本。');
-   await assets.write(row,chunk);
+  if(!current&&!full)throw Error('文件校验失败或属于旧版本，请用启动页当前提供的 ZIP。');
+  if(current){
+   // Decode only the exact published archive; never extract a path from ZIP metadata.
+   const compressed=file.slice(current.offset,current.offset+current.compressed);
+   blob=await new Response(compressed.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+   if(blob.size!==current.length)throw Error('解压失败，请重新下载 '+current.name);
+  }
+  let cursor=0;
+  const rows=delta?selectedDelta.paths.map(path=>{
+   const row=pack.files.find(r=>r[0]===path),offset=cursor;
+   cursor+=row[2];return [row,offset];
+  }).filter(([row])=>!ready.has(row[0])):
+   needed(current??{start:0,length:pack.size}).map(row=>[row,row[1]-(current?.start??0)]);
+  for(const [row,start] of rows){
+   const [path,,size,,hash]=row,chunk=blob.slice(start,start+size);
+   if(chunk.size!==size||await digest(chunk)!==hash)throw Error('资源包损坏或版本不匹配，请下载当前版本。');
+   await assets.write(row,chunk,delta);
    ready.add(path);bytes+=size;progress();
   }
  }
@@ -166,45 +193,6 @@
   }
   throw Error('更新组件未就绪，请刷新后重试。旧资源已保留。');
  }
- async function downloadMissing(){
-  const rows=pack.files.filter(row=>!ready.has(row[0]));
-  if(!rows.length)return false;
-  const base='/preload/delta/'+pack.version+'/';
-  const reply=await fetch(base+'manifest.json',{cache:'no-store',signal:AbortSignal.timeout(6500)});
-  if(reply.status===404)return false;
-  if(!reply.ok)throw Error('无法检查增量更新，请重试。');
-  const info=await reply.json();
-  if(info.version!==pack.version||!Array.isArray(info.digests))throw Error('更新版本已变，请刷新游戏。');
-  const listed=new Set(info.digests);
-  if(!rows.every(row=>listed.has(row[4])))return false;
-  const total=rows.reduce((sum,row)=>sum+row[2],0);
-  const startBytes=bytes;
-  mode(false);usedDelta=true;
-  updateTitle('更新飞行资源','仅下载本机缺少或已变更的文件。旧版本会保留。');
-  const meterDelta=n=>{
-   $('Progress').value=100*n/Math.max(1,total);
-   $('Count').textContent='客户端下载增量';
-   $('Bytes').textContent=mib(n)+' / '+mib(total);
-   status('正在下载和校验更新　'+Math.floor(100*n/Math.max(1,total))+'%');
-  };
-  meterDelta(0);
-  for(const row of rows){
-   const [path,,size,,hash]=row;
-   const response=await fetch(base+hash,{redirect:'error',cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(300000)});
-   if(!response.ok||Number(response.headers.get('Content-Length'))!==size||!response.body)throw Error('增量下载未完成，请重试。已校验的文件会保留。');
-   const reader=response.body.getReader(),chunks=[];let length=0;
-   while(true){
-    const {done,value}=await reader.read();if(done)break;
-    length+=value.byteLength;
-    if(length>size){await reader.cancel();throw Error('增量文件大小不正确，请重试。')}
-    chunks.push(value);meterDelta(bytes-startBytes+length);
-   }
-   const blob=new Blob(chunks);
-   if(length!==size||await digest(blob)!==hash)throw Error('增量文件未通过完整性校验，请重试。旧资源未被替换。');
-   await assets.write(row,blob,true);ready.add(path);bytes+=size;
-  }
-  return true;
- }
  async function launch(){
   if(started)return;
   if(serverState==='maintenance'){
@@ -215,6 +203,8 @@
   try{
    await store.set(state,'pack/'+pack.version,pack);
    await pin();
+   const badge=document.getElementById('clientVersion');
+   if(badge&&release){badge.textContent='客户端版本：'+release.slice(0,12)+' · 资源 '+pack.version.slice(0,8);badge.hidden=false;}
    for(const media of document.querySelectorAll('video[data-src],audio[data-src]'))media.src=media.dataset.src;
    await import('/main.mjs');
    await store.set(state,'installed',{release,version:pack.version}).catch(()=>{});
@@ -225,7 +215,7 @@
   }
  }
  function finished(){
-  if(hasUpdate&&!usedDelta){
+  if(hasUpdate){
    const changed=installed?.version===pack.version||!installed;
    mode(false);updateTitle('客户端已更新',changed?'现有飞行资源可继续使用，无需重新下载资源包。':'本地飞行资源已校验，可以进入游戏。');
    status('');$('Continue').hidden=false;
@@ -245,6 +235,7 @@
    hasUpdate=Boolean((installed&&(installed.version!==pack.version||(release&&installed.release!==release)))||
      (!installed&&release&&bytes===pack.size));
    if(hasUpdate)updateTitle('客户端更新','正在检查需要更新的文件，已有飞行资源会尽量复用。');
+   if(bytes<pack.size){await readDistribution();selectDistribution();}
    if(files.length){
     mode(false);progress();
     const saved=[];
@@ -253,19 +244,16 @@
      if(selected[i])saved.push([file.size,selected[i]]);
     }
     if(saved.length)await handles(saved).catch(()=>{});
-   }else if(bytes<pack.size){
-    if(installed?.version!==pack.version&&(Boolean(installed)||bytes>0))await downloadMissing();
-    if(bytes<pack.size)await restore();
-   }
+   }else if(bytes<pack.size&&(!installed||installed.version===pack.version))await restore();
    if(bytes===pack.size){finished();return}
    if(hasUpdate)updateTitle('更新飞行资源','保留已经校验通过的飞行资源，只导入仍缺少的文件。');
-   if(!shared){void notices();await share()}
+   void notices();
    promptUser();
   }catch(e){
    console.error(e);
    const message=e.name==='QuotaExceededError'?'浏览器空间不足。旧资源未清除，请释放空间后重试。':
     e.name==='Error'?e.message:'无法完成更新，请检查网络和下载的文件后重试。';
-   if(assets){if(!shared){void notices();await share()}promptUser(message)}
+   if(assets){void notices();promptUser(message)}
    else status(message,true);
    retry('重试');
   }finally{busy=false}
@@ -312,7 +300,7 @@
    if(bytes===pack.size){finished();return}
   }catch{status('无法读取本地缓存，请刷新重试。',true);return}
   finally{busy=false}
-  status('请选择已下载的 ZIP 文件，可一次选中多份。');
+  status(selectedDelta?'请选择本次增量 ZIP 文件。':'请选择已下载的 ZIP 文件，可一次选中多份。');
   if(!window.showOpenFilePicker){$('Files').click();return}
   try{
    const list=await showOpenFilePicker({multiple:true,startIn:'downloads',

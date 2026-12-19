@@ -54,5 +54,8 @@ export function attachFlightSocket(server,exchange){
    ws.once('close',()=>clearInterval(idle));
   });
  });
- return ()=>{for(const ws of sockets.clients)ws.terminate();sockets.close()};
+ const disconnect=()=>{for(const ws of sockets.clients)ws.terminate();};
+ const close=()=>{disconnect();sockets.close();};
+ close.disconnect=disconnect;
+ return close;
 }

@@ -35,3 +35,6 @@ public/assets/models/village-kit/*
 
 # Local release switch: never commit the live maintenance flag.
 /maintenance.flag
+
+# Optional local versioned external resource link list.
+/resource-release.json

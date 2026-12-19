@@ -129,7 +129,7 @@ async function api(path,body,auth=true){
  if(sessionEnding||credential&&credential!==token)throw Object.assign(Error('会话已结束'),{status:401,code:'session_invalid'});
  if(response.ok)return data;
  const error=Object.assign(Error(data?.error||`${path}: HTTP ${response.status}`),{reason:data?.reason,lastState:data?.lastState,status:response.status,code:data?.code});
- if(credential&&response.status===401&&['session_replaced','session_invalid'].includes(error.code))missionUI.invalidateSession(error.code,credential);
+ if(credential&&response.status===401&&['session_replaced','session_invalid','session_maintenance'].includes(error.code))missionUI.invalidateSession(error.code,credential);
  throw error;
 }
 let groundWindow=null,groundAddress=null,groundCredential=null,groundOpening=false;
