@@ -65,7 +65,7 @@ if(oldMap!==pack.id){db.exec('BEGIN IMMEDIATE');try{
  }catch(e){db.exec('ROLLBACK');throw e;}}
 
 const fdm=new CivilianFDM(); const flights=new Map();
-const live=new Map(); const timeout=120000; const colorList=[0xeca96e,0x83bce0,0xd1d78c,0xf09ea7,0xbba7ec];
+const live=new Map(); const timeout=120000,flightRecoveryMs=50000; const colorList=[0xeca96e,0x83bce0,0xd1d78c,0xf09ea7,0xbba7ec];
 const publicPlayer=p=>({id:p.id,name:p.name,power:flights.get(p.id)?.state?.power??0,x:p.x,y:p.y,z:p.z,qx:p.qx,qy:p.qy,qz:p.qz,qw:p.qw,color:colorList[parseInt(p.id.slice(0,2),16)%colorList.length]});
 const lookup=db.prepare('SELECT * FROM players WHERE token=?');
 const legacy=db.prepare('SELECT seed,version FROM world WHERE id=1').get();
@@ -390,7 +390,7 @@ function tickFlights(){
  for(const [id,entry] of flights){
   if(now-entry.contact>timeout){stopPlayer(id);continue}
   if(entry.busy||entry.ended||!entry.state||entry.held)continue;
-  if(entry.replay&&now-entry.inputAt>15000){endFlight(id,entry,'同步超时','sync_timeout');continue}
+  if(entry.replay&&now-entry.inputAt>=flightRecoveryMs){endFlight(id,entry,'同步超时','sync_timeout');continue}
   entry.busy=true;
   advance(id,entry,now).catch(e=>{if(!stopping)endFlight(id,entry,e.message)}).finally(()=>{entry.busy=false});
  }
