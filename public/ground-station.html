@@ -10,5 +10,5 @@
 <div id="mapWatch" hidden>
  <select id="mapWatchPilot" aria-label="选择飞行员"><option value="">选择飞行员</option></select>
  <button id="mapWatchGo" type="button" disabled>观战</button>
-</div><div id="missionList" hidden><button id="missionToggle" type="button" aria-expanded="true"><span id="missionTitle">任务</span> <span id="missionCount"></span></button><div id="missionRows"><p id="missionHint"></p><div id="missionEntries"></div></div></div><div id="status" role="status">加载地图…</div><div id="north" aria-hidden="true">▲ N</div>
+</div><section id="missionList" aria-labelledby="missionToggle" hidden><h2 class="mission-heading"><button id="missionToggle" type="button" aria-expanded="true" aria-controls="missionRows">任务</button></h2><div id="missionRows"><div id="missionEntries"></div></div></section><div id="status" role="status">加载地图…</div><div id="north" aria-hidden="true">▲ N</div>
 <script type="module" src="/ground-station-client.mjs"></script></body></html>

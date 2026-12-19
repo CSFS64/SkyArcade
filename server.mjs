@@ -28,6 +28,9 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root=dirname(fileURLToPath(import.meta.url));
 const visitMode=process.argv.includes('--visit');
+const maintenanceFlag=resolve(process.env.SKY_MAINTENANCE_FLAG||resolve(root,'maintenance.flag'));
+const pausedForMaintenance=()=>existsSync(maintenanceFlag);
+const maintenanceEntryRoutes=new Set(['/api/account/login','/api/account/register','/api/account/continue','/api/join','/api/civilian/begin']);
 const pack=activePack(root);
 const dbPath=resolve(process.env.SKY_DB || resolve(root,'data','sky.sqlite'));
 mkdirSync(dirname(dbPath),{recursive:true});
@@ -139,7 +142,11 @@ function readMissionBoards(){
  return groups;
 }
 const missions=makeMissions({db,world,accounts,rules:missionRules(),elevation:(x,z)=>elevation(world,x,z),readBoards:readMissionBoards});
-missions.tick();const missionTimer=setInterval(()=>{try{missions.tick();}catch(e){console.warn('Mission rotation:',e.message);}},1000);missionTimer.unref();
+let missionSortie=false;
+missions.tick();const missionTimer=setInterval(()=>{
+ const sortie=missionSortie;missionSortie=false;
+ try{missions.tick(undefined,sortie);}catch(e){missionSortie||=sortie;console.warn('Mission rotation:',e.message);}
+},1000);missionTimer.unref();
 console.log('Spawn mode: '+spawnMode);
 if(devSpawn){db.prepare('UPDATE players SET x=?,y=?,z=?,qx=0,qy=0,qz=0,qw=1').run(devSpawn.x,devSpawn.y,devSpawn.z);console.log(`Test spawn: ${devSpawn.label} -> x=${devSpawn.x.toFixed(0)} z=${devSpawn.z.toFixed(0)}`);}
 const weatherSeed=randomBytes(4).readUInt32LE(),weatherEpoch=performance.now();
@@ -338,7 +345,7 @@ function exchange(credential,b,now){
  const r=entry.replay;
  if(!r||entry.initializing||!Number.isSafeInteger(b.inputSeq)||b.inputSeq<1||
     !enqueue(r,b.first,b.rows,now))return [400,{error:'无效的飞行输入'}];
- if(entry.held&&r.received){entry.inputAt=now;entry.held=false;teams.launched(p.id,entry.teamStart)}
+ if(entry.held&&r.received){entry.inputAt=now;entry.held=false;missionSortie=true;teams.launched(p.id,entry.teamStart)}
  if(b.inputSeq>entry.netInputSeq){
   if(b.osd!==undefined)entry.osd=normalizeHudShare(b.osd);
   entry.netInputSeq=b.inputSeq;
@@ -408,7 +415,7 @@ async function advance(id,entry,now){
     endFlight(id,entry,gameEndMessage[reason],reason);return}
    if(r){r.applied+=batch.count;entry.inputAt=now;}
    entry.state=v;entry.netStateAt=entry.last;entry.weather=weather;recordTrail(entry.trail,v,entry.netStateAt);storePose(entry.player,v);
-   try{if(now-entry.contact<=MISSION_PILOT_TTL)missions.observe(entry.missionScope,id,v);}catch(e){console.warn('Mission settlement:',e.message);}
+   try{if(now-entry.contact<=MISSION_PILOT_TTL)missions.observe(entry.missionScope,id,v,undefined,entry.checkinFlightId);}catch(e){console.warn('Mission settlement:',e.message);}
 
  }
 }
@@ -468,7 +475,15 @@ const teamPresenceTimer=setInterval(()=>{
 const launcher=clientUpdate(root,routes,clientDist,visitMode?'/fly':'/');
 const server=createServer(async(req,res)=>{try{
  const path=new URL(req.url,'http://local').pathname;
- if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204);return res.end();}
+ if(['GET','HEAD'].includes(req.method)&&['/favicon.ico','/favicon.svg'].includes(path)){
+  const icon=readFileSync(resolve(root,'public/favicon.svg'));
+  res.writeHead(200,{'Content-Type':'image/svg+xml; charset=utf-8','Cache-Control':'no-cache',
+   'X-Content-Type-Options':'nosniff','Content-Length':icon.length});
+  return res.end(req.method==='HEAD'?undefined:icon);
+ }
+ if(req.method==='GET'&&path==='/api/server-status')return json(res,200,{status:pausedForMaintenance()?'maintenance':'online'});
+ if(req.method==='POST'&&maintenanceEntryRoutes.has(path)&&pausedForMaintenance())
+  return json(res,503,{code:'server_maintenance',error:'服务器维护中，请稍后再试。'});
  if(path.startsWith('/api/')&&!['/api/health','/api/account','/api/account/login','/api/account/logout','/api/account/register','/api/account/continue'].includes(path)&&req.headers['x-sky-world']&&req.headers['x-sky-world']!==world.revision)return json(res,409,{error:'World changed. Reload the page.'});
  if(req.method==='GET'&&path.startsWith('/world-assets/')){const f=allowedAsset(root,world,path);if(!f)return json(res,404,{error:'unknown map asset'});const ext=f.split('.').at(-1).toLowerCase();const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};res.writeHead(200,{'Content-Type':types[ext],'Content-Length':statSync(f).size,'Cache-Control':'no-store'});return createReadStream(f).pipe(res);}
  if(mapBundle.serve(req,res,path)||launcher.serve(req,res,path))return;
@@ -645,7 +660,7 @@ const server=createServer(async(req,res)=>{try{
      entry.replay=await makeReplay({x,y,z,seed:weatherSeed,time:Math.floor((now-weatherEpoch)/100)});
     }
     const v=entry.replay?.state??toPose(await fdm.call({op:'begin',id:p.id,x,y,z,weather}));
-    if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.netStateAt=performance.now();contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;try{missions.rememberStation(entry.missionScope,p.id,stations.get(p.id));}catch(e){console.warn('Mission ground station:',e.message);}if(!entry.held)teams.launched(p.id,teamStart);groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,launchReply(entry,p));}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
+    if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)!==entry)return json(res,409,{error:'flight closed'});if(typeof b.name==='string'&&!accounts.get(p.id)){const name=b.name.trim().slice(0,24)||'Pilot';db.prepare('UPDATE players SET name=? WHERE id=?').run(name,p.id);p=lookup.get(p.token);entry.player=p;}storePose(p,v);entry.state=v;entry.netStateAt=performance.now();contacts?.warm(v);recordTrail(entry.trail,v,performance.now(),true);entry.weather=weather;entry.controls.throttle=v.power;entry.last=entry.contact=entry.inputAt=performance.now();entry.busy=false;entry.initializing=false;try{missions.rememberStation(entry.missionScope,p.id,stations.get(p.id));}catch(e){console.warn('Mission ground station:',e.message);}if(!entry.held){missionSortie=true;teams.launched(p.id,teamStart);}groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=performance.now()+60000;return json(res,200,launchReply(entry,p));}catch(e){if(!lookup.get(supplied))return invalidSession(res,supplied);if(flights.get(p.id)===entry)flights.delete(p.id);return json(res,e.status??503,{error:e.message});}
   }
   if(path==='/api/civilian/step'){
    if(b.protocol===protocol){
@@ -671,7 +686,7 @@ const server=createServer(async(req,res)=>{try{
     }
    }
    const c=b.controls;if(!c||!['aileron','elevator','rudder','throttle'].every(k=>typeof c[k]==='number'&&Number.isFinite(c[k])&&Math.abs(c[k])<=1)||c.throttle<0)return json(res,400,{error:'invalid controls'});
-   if(entry.held){entry.held=false;entry.last=now;teams.launched(p.id,entry.teamStart);}
+   if(entry.held){entry.held=false;entry.last=now;missionSortie=true;teams.launched(p.id,entry.teamStart);}
    netApplyInput(entry,b,c,now);
    if(now>=(entry.groundRefreshAt??0)){groundStation.bindBrowser(req,res,p.id);entry.groundRefreshAt=now+60000;}
    return json(res,200,{state:entry.state,...netSnapshot(entry,b.inputSeq),hostChange:teams.hostChange(p.id),peers:active(),walkers:walkersPublic(),weather:entry.weather,ambient:ambient.snapshot(entry.state.x,entry.state.z,Number.isSafeInteger(b.ambientSeq)?b.ambientSeq:-1),...crashState(b.crashSeq,b.damageSeq)});

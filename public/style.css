@@ -554,3 +554,8 @@ body:not(.live-menu) #overlay[data-page]{background-image:var(--sky-launch-poste
 
 /* A blocked device keeps the launcher artwork, wordmark and existing text styles, but has no actions. */
 #resourceGate[data-compatibility=blocked] :is(.pack-base,.pack-deck,#packUpdate){display:none}
+
+#packServer i{flex:none;width:6px;height:6px;border-radius:50%;background:#9eacb5}
+#packServer[data-state=online] i{background:#75d99c}
+#packServer[data-state=maintenance] i{background:#ffca6b}
+#packServer[data-state=offline] i{background:#ee8d87}

@@ -41,6 +41,7 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
  // Keep legacy rows and existing scores. Older unassigned rounds cannot be attributed to a board.
  db.exec(`CREATE TABLE IF NOT EXISTS mission_scores(player_id TEXT PRIMARY KEY,points INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS scenic_task_boards(revision TEXT NOT NULL,scope TEXT NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(revision,scope));
+ CREATE TABLE IF NOT EXISTS scenic_board_sorties(revision TEXT NOT NULL,scope TEXT NOT NULL,player_id TEXT NOT NULL,flight_id TEXT NOT NULL,PRIMARY KEY(revision,scope,player_id));
  CREATE TABLE IF NOT EXISTS scenic_task_stations(revision TEXT NOT NULL,scope TEXT NOT NULL,player_id TEXT NOT NULL,x REAL NOT NULL,z REAL NOT NULL,PRIMARY KEY(revision,scope,player_id));
  CREATE TABLE IF NOT EXISTS scenic_board_tasks(id TEXT PRIMARY KEY,revision TEXT NOT NULL,scope TEXT NOT NULL,building_id TEXT NOT NULL,
   slot INTEGER NOT NULL,x REAL NOT NULL,z REAL NOT NULL,ground REAL NOT NULL,created INTEGER NOT NULL,band INTEGER NOT NULL,closed INTEGER);
@@ -50,6 +51,10 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
  CREATE TABLE IF NOT EXISTS scenic_task_members(task_id TEXT NOT NULL,player_id TEXT NOT NULL,distance REAL NOT NULL,points INTEGER NOT NULL,
   done INTEGER,away INTEGER,left_room INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(task_id,player_id));`);
  const loadBoards=db.prepare('SELECT scope,seen FROM scenic_task_boards WHERE revision=?');
+ const loadSorties=db.prepare('SELECT scope,player_id,flight_id FROM scenic_board_sorties WHERE revision=?');
+ const saveSortie=db.prepare('INSERT INTO scenic_board_sorties VALUES(?,?,?,?) ON CONFLICT(revision,scope,player_id) DO UPDATE SET flight_id=excluded.flight_id');
+ const removeSortie=db.prepare('DELETE FROM scenic_board_sorties WHERE revision=? AND scope=? AND player_id=?');
+ const removeSorties=db.prepare('DELETE FROM scenic_board_sorties WHERE revision=? AND scope=?');
  const loadTasks=db.prepare('SELECT * FROM scenic_board_tasks WHERE revision=? AND closed IS NULL ORDER BY slot');
  const loadMembers=db.prepare('SELECT m.* FROM scenic_task_members m JOIN scenic_board_tasks t ON t.id=m.task_id WHERE t.revision=? AND t.closed IS NULL');
  const insertTask=db.prepare('INSERT OR IGNORE INTO scenic_board_tasks VALUES(?,?,?,?,?,?,?,?,?,?,NULL)');
@@ -68,10 +73,11 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
  let nextRefresh=-Infinity,turn=0;
  function boardFor(scope){
   let board=boards.get(scope);
-  if(!board){board={scope,tasks:new Map(),seen:null,considered:0,status:'waiting'};boards.set(scope,board);}
+  if(!board){board={scope,tasks:new Map(),sorties:new Map(),pendingSortie:false,seen:null,considered:0,status:'waiting'};boards.set(scope,board);}
   return board;
  }
  for(const b of loadBoards.all(world.revision))boardFor(b.scope).seen=b.seen;
+ for(const row of loadSorties.all(world.revision))boardFor(row.scope).sorties.set(row.player_id,row.flight_id);
  for(const t of loadTasks.all(world.revision)){
   const task={...t,height:0,members:new Map()};boardFor(t.scope).tasks.set(t.id,task);loadedTasks.set(t.id,task);
  }
@@ -85,7 +91,7 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
  function close(task,t){if(task.closed===null){closeTask.run(t,task.id);task.closed=t;}}
  function release(board,t){
   for(const task of board.tasks.values())close(task,t);
-  removeBoard.run(world.revision,board.scope);removeStations.run(world.revision,board.scope);boards.delete(board.scope);
+  removeBoard.run(world.revision,board.scope);removeStations.run(world.revision,board.scope);removeSorties.run(world.revision,board.scope);boards.delete(board.scope);
  }
  function present(task,m,away,left){
   if(m.away===away&&m.left_room===left)return;
@@ -95,9 +101,12 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
   const b=boards.get(scope);
   if(disband){
    if(b)release(b,t);
-   else removeStations.run(world.revision,scope);
-  }else if(b)for(const task of b.tasks.values()){
-   const m=task.members.get(id);if(m&&task.closed===null)present(task,m,t,1);
+   else{removeStations.run(world.revision,scope);removeSorties.run(world.revision,scope);}
+  }else if(b){
+   if(b.sorties.delete(id))removeSortie.run(world.revision,scope,id);
+   for(const task of b.tasks.values()){
+    const m=task.members.get(id);if(m&&task.closed===null)present(task,m,t,1);
+   }
   }
  }
  function recipient(task,m){
@@ -152,12 +161,28 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
   }
   return null;
  }
- function tick(t=now()){
-  if(t<nextRefresh)return;
-  nextRefresh=t+rules.refreshSeconds*1000;
+ function tick(t=now(),sortie=false){
+  if(t<nextRefresh&&!sortie)return;
+  if(t>=nextRefresh)nextRefresh=t+rules.refreshSeconds*1000;
   const groups=new Map(readBoards().filter(g=>typeof g?.scope==='string').map(g=>[g.scope,{...g,members:new Map(g.members.map(m=>[m.id,m]))}]));
   for(const [scope,v] of refreshes)if(t-v.at>SHOW_REFRESH_MS)refreshes.delete(scope);
-  const queue=[],active=[];
+  const queue=[],active=[],fresh=new Set();
+  for(const group of groups.values()){
+   if(!group.active)continue;
+   const board=boardFor(group.scope);
+   const departures=[...group.members.values()].filter(m=>m.flightId&&board.sorties.get(m.id)!==m.flightId);
+   if(departures.length)board.pendingSortie=true;
+   if(board.pendingSortie&&[...group.members.values()].some(m=>m.flightId&&isStation(m.station))){
+    // Retire the old board as a unit; historical completions and scores stay in SQLite.
+    transaction(()=>{
+     for(const task of board.tasks.values())if(task.closed===null)closeTask.run(t,task.id);
+     for(const m of departures)saveSortie.run(world.revision,board.scope,m.id,m.flightId);
+    });
+    for(const m of departures)board.sorties.set(m.id,m.flightId);
+    board.tasks.clear();refreshes.delete(board.scope);board.pendingSortie=false;
+    fresh.add(board.scope);
+   }
+  }
   for(const [scope,board] of boards){
    const group=groups.get(scope);
    if((scope.startsWith('team:')&&!group)||(!group?.online&&board.seen!==null&&t-board.seen>=rules.inactiveHours*3600_000)){
@@ -172,16 +197,19 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
   for(const group of groups.values()){
    if(!group.online)continue;
    const board=boardFor(group.scope),count=[...board.tasks.values()].filter(p=>p.closed===null&&[...group.members.keys()].some(id=>pending(p.members.get(id)))).length;
-   board.status=group.members.size&&[...group.members.values()].every(m=>isStation(m.station))?'refreshing':'waitingStations';
+   const anchored=new Map([...group.members].filter(([,member])=>isStation(member.station)));
+   // A late, not-yet-planned player never blocks the currently flying crew.
+   // A planned/remembered station participates; the late player's own launch will refresh the single team board.
+   board.status=anchored.size?'refreshing':'waitingStations';
    if(!group.active||board.status==='waitingStations'||count>=rules.nearbyCount)continue;
-   queue.push({board,group,count});
+   queue.push({board,group:{...group,members:anchored},count,fresh:fresh.has(board.scope)});
   }
   let budget=Math.min(16,rules.maxActive-active.length);
   if(budget<=0||!queue.length)return;
   const spatial=addRecent([...recent.all(world.revision,t-RECENT_MS),...active]),occupied=new Set(active.map(p=>p.building_id));
   const published=new Set();
   for(let tries=0;tries<64&&budget>0&&queue.length;tries++){
-   queue.sort((a,b)=>a.count-b.count||a.board.considered-b.board.considered);
+   queue.sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.count-b.count||a.board.considered-b.board.considered);
    const row=queue[0],{board,group}=row;board.considered=++turn;
    const used=[...board.tasks.values()],counts=[0,0,0,0];
    for(const p of used)if(p.closed===null)counts[p.band]++;
@@ -206,9 +234,9 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
    refreshes.set(scope,{id:randomUUID(),at:t,flights});
   }
  }
- function observe(scope,id,p,t=now()){
+ function observe(scope,id,p,t=now(),flightId=null){
   if(!placed(p))return [];
-  const board=boards.get(scope),won=[];if(!board)return won;
+  const board=boards.get(scope),won=[];if(!board||board.pendingSortie||flightId&&board.sorties.get(id)!==flightId)return won;
   for(const task of board.tasks.values()){
    const member=task.members.get(id);
    if(task.closed!==null||!pending(member)||!reached(p,task,rules))continue;
@@ -222,9 +250,11 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
  }
  function snapshot(view,t=now()){
   const board=boards.get(view?.scope),team=view?.scope?.startsWith('team:')??false,canScore=view?!!accounts.get(view.id):false;
-  const tasks=[...(board?.tasks.values()??[])].filter(p=>p.closed===null||p.closed>=t-SHOW_CLAIM_MS).sort((a,b)=>a.slot-b.slot);
+  // A newly started flight must never be handed its previous or unassigned board while scheduling catches up.
+  const pending=!!(view?.flightId&&board?.sorties.get(view.id)!==view.flightId)||board?.pendingSortie;
+  const tasks=[...(pending?[]:board?.tasks.values()??[])].filter(p=>p.closed===null||p.closed>=t-SHOW_CLAIM_MS).sort((a,b)=>a.slot-b.slot);
   const open=tasks.find(p=>p.closed===null);
-  return {id:open?.id??null,started:open?.created??null,team,status:open?'ready':view?board?.status??'waiting':'pair',
+  return {id:open?.id??null,started:open?.created??null,team,status:open?'ready':pending?'refreshing':view?board?.status??'waiting':'pair',
    radius:rules.radius,minAgl:rules.minAgl,maxAgl:rules.maxAgl,targets:tasks.map(p=>{
     const m=p.members.get(view?.id),crew=[...p.members.values()].filter(m=>!m.left_room&&(m.away===null||t-m.away<REJOIN_MS));
     return {id:p.id,slot:p.slot,x:p.x,z:p.z,distance:m?Math.round(m.distance/100)*100:null,

@@ -28,9 +28,9 @@ test('launcher uses device signals, not view width or touch alone',()=>{
 });
 test('a mobile launch exits before service worker, cache and media work',()=>{
  const nodes={resourceGate:{dataset:{}},packCompatibility:{hidden:true},packCompatibilityTitle:{},packCompatibilityText:{}};
- const document={documentElement:{dataset:{skyDevice:'mobile'}},getElementById:id=>nodes[id]};
+ const document={documentElement:{dataset:{skyDevice:'mobile'}},getElementById:id=>nodes[id],addEventListener(){}};
  const navigator={get serviceWorker(){throw Error('Unexpected cache setup for a mobile device')}};
- runInNewContext(welcome,{document,navigator});
+ runInNewContext(welcome,{document,navigator,setInterval:()=>0,clearInterval(){}});
  assert.equal(nodes.resourceGate.dataset.compatibility,'blocked');
  assert.equal(nodes.packCompatibility.hidden,false);
  assert.match(nodes.packCompatibilityTitle.textContent,/手机或平板/);

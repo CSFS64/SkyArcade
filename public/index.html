@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPV Simulator</title><script id="launcherDevice">(()=>{
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPV Simulator</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script id="launcherDevice">(()=>{
  const n=navigator,ua=n.userAgent||'',data=n.userAgentData,platform=n.platform||'';
  const iPadDesktop=(platform==='MacIntel'||/Macintosh/i.test(ua))&&n.maxTouchPoints>1;
  if(data?.mobile===true||/Android|iOS/i.test(data?.platform||'')||iPadDesktop||
@@ -21,7 +21,7 @@
 <div id="resourceGate">
 <div class="pack-layout">
 <div class="pack-head"><div class="menu-title-lockup"><h1 aria-label="SkyArcade"><span class="wordmark-sky">SKY</span><span class="wordmark-arcade">ARCADE</span></h1><div class="wordmark-rule" aria-hidden="true"><i></i><i></i><i></i></div></div>
-<div class="pack-region">香港服务器 <i></i> <time id="packClock"></time></div></div>
+<div class="pack-region" id="packServer" data-state="checking" role="status"><i aria-hidden="true"></i> <span id="packServerStatus">正在检测服务器…</span></div></div>
 <div class="pack-update" id="packCompatibility" role="status" hidden>
 <h2 id="packCompatibilityTitle"></h2><p id="packCompatibilityText"></p>
 </div>
@@ -148,6 +148,7 @@
  <div class="flight-menu-body">
   <div class="settings-heading"><h2 id="flightMenuTitle">飞行菜单</h2><button id="flightMenuClose" data-settings-close class="settings-close" type="button" aria-label="关闭飞行菜单">×</button></div>
   <div id="flightMenuOptions" class="flight-menu-actions">
+   <button id="flightMenuGround" type="button">打开地面站</button>
    <button id="flightMenuControls" type="button">操作设置</button>
    <button id="flightMenuOsd" type="button">OSD 显示</button>
    <button id="flightMenuExit" type="button">退出本次飞行</button>

@@ -256,41 +256,32 @@ function drawMissions(){
   ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.fillText(inactive?'✓':String(t.slot),0,-19);ctx.restore();
  }
 }
-function updateMissionList(r,copy={}){
- const format=(key,values={})=>typeof copy?.[key]==='string'?copy[key].replace(/\{([A-Za-z]+)\}/g,(tag,name)=>Object.hasOwn(values,name)?String(values[name]):tag):'';
- round=r;
- const targets=r?.targets??[],byId=new Map([...$('missionEntries').children].map(b=>[b.dataset.waypoint,b]));
- const signature=JSON.stringify(targets.map(t=>[t.id,t.slot,t.done,t.closed]));
- const changed=signature!==missionSignature;missionSignature=signature;
+function updateMissionList(snapshot){
+ const targets=(snapshot?.targets??[]).filter(t=>!t.closed);
+ round={...snapshot,targets};
  $('missionList').hidden=lobbyMap;
- const count=targets.filter(t=>t.assigned&&!t.done&&!t.closed).length;
- $('missionTitle').textContent=format('title');
- $('missionCount').textContent=count?format('count',{count}):'';
- const status=['pair','waiting','refreshing','outside','waitingStations','noCommon'].includes(r?.status)?r.status:'unavailable';
- $('missionHint').textContent=targets.some(t=>!t.closed)?format('checkin',{radius:r.radius,minAgl:r.minAgl,maxAgl:r.maxAgl}):format(status);
- const entries=[];
- for(const t of targets){
-  let b=byId.get(t.id);
-  if(!b){
-   b=document.createElement('button');b.type='button';b.dataset.waypoint=t.id;
-   b.append(document.createElement('span'),document.createElement('small'),document.createElement('small'),document.createElement('small'));
-   b.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};
+ const signature=JSON.stringify(targets.map(t=>[t.id,t.slot,t.done,t.x,t.z]));
+ if(signature===missionSignature)return;
+ missionSignature=signature;
+ const byId=new Map([...$('missionEntries').children].map(b=>[b.dataset.waypoint,b]));
+ const entries=targets.map(t=>{
+  let row=byId.get(t.id);
+  if(!row){
+   row=document.createElement('button');row.type='button';row.dataset.waypoint=t.id;
+   row.onclick=()=>{setFollow(false);center={x:t.x,z:t.z};zoom=Math.min(2/baseScale,Math.max(zoom,Math.min(W(),H())/350/baseScale));redraw();};
   }
-  b.className=t.done||t.closed?'done':'';
-  b.children[0].textContent=format('waypoint',{slot:t.slot,points:t.points??format('neutralScore')});
-  const distance=t.distance===null?'':t.distance<1000?format('meters',{distance:t.distance}):format('kilometers',{distance:(t.distance/1000).toFixed(1)});
-  b.children[1].textContent=t.done||t.closed?format('completed'):!t.assigned?format('unassigned'):format('retained',{distance});
-  b.children[2].textContent=format('coordinates',{x:Math.round(t.x),z:Math.round(t.z)});
-  b.children[3].textContent=r?.team&&t.teamTotal?format('crewProgress',{done:t.teamDone,total:t.teamTotal}):'';
-  entries.push(b);
- }
- if(changed){$('missionEntries').replaceChildren(...entries);redraw();}
+  const coords='X '+Math.round(t.x)+'  Z '+Math.round(t.z);
+  row.textContent=coords;row.setAttribute('aria-label','在地图上查看 '+coords);
+  row.classList.toggle('done',t.done);
+  return row;
+ });
+ $('missionEntries').replaceChildren(...entries);redraw();
 }
 $('missionToggle').onclick=()=>{const rows=$('missionRows');rows.hidden=!rows.hidden;$('missionToggle').setAttribute('aria-expanded',String(!rows.hidden));};
 async function pollMissions(){
  if(missionBusy||pairing||!mapActive())return;missionBusy=true;
  const generation=pairGeneration;
- try{const r=await req('/api/missions',{credentials:explicitPair?'omit':'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});if(generation===pairGeneration)updateMissionList(r.round,r.presentation?.board);}
+ try{const r=await req('/api/missions',{credentials:explicitPair?'omit':'same-origin',headers:token?{Authorization:'Bearer '+token}:{}});if(generation===pairGeneration)updateMissionList(r.round);}
  catch{}finally{missionBusy=false;}
 }
 function draw(){

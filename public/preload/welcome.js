@@ -1,6 +1,30 @@
 'use strict';
 (()=>{
  const $=name=>document.getElementById('pack'+name);
+ let serverState='checking',statusRead=false;
+ async function pollServer(){
+  const badge=$('Server'),label=$('ServerStatus');
+  if(!badge||!label||document.hidden||statusRead)return;
+  statusRead=true;
+  try{
+   const response=await fetch('/api/server-status',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(5000)});
+   if(!response.ok)throw Error('status');
+   const state=(await response.json()).status;
+   if(!['online','maintenance'].includes(state))throw Error('status');
+   serverState=state;
+  }catch{serverState='offline'}
+  finally{
+   statusRead=false;badge.dataset.state=serverState;
+   const text={online:'服务器在线',maintenance:'服务器维护中',offline:'服务器暂不可达'}[serverState];
+   if(label.textContent!==text)label.textContent=text;
+  }
+ }
+ const statusTimer=setInterval(()=>{
+  if(!$('Server')||document.getElementById('resourceGate')?.hidden)clearInterval(statusTimer);
+  else void pollServer();
+ },15000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!document.getElementById('resourceGate')?.hidden)void pollServer()});
+ void pollServer();
  const restriction=(title,copy)=>{
   document.getElementById('resourceGate').dataset.compatibility='blocked';
   $('CompatibilityTitle').textContent=title;
@@ -183,6 +207,10 @@
  }
  async function launch(){
   if(started)return;
+  if(serverState==='maintenance'){
+   mode(false);status('服务器维护中，请稍后再试。',true);
+   retry('重新检测',async()=>{await pollServer();void check()});return;
+  }
   started=true;mode(false);status('资源已就绪，正在启动…');
   try{
    await store.set(state,'pack/'+pack.version,pack);
@@ -242,11 +270,6 @@
    retry('重试');
   }finally{busy=false}
  }
- function clock(){
-  $('Clock').textContent=new Date().toLocaleTimeString('zh-CN',{timeZone:'Asia/Hong_Kong',hour:'2-digit',minute:'2-digit',hour12:false});
- }
- clock();
- const timer=setInterval(()=>{if($('Clock'))clock();else clearInterval(timer)},15000);
  $('Copy').onclick=async()=>{
   try{await navigator.clipboard.writeText($('Password').textContent);$('Copy').textContent='已复制'}
   catch{const selection=getSelection();selection.selectAllChildren($('Password'));$('Copy').textContent='请手动复制'}

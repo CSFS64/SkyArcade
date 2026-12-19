@@ -133,9 +133,9 @@ async function api(path,body,auth=true){
  throw error;
 }
 let groundWindow=null,groundAddress=null,groundCredential=null,groundOpening=false;
-async function openGroundStation(){
+async function openGroundStation(feedbackId=null){
  const feedback=text=>{
-  const id=$('teamSpawn').hidden?'message':'teamMapStatus';
+  const id=feedbackId??($('teamSpawn').hidden?'message':'teamMapStatus');
   if(id==='teamMapStatus')$(id).dataset.error='true';
   writeText(id,text);
  };
@@ -176,7 +176,7 @@ async function openGroundStation(){
  }catch(e){if(!reuse){win.close();groundAddress=null;}if(!sessionEnding)feedback('地面站打开失败：'+e.message);}
  finally{if(win===groundWindow)groundOpening=false;}
 }
-$('openGroundStation').onclick=openGroundStation;
+$('openGroundStation').onclick=()=>void openGroundStation();
 $('teamOpenGround').onclick=e=>{e.preventDefault();void openGroundStation();};
 function restore(p,instant=false){desiredPos.set(p.x,p.y,p.z);desiredRot.set(p.qx,p.qy,p.qz,p.qw).normalize();if(p.speed!==undefined){flight=p;throttle=p.power??throttle;}if(instant){pos.copy(desiredPos);rot.copy(desiredRot);cameraPose();}}
 const isolatedSession=new URLSearchParams(location.search).get('guest')==='1';
@@ -336,6 +336,7 @@ function openFlightMenu(){
  keys.clear();clearMouse();setFlightExitConfirm(false);flightMenu.showModal();
 }
 $('flightMenuClose').onclick=()=>flightMenu.close();
+$('flightMenuGround').onclick=()=>void openGroundStation('flightMenuStatus');
 $('flightMenuControls').onclick=()=>{flightMenu.close();$('openSettings').click();};
 $('flightMenuOsd').onclick=()=>{flightMenu.close();keys.clear();clearMouse();$('openHudLayoutMenu').click();};
 function setFlightExitConfirm(confirm,moveFocus=false){
