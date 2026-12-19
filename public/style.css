@@ -473,7 +473,7 @@ input:not([readonly]),textarea,[contenteditable="true"]{-webkit-user-select:text
 img,a{-webkit-user-drag:none}
 
 #overlay #startGame[hidden],#overlay #resourceGate [hidden]{display:none}
-#resourceGate{position:absolute;inset:0;z-index:20;display:flex;overflow:auto;background:linear-gradient(0deg,#050a11f5,#060b1475 49%,#0a132522 78%,#0a121e66),linear-gradient(90deg,#070d198c,transparent 78%),url('/preload/background.webp') center 46%/cover no-repeat,#162638;font:16px/1.65 "Microsoft YaHei",system-ui,sans-serif;color:#fff;text-align:left}
+#resourceGate{position:absolute;inset:0;z-index:20;display:flex;overflow:auto;background:linear-gradient(0deg,#050a11f5,#060b1475 49%,#0a132522 78%,#0a121e66),linear-gradient(90deg,#070d198c,transparent 78%),var(--sky-launch-poster) center 46%/cover no-repeat,#162638;font:16px/1.65 "Microsoft YaHei",system-ui,sans-serif;color:#fff;text-align:left}
 .pack-layout{display:flex;flex-direction:column;justify-content:space-between;width:min(1130px,90%);margin:auto;min-height:min(92dvh,830px);padding:clamp(22px,5vh,58px) 0 18px;gap:clamp(30px,6vh,90px)}
 .pack-head,.pack-foot,.pack-region,#packCode,#packActions,.pack-base{display:flex;align-items:center}
 .pack-head,.pack-foot{justify-content:space-between}
@@ -546,3 +546,8 @@ img,a{-webkit-user-drag:none}
 #resourceGate .pack-update{padding-block:clamp(16px,4vh,50px);max-width:64ch;overflow-wrap:anywhere}
 #resourceGate .pack-update h2{margin-bottom:12px}
 #resourceGate #packContinue,#resourceGate #packRetry{max-width:100%;margin-block:8px}
+
+/* The static artwork paints before the menu video's first frame. Desktop keeps the original. */
+#overlay{--sky-launch-poster:url('/preload/background.webp')}
+@media(max-width:700px){#overlay{--sky-launch-poster:url('/preload/background-small.webp')}}
+body:not(.live-menu) #overlay[data-page]{background-image:var(--sky-launch-poster);background-position:center 46%;background-size:cover;background-repeat:no-repeat}

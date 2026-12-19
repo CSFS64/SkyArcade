@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPV Simulator</title><link rel="stylesheet" href="/style.css"></head><body><script>if(new URLSearchParams(location.search).get("lighting")==="1")document.body.classList.add("show-diagnostics");
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPV Simulator</title><link rel="preload" as="image" href="/preload/background-small.webp" media="(max-width:700px)" fetchpriority="high"><link rel="preload" as="image" href="/preload/background.webp" media="(width > 700px)" fetchpriority="high"><link rel="stylesheet" href="/style.css"></head><body><script>if(new URLSearchParams(location.search).get("lighting")==="1")document.body.classList.add("show-diagnostics");
 (()=>{try{
  if(sessionStorage.getItem('sky.session.ended'))return;
  const isolated=new URLSearchParams(location.search).get('guest')==='1';

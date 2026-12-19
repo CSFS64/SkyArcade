@@ -25,7 +25,7 @@ test('a shared board is frozen by each ground station and survives motion, claim
  const landmark=catalog.find(p=>contains(world,p.x-5500,p.z)&&contains(world,p.x-200,p.z-200)&&contains(world,p.x+200,p.z+200));
  assert.ok(landmark);
  const scope='team:shared-board',av={id:'a',scope,flightId:'fa'},bv={id:'b',scope,flightId:'fb'};
- const ma={id:'a',station:{x:landmark.x-2500,z:landmark.z}},mb={id:'b',station:{x:landmark.x-5500,z:landmark.z}};
+ const ma={id:'a',flightId:'fa',station:{x:landmark.x-2500,z:landmark.z}},mb={id:'b',flightId:'fb',station:{x:landmark.x-5500,z:landmark.z}};
  const pointsByBand=[11,29,47,88];
  let now=1000,groups=[];
  const opts={db,world,elevation:(x,z)=>elevation(world,x,z),accounts:a,readBoards:()=>groups,now:()=>now,random:()=>0,rules:{nearbyCount:1,pointsByBand}};
@@ -36,6 +36,10 @@ test('a shared board is frozen by each ground station and survives motion, claim
  assert.ok(t&&catalog.some(p=>p.x===t.x&&p.z===t.z));
  assert.equal(t.id,their.id);assert.equal(t.slot,their.slot);
  assert.equal(m.refreshFor(av).id,m.refreshFor(bv).id);
+ assert.equal(m.refreshFor({...av,flightId:'fa-next'}),null);
+ assert.equal(m.refreshFor({...av,id:'late-joiner'}),null);
+ assert.equal(m.refreshFor({...av,flightId:null}),null);
+ assert.equal(m.refreshFor(av,now+26_000),null);
  assert.deepEqual(m.snapshot({id:'guest',scope:'pilot:guest'}).targets,[]);
  for(const [v,member] of [[t,ma],[their,mb]]){
   const route=Math.hypot(v.x-member.station.x,v.z-member.station.z);

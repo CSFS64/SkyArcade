@@ -201,7 +201,10 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
    board.tasks.set(task.id,task);spatial.add(task);occupied.add(task.building_id);published.add(board.scope);
    budget--;if(++row.count>=rules.nearbyCount)queue.shift();
   }
-  for(const scope of published)refreshes.set(scope,{id:randomUUID(),at:t});
+  for(const scope of published){
+   const flights=new Map([...groups.get(scope).members.values()].filter(m=>m.flightId).map(m=>[m.id,m.flightId]));
+   refreshes.set(scope,{id:randomUUID(),at:t,flights});
+  }
  }
  function observe(scope,id,p,t=now()){
   if(!placed(p))return [];
@@ -231,7 +234,7 @@ export function makeMissions({db,world,elevation,accounts,readBoards=()=>[],now=
  }
  function refreshFor(view,t=now()){
   const event=refreshes.get(view?.scope);
-  return view?.flightId&&event&&t-event.at<=SHOW_REFRESH_MS?{id:event.id}:null;
+  return view?.flightId&&event?.flights.get(view.id)===view.flightId&&t-event.at<=SHOW_REFRESH_MS?{id:event.id}:null;
  }
  const top=db.prepare('SELECT a.player_id AS id,a.username AS name,COALESCE(s.points,0) AS points FROM accounts a LEFT JOIN mission_scores s ON s.player_id=a.player_id ORDER BY points DESC,a.username_key ASC LIMIT 10');
  const own=db.prepare('SELECT a.player_id AS id,a.username AS name,COALESCE(s.points,0) AS points,1+(SELECT COUNT(*) FROM accounts b LEFT JOIN mission_scores t ON t.player_id=b.player_id WHERE COALESCE(t.points,0)>COALESCE(s.points,0) OR (COALESCE(t.points,0)=COALESCE(s.points,0) AND b.username_key<a.username_key)) AS rank FROM accounts a LEFT JOIN mission_scores s ON s.player_id=a.player_id WHERE a.player_id=?');

@@ -127,14 +127,14 @@ function readMissionBoards(){
    active||=!!f;online||=!!f||missionOnline.has(id);
    // A planned ground station is only a fallback while that member is not flying.
    // Never use a player's aircraft pose as a board origin.
-   return {id,station:f?stations.get(id):planned??missions.stationFor(room.scope,id)};
+   return {id,flightId:f?.checkinFlightId??null,station:f?stations.get(id):planned??missions.stationFor(room.scope,id)};
   });
   groups.push({scope:room.scope,members,active,online});
  }
  for(const id of new Set([...flights.keys(),...missionOnline.keys()])){
   if(assigned.has(id))continue;
   const scope='pilot:'+id,f=missionFlight(id,scope,stamp),online=!!f||missionOnline.has(id);
-  if(online)groups.push({scope,members:[{id,station:f?stations.get(id):missions.stationFor(scope,id)}],active:!!f,online});
+  if(online)groups.push({scope,members:[{id,flightId:f?.checkinFlightId??null,station:f?stations.get(id):missions.stationFor(scope,id)}],active:!!f,online});
  }
  return groups;
 }
@@ -695,7 +695,7 @@ const server=createServer(async(req,res)=>{try{
  if(path==='/preload/'||path==='/preload/index.html'){
   res.writeHead(302,{Location:'/','Cache-Control':'no-store'});return res.end();
  }
- if(['/preload/background.webp','/preload/notice-1.webp','/preload/notice-2.webp'].includes(path)&&req.method==='GET'){
+ if(['/preload/background.webp','/preload/background-small.webp','/preload/notice-1.webp','/preload/notice-2.webp'].includes(path)&&req.method==='GET'){
   const file=resolve(root,'public'+path);
   if(!existsSync(file)){res.writeHead(204,{'Cache-Control':'no-store'});return res.end()}
   res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'no-cache'});

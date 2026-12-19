@@ -69,6 +69,26 @@ async function local(req,path,id){
  if(a>b||a>=n||!Number.isSafeInteger(a)||!Number.isSafeInteger(b))return new Response(null,{status:416,headers:{'Content-Range':'bytes */'+n}});
  headers.set('Content-Length',String(b-a+1));
  headers.set('Content-Range','bytes '+a+'-'+b+'/'+n);
- const data=await file.blob();
- return new Response(data.slice(a,b+1),{status:206,headers});
+ return new Response(byteRange(file.body,a,b),{status:206,headers});
+}
+// Cache Storage responses are streamed. Do not buffer an entire video for a small Range read.
+function byteRange(body,start,end){
+ const reader=body.getReader();let offset=0;
+ return new ReadableStream({
+  async pull(out){
+   try{
+    while(true){
+     const {value,done}=await reader.read();
+     if(done){out.close();return}
+     const first=offset;offset+=value.byteLength;
+     if(offset<=start)continue;
+     const selected=value.subarray(Math.max(0,start-first),Math.min(value.byteLength,end-first+1));
+     if(selected.byteLength)out.enqueue(selected);
+     if(offset>end){out.close();void reader.cancel().catch(()=>{})}
+     return;
+    }
+   }catch(error){out.error(error)}
+  },
+  cancel(){return reader.cancel()},
+ });
 }
