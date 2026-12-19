@@ -18,8 +18,10 @@ import time
 import urllib.request as web
 from urllib.error import HTTPError
 
-TARGET='e4d810c973217235eb341df8d87a3b5c7d4cde82'
-BASES=('fb93700f89ef6118e551c534446cb8709f9b13a8',
+TARGET='f44cd33b856f6f6a348c74f974862dd2d7704239'
+BASES=('43f5bdfcfa493e6c6f92f193f53541db1a24e5ec',
+       'e4d810c973217235eb341df8d87a3b5c7d4cde82',
+       'fb93700f89ef6118e551c534446cb8709f9b13a8',
        '3ceccd5e50b2d23704694691a18c19c5ff324290',
        '5812e9cba061a20a21e1bdbdcbd86345f96889b9',
        '00dc7dea81bbc14b8c251980f6593180f5a94943')
@@ -27,7 +29,8 @@ ROOT=Path.home()/'skyarcade-test'
 UNIT='skyarcade-test.service'
 FILES='''server.mjs ground-station.mjs client-update.mjs world-missions.mjs
  public/index.html public/style.css public/main.mjs public/mission-ui.mjs
- public/ground-station-client.mjs public/ground-map-worker.mjs public/sky-assets.js
+ public/ground-station-client.mjs public/ground-station.css public/ground-station.html
+ public/ground-map-worker.mjs public/sky-assets.js public/favicon.svg
  public/preload/welcome.js public/preload/update-store.js public/menu-media.mjs
  public/preload/background.webp public/preload/background-small.webp'''.split()
 BUILD_EXTRAS='weather.mjs game-end.mjs flight-contact.mjs scenery-contact.mjs contact-assets.mjs'.split()
@@ -72,6 +75,12 @@ def verify(stage):
     html,_=get(5180,'/')
     require(b'name="sky-client-release"' in html and b'id="launcherDevice"' in html,'首页未提供新版启动器')
     require('暂不支持手机或平板游玩'.encode() in get(5180,'/preload/welcome.js')[0],'线上前端没有新版移动提示')
+    require(b'id="flightMenuGround"' in html and b'id="packServerStatus"' in html and b'/favicon.svg' in html,'首页缺少新地面站入口、状态或图标')
+    status,status_headers=get(5180,'/api/server-status')
+    require(json.loads(status).get('status') in ('online','maintenance') and status_headers.get('Cache-Control')=='no-store',
+            '服务器状态接口检查失败')
+    icon,_=get(5180,'/favicon.svg')
+    require(icon==(stage/'public/favicon.svg').read_bytes(),'标签页图标检查失败')
     for name in ['background.webp','background-small.webp']:
         route='/preload/'+name
         body,headers=get(5180,route)
@@ -80,7 +89,8 @@ def verify(stage):
     for port,route in [(5180,'/team-map/'),(5181,'/')]:
         html,_=get(port,route)
         uri=re.search(rb'/_ground/[a-f0-9]{24}/[a-zA-Z0-9./_-]+\.mjs',html)
-        require(uri and 'immutable' in get(port,uri[0].decode())[1].get('Cache-Control',''),'地面站资源检查失败')
+        require(uri and 'immutable' in get(port,uri[0].decode())[1].get('Cache-Control','') and b'id="missionEntries"' in html
+                and b'id="missionHint"' not in html,'地面站任务面板或资源检查失败')
         mission=json.loads(get(port,'/api/missions')[0])
         require(isinstance(mission.get('presentation',{}).get('board'),dict),'任务接口检查失败')
 
@@ -187,7 +197,7 @@ def main():
             run('sudo','-n','systemctl','start',UNIT,timeout=45)
             print('旧版服务已重新启动。',flush=True)
             raise
-        print('发布成功：'+TARGET[:7]+'；首页、手机提示、两张海报、任务 API 及地面站已检查。')
+        print('发布成功：'+TARGET[:7]+'；首页、手机提示、维护状态、图标、海报、任务 API 及地面站已检查。')
 
 if __name__=='__main__':
     if sys.argv[1:] not in ([],['--apply'],['--check']):
