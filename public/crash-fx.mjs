@@ -19,6 +19,12 @@ const GRID=64,TILES=8,ATLAS=GRID*TILES,K_SLICES=64,MAX_SPLAT=2600,MAX_FLAMES=120
 const MAX_VOL_EXPLOSIONS=4,MAX_OCC=12,HF=32,VISIBLE_RANGE=9000,K_EXT=.34,MAX_PARTS=3000,MAX_LIGHTS=4;
 // Blast puffs are billboards until this age (s), then fade into the volume over the window.
 const HANDOVER=[2.4,6.5];
+// LWIR: burning gas, in units of the shaders' temperature excess (degC/100). About 4 puts flame cores at
+// several hundred C, well past the detector's high-gain ceiling (THERMAL_SENSOR.saturationC).
+const LWIR_FIRE='4.0';
+// Visible light: emission of the burning gas (HDR, before exposure) and how strongly the fireball lights the
+// soot around and above it (the orange underside of the cloud at night).
+const FIRE_GLSL='#define FIRE_GAIN 2.6\n#define FIRE_ON_SMOKE 210.0\n';
 // Keep a thin skin of billowing detail on close plumes while the coarser
 // volume takes over. Both passes use complementary weights, also in LWIR.
 // How much of a parcel is drawn as billboards (the rest goes into the explosion's volume). An explosion that
@@ -100,6 +106,7 @@ void main(){
  gl_Position=projectionMatrix*viewMatrix*vec4(w,1.0);
 }`;
 const SMOKE_FRAG=`
+${FIRE_GLSL}
 uniform sampler2D tA;uniform sampler2D tB;uniform highp sampler3D noise3;
 uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;
 uniform vec3 camRight;uniform vec3 camUp;uniform vec3 camPos;
@@ -149,8 +156,13 @@ void main(){
  float heat=vA.w,h=clamp(heat*(.18+core*.51+b.a*.74+fold*1.34),0.,1.);
  float hot=smoothstep(.19,.54,h);
  if(thermalOn>.5){
-  float T=thermalAir+vC.z*.4+hot*(.44*heat+.86*h); /* same scale as the volume's LWIR excess */
-  float at=al*clamp(.42+.58*max(hot,clamp(vC.z*3.0,0.0,1.0)),0.0,1.0);
+  // Burning gas runs to several hundred C (far past the detector's ceiling, so it saturates flat white);
+  // fresh smoke is tens of K above the air and cools over a minute. Soot passes LWIR far better than light.
+  // Any part of the puff that is visibly burning is far above the ceiling: a broad threshold, so the fireball
+  // reads as one saturated body with fine structure, not as grey shaded cotton.
+  float hotT=smoothstep(.1,.36,h)*clamp(heat*1.6,0.0,1.0);
+  float T=thermalAir+vC.z*.9+hotT*(.35+.65*h)*${LWIR_FIRE}*1.2; /* same scale as the volume's LWIR excess */
+  float at=al*clamp(.36+.64*max(hotT,clamp(vC.z*3.0,0.0,1.0)),0.0,1.0);
   gl_FragColor=vec4(vec3(T)*at,at);return;
  }
  vec3 toCam=normalize(camPos-vWorld);
@@ -160,10 +172,12 @@ void main(){
  for(int i=0;i<${MAX_LIGHTS};i++){
   vec4 L=fxLights[i];if(L.w<=0.0)continue;
   vec3 d=L.xyz-vWorld;float r2=dot(d,d);
-  lit+=vec3(1.0,.45,.13)*L.w*78.0/(r2+60.0)*(.18+six(d*inversesqrt(max(r2,.001)),toCam,a,b));
+  lit+=vec3(1.0,.45,.13)*L.w*FIRE_ON_SMOKE/(r2+60.0)*(.18+six(d*inversesqrt(max(r2,.001)),toCam,a,b));
  }
  vec3 col=vB.rgb*lit*clamp(.88+1.6*fold,.52,1.38);
- col=col*(1.0-hot*.95)+fireColor(h)*hot*1.15;
+ // Burning gas outshines anything lit around it, sunlit ground included (tone mapping takes the cores to
+ // yellow-white); the thin, cooler fringe stays a deep orange through the soot.
+ col=col*(1.0-hot*.95)+fireColor(h)*hot*1.15*FIRE_GAIN;
  float depth=length(vWorld-camPos);float f=1.0-exp(-fogDensity*fogDensity*depth*depth);
  col=mix(col,fogColor,f);
  gl_FragColor=vec4(col,1.0);
@@ -173,6 +187,7 @@ void main(){
 }`;
 const MARCH_VERT=`varying vec3 vWorld;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const MARCH_FRAG=`
+${FIRE_GLSL}
 uniform sampler2D dens;uniform sampler2D lightVol;uniform highp sampler3D noise3;uniform sampler2D hf;
 uniform vec3 volMin;uniform vec3 volSize;uniform vec3 seedOff;uniform float kExt;uniform float steps;uniform float stepLen;uniform float jitterPhase;
 uniform vec3 sunDir;uniform vec3 sunColor;uniform float sunDirect;uniform float day;uniform vec3 haze;uniform vec3 dustColor;
@@ -281,10 +296,12 @@ void main(){
   if(thermalOn>.5){
    // Apparent contrast through suspended dust. Let the sensor's own AGC
    // and palette operate on this signal, including distant, sub-pixel wisps.
-   float warm=(.009+.24*exp(-plumeAge*.36))*(1.-dust)*(1.-pale);
-   float hot=smoothstep(.06,1.15,ht)*(.49+.92*flicker);
-   float excess=hot+warm*(.45+breakup)+dust*.032*exp(-plumeAge*.20);
-   float coverage=a*mix(.46,1.,smoothstep(.0,.3,heat));
+   // Fresh soot is tens of K above the air (it rose out of the fire) and stays a few K warm for minutes;
+   // lofted dust and debris are heated too. The flame gas itself saturates the detector.
+   float warm=(.03+.42*exp(-plumeAge*.16))*(1.-.6*dust)*(1.-.7*pale);
+   float hot=smoothstep(.04,.7,ht)*(.75+.5*flicker)*${LWIR_FIRE};
+   float excess=hot+warm*(.55+breakup)+dust*(.02+.1*exp(-plumeAge*.25));
+   float coverage=a*mix(.4,1.,smoothstep(.0,.3,heat));
    thermal+=Tr*coverage*(thermalAir+excess);
    Tr*=1.-coverage;
    if(Tr<.01)break;
@@ -298,10 +315,10 @@ void main(){
   // Scalloped sun-facing folds and diffuse skylight in the recesses.
   float crease=(breakup-.5)*(.59+relief*.56);
   lit*=1.025+crease+relief*.34*(w.g-.46);
-  vec3 glow=vec3(1.,.25,.054)*(min(L.b,1.3)*1.2+fire.w*16./(dot(fire.xyz-p,fire.xyz-p)+40.));
+  vec3 glow=vec3(1.,.3,.07)*(min(L.b,1.3)*1.2*FIRE_GAIN+fire.w*FIRE_ON_SMOKE*.2/(dot(fire.xyz-p,fire.xyz-p)+40.));
   vec3 emis=vec3(1.,.03+.49*smoothstep(.52,1.19,ht),.007+.34*smoothstep(.9,1.32,ht))
     *(smoothstep(.11,.65,ht)*(.63+1.18*ht*ht)+2.2*exp(-plumeAge*6.)*heat*heat);
-  col+=Tr*a*(alb*(lit+glow)+emis);
+  col+=Tr*a*(alb*(lit+glow)+emis*FIRE_GAIN);
   Tr*=1.0-a;
   if(Tr<.01)break;
  }
@@ -334,7 +351,7 @@ void main(){
  vec4 s=mix(texture2D(flameTex,t0),texture2D(flameTex,t1),fr);
  float a=s.g*vA.z;if(a<.01)discard;
  float tm=s.b*vA.y;
- if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+.7*tm+.25)*a,a);return;}
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(thermalAir+(.7*tm+.25)*${LWIR_FIRE})*a,a);return;}
  vec3 c=vec3(1.0,.18+.72*tm,.03+.55*tm*tm)*s.r*(.8+2.2*tm)/max(s.g,.05);
  c=mix(vec3(.03,.025,.02),c,smoothstep(.05,.35,tm));
  gl_FragColor=vec4(c,1.0);
@@ -390,10 +407,48 @@ void main(){
  #include <colorspace_fragment>
  gl_FragColor=vec4(gl_FragColor.rgb*a,a);
 }`;
+// Glare round the fireball: the bright air and lens scatter that make a real blast read as a light source
+// (a tight hot core, a wide warm veil). Faded softly against the scene depth so it never cuts into the ground
+// and hides behind buildings in front of it.
+const GLARE_VERT=`
+attribute vec4 iCentre;attribute vec4 iGlare;
+uniform vec3 camRight;uniform vec3 camUp;uniform vec3 camPos;
+varying vec2 vUv;varying vec4 vGlare;varying vec3 vView;varying float vSize;
+void main(){
+ vec3 c=iCentre.xyz,toCam=camPos-c;float dist=length(toCam);
+ c+=toCam/max(dist,1e-3)*min(iCentre.w*.35,dist*.5);
+ vec3 w=c+(camRight*position.x+camUp*position.y)*iCentre.w;
+ vUv=position.xy*2.0;vGlare=iGlare;vSize=iCentre.w;
+ vec4 mv=viewMatrix*vec4(w,1.0);vView=mv.xyz;gl_Position=projectionMatrix*mv;
+}`;
+const GLARE_FRAG=`
+uniform sampler2D sceneZ;uniform float depthValid;uniform vec4 depthViewport;uniform mat4 depthInverseProjection;
+uniform vec3 fogColor;uniform float fogDensity;
+varying vec2 vUv;varying vec4 vGlare;varying vec3 vView;varying float vSize;
+void main(){
+ float r2=dot(vUv,vUv);if(r2>1.0)discard;
+ float a=vGlare.x*(exp(-r2*22.0)*.8+exp(-r2*5.0)*.3+.07*(1.0-r2)*(1.0-r2));
+ if(depthValid>.5){
+  ivec2 pixel=ivec2(gl_FragCoord.xy);
+  if(all(greaterThanEqual(pixel,ivec2(0)))&&all(lessThan(pixel,textureSize(sceneZ,0)))){
+   float z=texelFetch(sceneZ,pixel,0).r;
+   if(z<1.){vec2 ndc=(gl_FragCoord.xy-depthViewport.xy)/depthViewport.zw*2.-1.;
+    vec4 hit=depthInverseProjection*vec4(ndc,z*2.-1.,1.);
+    if(abs(hit.w)>1e-7)a*=smoothstep(-vSize*.15,vSize*.45,vView.z-hit.z/hit.w);}
+  }
+ }
+ if(a<.002)discard;
+ float d=length(vView);float f=exp(-fogDensity*fogDensity*d*d);
+ vec3 col=mix(vec3(1.0,.36,.09),vec3(1.0,.8,.58),vGlare.y)*a*mix(.35,1.0,f);
+ gl_FragColor=vec4(col,1.0);
+ #include <tonemapping_fragment>
+ #include <colorspace_fragment>
+}`;
 // Fire light on the ground and facades around the blast; buildings between the fire and a point shadow it.
 const GLOW_VERT=`varying vec3 vWorld;varying vec3 vN;void main(){vec4 w=modelMatrix*vec4(position,1.0);vWorld=w.xyz;vN=normal;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const GLOW_FRAG=`
 uniform vec4 light;uniform vec4 occA[${MAX_OCC}];uniform vec4 occB[${MAX_OCC}];uniform float albedo;
+uniform float thermalOn;uniform vec4 heat; // LWIR: ground and walls warmed by the fireball (xz centre, radius, degC/100)
 uniform sampler2D sceneZ;uniform float depthValid;
 uniform vec4 depthViewport;uniform mat4 depthInverseProjection;
 varying vec3 vWorld;varying vec3 vN;
@@ -411,6 +466,7 @@ float shadowed(vec3 p,vec3 l){
 void main(){
  vec3 d=light.xyz-vWorld;float r2=dot(d,d);float ndl=max(0.0,dot(normalize(vN),d*inversesqrt(r2)));
  float e=light.w*63.0/(r2+60.0)*ndl*albedo;
+ if(thermalOn>.5){vec2 q=(vWorld.xz-heat.xy)/heat.z;e=heat.w*exp(-2.0*dot(q,q))*mix(.55,1.0,ndl);}
  if(e<.002)discard;
  // The coarse light receivers can extend beyond the actual roof mesh.
  // Reject sky and feather the light onto nearby opaque surfaces only.
@@ -425,6 +481,7 @@ void main(){
   float gap=length(hit.xyz/hit.w-(viewMatrix*vec4(vWorld,1.)).xyz);
   e*=1.-smoothstep(.2,.6,gap);
  }
+ if(thermalOn>.5){gl_FragColor=vec4(vec3(e),1.0);return;}
  e*=1.0-shadowed(vWorld+vN*.2,light.xyz);
  gl_FragColor=vec4(vec3(1.0,.45,.13)*e,1.0);
  #include <colorspace_fragment>
@@ -551,6 +608,40 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
  sPos.setUsage(THREE.DynamicDrawUsage);sV.setUsage(THREE.DynamicDrawUsage);sGeo.setAttribute('iPos',sPos);sGeo.setAttribute('iV',sV);sGeo.instanceCount=0;
  const sparkMat=new THREE.ShaderMaterial({uniforms:{camPos,thermalOn,thermalAir},vertexShader:SPARK_VERT,fragmentShader:SPARK_FRAG,...premul,side:THREE.DoubleSide});
  const sparks=new THREE.Mesh(sGeo,sparkMat);sparks.frustumCulled=false;sparks.renderOrder=32;sparks.name='crash-sparks';scene.add(sparks);
+ // Blast light in the scene: a short white-hot flash, then the flickering orange fireball. A fixed pool of point
+ // lights stays in the scene from the start (intensity 0 when idle, never hidden), so no material recompiles when
+ // an explosion begins. Units: candela on the scene's scale (noon sun ~4.5 lux); a fuel fireball of ~10 m
+ // radius is ~3600 at its height, the flash about twice that. The same lights go to custom shaders (tree
+ // impostors) through light.fireLights.
+ const FIRE_POOL=2,fireLights=Array.from({length:FIRE_POOL},(_,i)=>{const l=new THREE.PointLight(0xff8a3c,0,450,2);l.name='crash-fire-light-'+i;l.castShadow=false;scene.add(l);return l;});
+ const fireShared=light.fireLights?.value||null;
+ const MAX_GLARE=4,gGeo=new THREE.InstancedBufferGeometry(),gq=new THREE.PlaneGeometry(1,1);
+ gGeo.index=gq.index;gGeo.setAttribute('position',gq.attributes.position);
+ const gCentre=new THREE.InstancedBufferAttribute(new Float32Array(MAX_GLARE*4),4),gGlare=new THREE.InstancedBufferAttribute(new Float32Array(MAX_GLARE*4),4);
+ gCentre.setUsage(THREE.DynamicDrawUsage);gGlare.setUsage(THREE.DynamicDrawUsage);gGeo.setAttribute('iCentre',gCentre);gGeo.setAttribute('iGlare',gGlare);gGeo.instanceCount=0;
+ const glareMat=new THREE.ShaderMaterial({uniforms:{camRight,camUp,camPos,fogColor,fogDensity,...depthUniforms()},vertexShader:GLARE_VERT,fragmentShader:GLARE_FRAG,
+  transparent:true,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending});
+ const glare=new THREE.Mesh(gGeo,glareMat);glare.frustumCulled=false;glare.renderOrder=34;glare.name='crash-glare';glare.onBeforeRender=bindSceneDepth;scene.add(glare);
+ const fireFlicker=(t,seed)=>.84+.1*Math.sin(t*23.1+seed)*Math.sin(t*13.7+1.3)+.06*Math.sin(t*41.3+seed*.7);
+ function updateFireLights(live,cam,thermal){
+  const list=[];
+  if(!thermal)for(const {ev} of live){const st=ev.st,t=st.t,S=st.S||1,flash=Math.exp(-t/.15);
+   const lum=st.light.i*fireFlicker(t,(st.ev?.seed??0)%97)+6*flash;if(lum<.01)continue;
+   const lift=Math.min(1,t/.8)*5*S,x=st.light.x,y=st.light.y+1.5+lift,z=st.light.z,d=Math.hypot(x-cam.x,y-cam.y,z-cam.z);
+   list.push({st,I:900*S*S*lum,lum,flash,x,y,z,d,score:900*S*S*lum/(1+(d/150)**2)});}
+  list.sort((a,b)=>b.score-a.score);
+  fireLights.forEach((L,i)=>{const l=list[i];
+   if(!l){L.intensity=0;if(fireShared?.[i])fireShared[i].set(0,0,0,0);return;}
+   L.position.set(l.x,l.y,l.z);L.intensity=l.I;L.color.setRGB(1,.5+.3*l.flash,.2+.42*l.flash);
+   if(fireShared?.[i])fireShared[i].set(l.x,l.y,l.z,l.I);});
+  // Glare: brightest first; the angular size never drops below a lens's glare, so a distant blast still flares.
+  let n=0;
+  for(const l of list){if(n>=MAX_GLARE)break;
+   const S=l.st.S||1,size=Math.max(48*S,l.d*.07)*(1+.3*l.flash);
+   gCentre.setXYZW(n,l.x,l.y+2*S,l.z,size);gGlare.setXYZW(n,Math.min(3,l.lum*.42)*Math.min(1,48*S/size+.35),l.flash,0,0);n++;}
+  gGeo.instanceCount=n;glare.visible=n>0;
+  for(const a of [gCentre,gGlare]){a.clearUpdateRanges();a.addUpdateRange(0,n*4);a.needsUpdate=true;}
+ }
  // Trails
  const tGeo=new THREE.BufferGeometry(),tPosA=new THREE.BufferAttribute(new Float32Array(MAX_TRAIL_PTS*2*3),3),tTA=new THREE.BufferAttribute(new Float32Array(MAX_TRAIL_PTS*2*4),4);
  tPosA.setUsage(THREE.DynamicDrawUsage);tTA.setUsage(THREE.DynamicDrawUsage);tGeo.setAttribute('position',tPosA);tGeo.setAttribute('aT',tTA);
@@ -630,7 +721,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const occA=Array.from({length:MAX_OCC},(_,i)=>{const o=occ[i]?.b;return o?new THREE.Vector4(o.cx,o.cz,o.hx,o.hz):new THREE.Vector4(0,0,0,0);});
   // occB.xy rotate into the box frame as in crash-sim: local = (c·dx − s·dz, s·dx + c·dz).
   const occB=Array.from({length:MAX_OCC},(_,i)=>{const o=occ[i]?.b;return o?new THREE.Vector4(o.c,o.s,o.y0,o.y1):new THREE.Vector4();});
-  const glowMat=new THREE.ShaderMaterial({...glowBase,uniforms:{...depthUniforms(),light:{value:new THREE.Vector4()},occA:{value:occA},occB:{value:occB},albedo:{value:.3}}});
+  const glowMat=new THREE.ShaderMaterial({...glowBase,uniforms:{...depthUniforms(),light:{value:new THREE.Vector4()},occA:{value:occA},occB:{value:occB},albedo:{value:.3},thermalOn,heat:{value:new THREE.Vector4()}}});
   const glow=new THREE.Mesh(g,glowMat);glow.onBeforeRender=bindSceneDepth;glow.renderOrder=6;glow.frustumCulled=false;glow.name='crash-glow';scene.add(glow);out.push(glow);
   return {meshes:out,glow};
  }
@@ -816,7 +907,11 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
    if(!ev.ready&&st.t>=age-.25){ev.ready=true;ev.surf=surfaceMeshes(st);}
    if(ev.ready&&ev.stale&&nowMs-(ev.rebuilt||0)>400){ev.stale=false;ev.rebuilt=nowMs;disposeSurface(ev);ev.surf=surfaceMeshes(st);}
    if(!ev.ready)continue;
-   ev.surf.glow.visible=!thermal&&dist<2500&&st.light.i>.005;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
+   // Visible light comes from the pooled scene lights (updateFireLights). In LWIR the receivers carry the
+   // heat the fireball left in the ground and the nearest walls: a warm patch that fades over minutes.
+   const S=st.S||1,warmth=Math.min(1,st.t/.4)*(.3*Math.exp(-st.t/25)+.08*Math.exp(-st.t/240));
+   ev.surf.glow.visible=thermal&&dist<4000&&warmth>.003;ev.surf.glow.material.uniforms.light.value.set(st.light.x,st.light.y,st.light.z,st.light.i);
+   ev.surf.glow.material.uniforms.heat.value.set(st.P.x,st.P.z,25*S,warmth);
    for(const m of ev.surf.meshes)if(m!==ev.surf.glow)m.visible=!thermal;
    const arrive=age-dist/340;if(arrive>0&&arrive<2.5)shakeAmp=Math.max(shakeAmp,Math.exp(-arrive/.35)*Math.min(1,60/(dist+20)));
    // Use the same interpolated moving origin for the puffs and the volume.
@@ -836,6 +931,7 @@ export function makeCrashFx(scene,{renderer,light,groundAt,quality=1,walk=false}
   const chosen=new Set(live.filter(l=>l.dist<3000&&l.ev.st.parts.length).sort((a,b)=>score(b)-score(a)).slice(0,MAX_VOL_EXPLOSIONS).map(l=>l.ev));
   for(const l of live)l.ev.st.vol=chosen.has(l.ev);
   updateBlast(live,cam);
+  updateFireLights(live,cam,thermal);
   const want=[];for(const {ev} of live)if(chosen.has(ev))for(let g=0;g<2;g++)want.push({ev,g});
   while(volumes.length<want.length)volumes.push(makeVolume());
   volumes.forEach(v=>{v.mesh.visible=false;});

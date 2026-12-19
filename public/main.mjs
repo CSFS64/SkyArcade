@@ -409,7 +409,8 @@ function network(){
  if(!joined||needsRestart||!link||leavingFlight||launching||sessionEnding)return;
  if(document.hidden)step();
  if(!joined||link.closed)return;
- if(performance.now()-link.lastReply>2000)writeText('net','等待服务器确认');
+ if(performance.now()-link.lastProgress>3000)writeText('net','网络不稳定，正在重新同步…');
+ else if(performance.now()-link.lastReply>2000)writeText('net','等待服务器确认');
  link.send({ambientSeq:scenery.ambientSeq,crashSeq,damageSeq,
    ...(sentHudVersion!==hudVersion?{hudVersion,osd:hudLayout.savedProfile()}:{})});
 }

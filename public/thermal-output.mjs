@@ -14,7 +14,8 @@ export function makeThermalOutput(renderer,timed=(name,fn)=>fn()){
  const camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
  const quad=material=>{const scene=new THREE.Scene(),mesh=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);mesh.frustumCulled=false;scene.add(mesh);return scene;};
  const uniforms={sceneColor:{value:target.texture},thermalCurve:{value:curve},sensor:{value:new THREE.Vector2(S.width,S.height)},thermalLo:{value:-.1},thermalHi:{value:.3},thermalPalette:{value:0},thermalTime:{value:0},
-  thermalNoise:{value:S.noiseK/100},thermalDdeGain:{value:S.ddeGain},thermalDdeRef:{value:S.ddeRefK/100},thermalVignette:{value:S.vignette}};
+  thermalNoise:{value:S.noiseK/100},thermalDdeGain:{value:S.ddeGain},thermalDdeRef:{value:S.ddeRefK/100},thermalVignette:{value:S.vignette},
+  thermalHaloR:{value:new THREE.Vector2(...S.haloRadii)},thermalHaloGain:{value:new THREE.Vector2(...S.haloGain)}};
  const finalScene=quad(new THREE.ShaderMaterial({uniforms,vertexShader:THERMAL_VERTEX,fragmentShader:THERMAL_FRAGMENT,depthTest:false,depthWrite:false,toneMapped:false}));
  const statsScene=quad(new THREE.ShaderMaterial({uniforms:{sceneColor:{value:target.texture},grid:{value:new THREE.Vector2(gw,gh)}},vertexShader:THERMAL_VERTEX,fragmentShader:THERMAL_STATS_FRAGMENT,depthTest:false,depthWrite:false,toneMapped:false}));
  const buffer=new Uint8Array(gw*gh*4);

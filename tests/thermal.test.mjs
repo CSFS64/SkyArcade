@@ -75,3 +75,15 @@ test('model materials are classified for LWIR detail',()=>{
 test('thermal GLSL avoids reversed smoothstep edges (undefined behaviour on some GPUs)',()=>{
  for(const src of [thermalSurfaceGLSL(false),thermalSurfaceGLSL(true),THERMAL_TREE_GLSL])for(const m of src.matchAll(/smoothstep\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,/g))assert.ok(Number(m[1])<Number(m[2]),m[0]);
 });
+
+test('a fireball takes the AGC up to the detector ceiling; a sun-sized speck does not',()=>{
+ const n=64*36,ground=Array.from({length:n},(_,i)=>.02+.25*((i*7919)%n)/n);
+ const big=n*.04,mean=ground.map((v,i)=>i<big?5:v),max=mean.map((v,i)=>i<big?6:v+.01);
+ let r={lo:0,hi:.3};for(let k=0;k<30;k++)r=agcStep(r,mean,.1,undefined,max);
+ assert.ok(r.hi>1.4&&r.hi<1.6,'fireball saturates against the 150 C ceiling: '+r.hi);
+ // a hot speck of two cells (the sun disc) keeps the old 40 K limit
+ const speckMax=ground.map((v,i)=>i<2?6:v+.01);
+ let q={lo:0,hi:.3};for(let k=0;k<30;k++)q=agcStep(q,ground,.1,undefined,speckMax);
+ assert.ok(q.hi<.75,'speck must not darken the scene: '+q.hi);
+ for(const e of [2.5,6.9]){const [hi,lo]=encodeStat(e);assert.ok(Math.abs(decodeStat(hi,lo)-e)<1e-3);}
+});

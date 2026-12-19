@@ -136,10 +136,11 @@ function bakeTree(renderer,model,bounds,withNormals=false){
 function treeImpostor(atlas,weather=null){
  const uniforms=Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog),WIND,{sideMap:{value:atlas.side},obliqueMap:{value:atlas.oblique},topMap:{value:atlas.top},normalSide:{value:atlas.normalSide||atlas.side},normalOblique:{value:atlas.normalOblique||atlas.oblique},normalTop:{value:atlas.normalTop||atlas.top},normalReady:{value:atlas.normalSide?1:0}});
  if(weather){uniforms.cloudTime=weather.time;uniforms.solarDirection=weather.light.direction;uniforms.skyDay=weather.light.day;uniforms.solarDirect=weather.light.direct;uniforms.solarColor=weather.light.sunColor;}
+ const fire=!!weather?.light?.fireLights;if(fire)uniforms.fireLights=weather.light.fireLights;
  if(weather?.light?.thermalOn)for(const k of ['thermalOn','thermalAir','thermalBase','thermalNight','thermalInterior','thermalSolar','thermalHeat','thermalSun','thermalDirect','thermalSunI'])uniforms[k]=weather.light[k];
  return new THREE.ShaderMaterial({uniforms,fog:true,side:THREE.DoubleSide,toneMapped:true,vertexShader:`
  ${weather?`uniform float cloudTime; uniform vec3 solarDirection; uniform float skyDay; uniform float solarDirect; ${weather.glsl}`:''}
- varying vec2 treeUv; varying float elevation; varying float treeTint; varying vec3 treeRight; varying vec3 treeUp; varying vec3 treeToward;
+ varying vec2 treeUv; varying float elevation; varying float treeTint; varying vec3 treeRight; varying vec3 treeUp; varying vec3 treeToward; varying vec3 treeWorld;
  ${WIND_GLSL}
  #include <fog_pars_vertex>
  void main(){
@@ -155,7 +156,7 @@ function treeImpostor(atlas,weather=null){
   world.xz+=windAt(center.xz,clamp(position.y,0.0,1.0),center.x*.13+center.z*.07)*size*.03;
   vec4 mvPosition=viewMatrix*vec4(world,1.0);
   gl_Position=projectionMatrix*mvPosition;
-  treeUv=uv; treeRight=right; treeUp=up; treeToward=toward; elevation=asin(clamp(toward.y,0.0,1.0));
+  treeUv=uv; treeRight=right; treeUp=up; treeToward=toward; treeWorld=world; elevation=asin(clamp(toward.y,0.0,1.0));
   treeTint=0.94+0.12*fract(sin(dot(center.xz,vec2(12.9898,78.233)))*43758.5453);
   ${weather?`vec2 hit=center.xz+max(0.0,2200.0-center.y)*solarDirection.xz/max(.08,solarDirection.y);treeTint*=1.0-.16*solarDirect*cloudOpacity(skyCloudFbm(cloudCoord(hit,cloudTime)));`:""}
   #include <fog_vertex>
@@ -164,7 +165,8 @@ function treeImpostor(atlas,weather=null){
  uniform sampler2D sideMap;uniform sampler2D obliqueMap;uniform sampler2D topMap;
  uniform sampler2D normalSide;uniform sampler2D normalOblique;uniform sampler2D normalTop;uniform float normalReady;
  ${weather?`uniform vec3 solarColor;uniform float skyDay;uniform vec3 solarDirection;uniform float solarDirect;`:""}
- varying vec2 treeUv;varying float elevation;varying float treeTint;varying vec3 treeRight;varying vec3 treeUp;varying vec3 treeToward;
+ varying vec2 treeUv;varying float elevation;varying float treeTint;varying vec3 treeRight;varying vec3 treeUp;varying vec3 treeToward;varying vec3 treeWorld;
+ ${fire?'uniform vec4 fireLights[2];':''}
  #include <fog_pars_fragment>
  void main(){
   vec4 a,b;float w;
@@ -183,6 +185,10 @@ function treeImpostor(atlas,weather=null){
   float transmission=pow(max(0.0,dot(-treeToward,solarDirection)),3.0)*.16;
   float canopyAO=mix(.59,1.0,smoothstep(.04,.90,treeUv.y));
   c*=canopyAO*(fill+solarColor*solarDirect*(1.20*lit+transmission));`:""}
+  ${weather&&fire?`// Explosion light, on the same scale as the scene's point lights (Lambert, inverse square, 450 m window).
+  for(int i=0;i<2;i++){vec4 L=fireLights[i];if(L.w<=0.0)continue;vec3 d=L.xyz-treeWorld;float r2=max(dot(d,d),4.0);
+   float win=clamp(1.0-r2*r2/4.1e10,0.0,1.0);
+   c+=thAlbedo*canopyAO*vec3(1.0,.52,.24)*L.w/r2*win*win*.318*(.3+.7*max(0.0,dot(canopyN,d*inversesqrt(r2))));}`:''}
   gl_FragColor=vec4(c*treeTint,1.0);
   ${weather?THERMAL_TREE_GLSL:''}
   #include <fog_fragment>
