@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Deploy the pinned SkyArcade Hong Kong app/launcher update. No game assets, environment or DB changes."""
+from __future__ import annotations
+import concurrent.futures as cf
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request as web
+from urllib.error import HTTPError
+
+TARGET='e4d810c973217235eb341df8d87a3b5c7d4cde82'
+BASES=('fb93700f89ef6118e551c534446cb8709f9b13a8',
+       '3ceccd5e50b2d23704694691a18c19c5ff324290',
+       '5812e9cba061a20a21e1bdbdcbd86345f96889b9',
+       '00dc7dea81bbc14b8c251980f6593180f5a94943')
+ROOT=Path.home()/'skyarcade-test'
+UNIT='skyarcade-test.service'
+FILES='''server.mjs ground-station.mjs client-update.mjs world-missions.mjs
+ public/index.html public/style.css public/main.mjs public/mission-ui.mjs
+ public/ground-station-client.mjs public/ground-map-worker.mjs public/sky-assets.js
+ public/preload/welcome.js public/preload/update-store.js public/menu-media.mjs
+ public/preload/background.webp public/preload/background-small.webp'''.split()
+BUILD_EXTRAS='weather.mjs game-end.mjs flight-contact.mjs scenery-contact.mjs contact-assets.mjs'.split()
+LOCAL=web.build_opener(web.ProxyHandler({}))
+
+def run(*cmd,**kw):
+    return subprocess.run(cmd,check=True,**kw)
+
+def guard():
+    pid=int(subprocess.check_output(['systemctl','show',UNIT,'-p','MainPID','--value'],text=True))
+    proc=Path(f'/proc/{pid}')
+    if (os.getuid()==0 or socket.gethostname().split('.')[0]!='skyarcade-hk'
+        or not pid or ROOT.resolve()!=ROOT or (proc/'cwd').resolve()!=ROOT
+        or f'/system.slice/{UNIT}' not in (proc/'cgroup').read_text()
+        or proc.stat().st_uid!=os.getuid()):
+        raise RuntimeError('目标主机、服务、目录或当前账号不匹配，未改动线上。')
+    return pid
+
+def raw(ref,name,optional=False):
+    req=web.Request('https://raw.githubusercontent.com/CSFS64/SkyArcade/'+ref+'/'+name,
+                    headers={'User-Agent':'SkyArcade guarded release'})
+    try:
+        with web.urlopen(req,timeout=25) as res:
+            data=res.read(1024*1024+1)
+            if len(data)>1024*1024:
+                raise RuntimeError('更新文件超出预期大小：'+name)
+            return data
+    except HTTPError as err:
+        if optional and err.code==404:
+            return None
+        raise
+
+def get(port,route):
+    with LOCAL.open(f'http://127.0.0.1:{port}'+route,timeout=3) as res:
+        return res.read(),res.headers
+
+def require(ok, reason):
+    if not ok: raise RuntimeError(reason)
+
+def verify(stage):
+    require(json.loads(get(5180,'/api/health')[0]).get('ok') is True,'健康检查失败')
+    html,_=get(5180,'/')
+    require(b'name="sky-client-release"' in html and b'id="launcherDevice"' in html,'首页未提供新版启动器')
+    require('暂不支持手机或平板游玩'.encode() in get(5180,'/preload/welcome.js')[0],'线上前端没有新版移动提示')
+    for name in ['background.webp','background-small.webp']:
+        route='/preload/'+name
+        body,headers=get(5180,route)
+        require(body==(stage/'public'/route[1:]).read_bytes() and headers.get('Content-Type')=='image/webp',
+                '线上海报不是本次发布文件：'+name)
+    for port,route in [(5180,'/team-map/'),(5181,'/')]:
+        html,_=get(port,route)
+        uri=re.search(rb'/_ground/[a-f0-9]{24}/[a-zA-Z0-9./_-]+\.mjs',html)
+        require(uri and 'immutable' in get(port,uri[0].decode())[1].get('Cache-Control',''),'地面站资源检查失败')
+        mission=json.loads(get(port,'/api/missions')[0])
+        require(isinstance(mission.get('presentation',{}).get('board'),dict),'任务接口检查失败')
+
+def filedata(path):
+    if path.is_symlink() or path.parent.resolve()!=path.parent:
+        raise RuntimeError('遇到链接文件，未覆盖：'+str(path))
+    if not path.exists(): return None,0o644
+    info=path.stat()
+    if not path.is_file() or info.st_uid!=os.getuid():
+        raise RuntimeError('文件不是当前账号拥有的普通文件，未覆盖：'+str(path))
+    return path.read_bytes(),info.st_mode&0o777
+
+def norm(data,name):
+    return data.replace(b'\r\n',b'\n') if data is not None and not name.endswith('.webp') else data
+
+def put(path,data,mode):
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    fd,tmp=tempfile.mkstemp(prefix='.skyarcade-new-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as out: out.write(data)
+        os.chmod(tmp,mode)
+        os.replace(tmp,path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+def fail_signal(sig,frame):
+    raise InterruptedError('发布收到中断信号，开始安全回滚。')
+
+def main():
+    pid=guard()
+    node=Path(os.readlink(f'/proc/{pid}/exe'))
+    npm_path=node.with_name('npm')
+    npm=str(npm_path) if npm_path.is_file() else shutil.which('npm')
+    if not npm: raise RuntimeError('未找到 npm；未改动线上。')
+    backup_root=Path.home()/'.skyarcade-release-backups'
+    backup_root.mkdir(mode=0o700,exist_ok=True)
+    if backup_root.is_symlink(): raise RuntimeError('备份路径不应是链接')
+    with (backup_root/'deploy.lock').open('a') as lock,tempfile.TemporaryDirectory(prefix='skyarcade-stage-') as tmp:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        stage=Path(tmp)
+        def prepare(name):
+            value,mode=filedata(ROOT/name)
+            new=raw(TARGET,name)
+            if norm(value,name)!=norm(new,name) and not any(
+                norm(value,name)==norm(raw(base,name,optional=True),name) for base in BASES):
+                raise RuntimeError('线上文件有未识别的修改，未覆盖：'+name)
+            return name,new,(value,mode)
+        with cf.ThreadPoolExecutor(max_workers=7) as pool:
+            patches=list(pool.map(prepare,FILES))
+        preserved={p:hashlib.sha256((ROOT/p).read_bytes()).digest()
+                   for p in ['public/preload/catalog.js','public/preload/parts.js']}
+        for folder in ['public','public/preload','public/fdm']:
+            (stage/folder).mkdir(parents=True,exist_ok=True)
+            for src in (ROOT/folder).iterdir():
+                if src.is_file() and src.suffix in ('.js','.mjs') and src.name!='jsbsim.mjs':
+                    if src.is_symlink(): raise RuntimeError('前端源文件不能是链接：'+str(src))
+                    shutil.copyfile(src,stage/folder/src.name)
+        for n in BUILD_EXTRAS: shutil.copyfile(ROOT/n,stage/n)
+        for n,new,_ in patches:
+            (stage/n).write_bytes(new)
+            if n.endswith(('.mjs','.js')): run(str(node),'--check',str(stage/n))
+        (stage/'scripts').mkdir()
+        (stage/'scripts/build-client.cjs').write_bytes(raw(TARGET,'scripts/build-client.cjs'))
+        env={**os.environ,'PATH':str(node.parent)+':'+os.environ.get('PATH','')}
+        run(npm,'install','--prefix',str(stage/'tools'),'--ignore-scripts','--no-audit','--no-fund',
+            'esbuild@0.27.0',env=env,timeout=120)
+        env['NODE_PATH']=str(stage/'tools/node_modules')
+        run(str(node),str(stage/'scripts/build-client.cjs'),env=env,timeout=90)
+        patches.append(('client-dist.json',(stage/'client-dist.json').read_bytes(),filedata(ROOT/'client-dist.json')))
+        if guard()!=pid or any(filedata(ROOT/n)!=old for n,_,old in patches):
+            raise RuntimeError('构建期间线上文件或进程改变，请重新运行；未动服务。')
+        if any(hashlib.sha256((ROOT/p).read_bytes()).digest()!=digest for p,digest in preserved.items()):
+            raise RuntimeError('构建期间资源清单改变，请重新运行；未动服务。')
+        if sys.argv[1:]==['--check']:
+            print('预检通过：源码基线、原资源清单和前端构建已验证；未停服。')
+            return
+        run('sudo','-v')
+        backup=Path(tempfile.mkdtemp(prefix=TARGET[:7]+'-',dir=backup_root))
+        for n,_,(data,mode) in patches:
+            if data is not None:
+                (backup/n).parent.mkdir(parents=True,exist_ok=True)
+                put(backup/n,data,mode)
+        (backup/'absent.json').write_text(json.dumps([n for n,_,(data,_) in patches if data is None]))
+        print('旧版已备份：'+str(backup),flush=True)
+        for s in (signal.SIGHUP,signal.SIGTERM): signal.signal(s,fail_signal)
+        try:
+            run('sudo','-n','systemctl','stop',UNIT,timeout=45)
+            for n,data,(_,mode) in patches: put(ROOT/n,data,mode)
+            run('sudo','-n','systemctl','start',UNIT,timeout=45)
+            end=time.monotonic()+28
+            while True:
+                try:
+                    verify(stage)
+                    break
+                except Exception:
+                    if time.monotonic()>=end: raise
+                    time.sleep(1)
+        except BaseException:
+            print('上线验证失败，恢复旧代码，旧资源和数据库不回滚。',flush=True)
+            run('sudo','-n','systemctl','stop',UNIT,timeout=45)
+            for n,_,(data,mode) in patches: put(ROOT/n,data,mode)
+            run('sudo','-n','systemctl','start',UNIT,timeout=45)
+            print('旧版服务已重新启动。',flush=True)
+            raise
+        print('发布成功：'+TARGET[:7]+'；首页、手机提示、两张海报、任务 API 及地面站已检查。')
+
+if __name__=='__main__':
+    if sys.argv[1:] not in ([],['--apply'],['--check']):
+        raise SystemExit('使用：python3 publish-hk-launcher.py --apply （或 --check 只测试）')
+    if not sys.argv[1:]: sys.argv.append('--check')
+    main()
