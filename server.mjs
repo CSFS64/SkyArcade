@@ -481,7 +481,11 @@ const groundHost=process.env.SKY_GROUND_HOST||process.env.HOST||'127.0.0.1';
 const groundUrl=process.env.SKY_GROUND_URL||null;
 const groundCookieOptions={secure:process.env.NODE_ENV==='production'||/^https:\/\//i.test(groundUrl||''),domain:process.env.SKY_GROUND_COOKIE_DOMAIN||null};
 const mapBundle=groundMapBundle(root,clientDist);
-const groundStation=makeGroundStation({root,world,bundle:mapBundle,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,status:maintenanceState,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
+function readVisualClock(){
+ try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}
+ return {epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode,visualWeather:'clear'};
+}
+const groundStation=makeGroundStation({root,world,bundle:mapBundle,readVisualClock,port:Number.isInteger(groundPort)&&groundPort>0&&groundPort<=65535?groundPort:0,host:groundHost,publicUrl:groundUrl,cookieOptions:groundCookieOptions,readMissions:id=>missions.snapshot(missionViewer(id)),readMissionPresentation:missionPresentation,status:maintenanceState,readSites:()=>missions.sites,requestWatch:queueWatch,readFlight(id,query){
  return {...groundSnapshot({flights,stations,id,query,now:performance.now(),timeout,elevation:(x,z)=>elevation(world,x,z)}),
   watchable:watchFleet(id).map(({id})=>id)};
 }});
@@ -519,7 +523,7 @@ const server=createServer(async(req,res)=>{try{
   return res.end(mapBundle.document);
  }
  if(req.method==='GET'&&path==='/api/team/map')return json(res,200,{world,sites:missions.sites});
- if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');try{clockConfig=readClock(clockPath);}catch(e){console.warn('World clock: '+e.message);}return json(res,200,{epochMs:clockEpoch(clockConfig),rate:clockRate(clockConfig),mode:clockConfig.mode});}
+ if(req.method==='GET'&&path==='/api/clock'){res.setHeader('Cache-Control','no-store');return json(res,200,readVisualClock());}
  if(req.method==='GET'&&path==='/api/presentation')return json(res,200,readPresentation());
  if(req.method==='GET'&&path==='/api/health')return json(res,200,{ok:true,world,weather:currentWeather(),externalViewAllowed:visitMode});
  if(req.method==='GET'&&path==='/api/ground-station/info')return json(res,200,groundStation.info());

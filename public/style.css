@@ -203,6 +203,9 @@ html,body{background:#000}
 #flightLoading.cinematic .launch-mark{display:none}
 #flightLoading.cinematic .launch-panel h2{font-size:14px;margin:0 0 6px}
 #flightLoading.cinematic #launchStatus{font-size:12px;margin:0 0 10px}
+.launch-environment{margin:5px 0 10px;display:flex;flex-wrap:wrap;gap:3px 17px;color:var(--ui-text);font:11px/1.55 system-ui,sans-serif;letter-spacing:.06em}
+.launch-environment :is(time,b){margin-left:4px;color:var(--ui-yellow);font:600 12px/1.5 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+body:has(#flightLoading:not([hidden])) #clientVersion{display:none}
 #flightLoading.cinematic .launch-track{height:5px;background:#080e13}
 #flightLoading.cinematic.cinematic-ready .launch-panel{opacity:0}
 /* A temporary compositor replaces the film with image-derived fragments.

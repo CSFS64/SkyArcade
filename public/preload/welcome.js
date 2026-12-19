@@ -41,6 +41,11 @@
  }
  const pack=self.SKY_PACK,parts=self.SKY_PARTS;
  const release=document.querySelector('meta[name="sky-client-release"]')?.content;
+ const badge=document.getElementById('clientVersion');
+ function showVersion(verified){
+  if(badge&&release){badge.textContent='客户端版本：'+release.slice(0,12)+(verified?' · 资源 '+verified.slice(0,8):'');badge.hidden=false;}
+ }
+ showVersion();
  const store=self.SkyAssetStore;
  let assets,state,registration,installed,ready=new Set(),busy=false,bytes=0,distribution=null,selectedDelta=null,hasUpdate=false;
  let started=false;
@@ -203,8 +208,7 @@
   try{
    await store.set(state,'pack/'+pack.version,pack);
    await pin();
-   const badge=document.getElementById('clientVersion');
-   if(badge&&release){badge.textContent='客户端版本：'+release.slice(0,12)+' · 资源 '+pack.version.slice(0,8);badge.hidden=false;}
+   showVersion(pack.version);
    for(const media of document.querySelectorAll('video[data-src],audio[data-src]'))media.src=media.dataset.src;
    await import('/main.mjs');
    await store.set(state,'installed',{release,version:pack.version}).catch(()=>{});

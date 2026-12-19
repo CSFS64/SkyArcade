@@ -40,7 +40,7 @@ export function groundGrants(){
   }
  };
 }
-export const groundMapAssets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
+export const groundMapAssets=new Map([['/',['ground-station.html','text/html']],...['ground-station.css','ground-station-client.mjs','world-light.mjs','ground-map-worker.mjs','ground-map.mjs','ground-overlay.mjs','world-pack.mjs','terrain.mjs','countryside-layout.mjs','building-assets.mjs','settlement-catalog.mjs','assets/landscape-art.js','scene-build.mjs','village-life.mjs','kit-footprints.mjs','village-visual.mjs','street-art.mjs','placement.mjs'].map(f=>['/'+f,[f,f.endsWith('.css')?'text/css':'text/javascript']])]);
 
 
 // Only the closed static dependency graph is immutable. The document and authenticated
@@ -69,7 +69,7 @@ export function groundMapBundle(root,clientDist=null){
   res.end(req.method==='HEAD'?undefined:entry.data);return true;
  }};
 }
-export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readMissionPresentation=()=>null,readSites=()=>[],requestWatch=()=>false,status=()=>({status:'online',serverTime:Date.now()}),bundle=groundMapBundle(root)}){
+export function makeGroundStation({root,world,readFlight,port,host,publicUrl=null,cookieOptions={},readMissions=()=>null,readMissionPresentation=()=>null,readSites=()=>[],requestWatch=()=>false,readVisualClock=null,status=()=>({status:'online',serverTime:Date.now()}),bundle=groundMapBundle(root)}){
  const grants=groundGrants();let listening=false;
  // Validate configuration before serving requests.
  groundCookie('',cookieOptions);
@@ -80,6 +80,7 @@ export function makeGroundStation({root,world,readFlight,port,host,publicUrl=nul
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'");
   try{
    const url=new URL(req.url,'http://local'),path=url.pathname;
+   if(req.method==='GET'&&path==='/api/clock')return readVisualClock?send(res,200,readVisualClock()):send(res,503,{error:'World clock unavailable'});
    if(req.method==='GET'&&path==='/api/server-status')return send(res,200,status());
    if(req.method==='GET'&&path==='/api/world')return send(res,200,{world,sites:readSites()});
    if(req.method==='GET'&&path==='/api/missions')return send(res,200,{round:readMissions(grants.requestPlayer(req)),presentation:readMissionPresentation()});

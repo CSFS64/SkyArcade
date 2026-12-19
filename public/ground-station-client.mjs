@@ -1,3 +1,4 @@
+import {createWorldViewClock,worldClockLabel} from './world-light.mjs';
 import {mapBounds,validDraft,budgetedResolution} from './ground-map.mjs';
 import {contains} from './world-pack.mjs';
 import {headingVector,rayToEdge,cameraEdges,mapName,distanceLabel,coordinateLabel,nextFlightFocus} from './ground-overlay.mjs';
@@ -8,6 +9,17 @@ const relay=(type,extra={})=>{if(lobbyMap&&parent!==window)parent.postMessage({t
 let lobbySpots=[],lobbyActive=false,pickEnabled=false,keyboardMarker=null,watchTargets=[],watchSignature='',watchBusy=false,watchMessage='',watchMessageTimer;
 let pairGeneration=0,pairing=false;
 const mapActive=()=>!document.hidden&&(!lobbyMap||lobbyActive);
+const groundClock=createWorldViewClock();let clockRead=false;
+function renderWorldClock(){
+ const el=$('groundClock'),next=worldClockLabel(groundClock.read(performance.now())?.epochMs);
+ if(el.textContent!==next)el.textContent=next;
+}
+async function sampleWorldClock(){
+ if(!mapActive()||clockRead)return;
+ clockRead=true;const start=performance.now();
+ try{groundClock.update(await req('/api/clock',{cache:'no-store'}),start,performance.now());}
+ catch{}finally{clockRead=false;renderWorldClock();}
+}
 if(lobbyMap){
  document.body.classList.add('lobby-map');
  cv.tabIndex=0;cv.setAttribute('aria-label','队伍起飞地图：拖动平移，滚轮缩放；方向键移动选点光标，回车保存位置');
@@ -81,7 +93,7 @@ function updateActivity(){
  const active=mapActive();
  worker?.postMessage({kind:'activity',active});
  if(!active){if(frame)cancelAnimationFrame(frame);frame=0;return;}
- resize();
+ resize();renderWorldClock();void sampleWorldClock();
  if(!lobbyMap&&world){void poll();void pollMissions();}
 }
 function path(pts){ctx.beginPath();pts.forEach((p,i)=>{const q=screen(p.x,p.z);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);});}
@@ -371,6 +383,8 @@ async function pairFromHash(){
   if(generation===pairGeneration){pairing=false;status();if(token){void poll();void pollMissions();}}
  }
 }
+setInterval(()=>{if(mapActive())renderWorldClock();},250);
+setInterval(sampleWorldClock,5000);void sampleWorldClock();
 try{
  ({world,sites}=await req(lobbyMap?'/api/team/map':'/api/world'));sites=sites||[];bounds=mapBounds(world);resize();center={x:(bounds.minX+bounds.maxX)/2,z:(bounds.minZ+bounds.maxZ)/2};redraw();
  if(!lobbyMap){

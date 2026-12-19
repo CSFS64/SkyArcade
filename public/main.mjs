@@ -11,7 +11,7 @@ import {installMenuMedia,createTakeoffMedia,createTakeoffTransition,TAKEOFF_MIN_
 import {decorate} from './scenery.mjs';
 import {HAZE_COLOR,rangeDensity} from './atmosphere.mjs';
 import {makeVisualLighting,makeSceneOutput} from './visual-lighting.mjs';
-import {clockFromSample,worldTimeLabel} from './world-light.mjs';
+import {createWorldViewClock,nightVisionAt,visualWeatherLabel,worldClockLabel,worldTimeLabel} from './world-light.mjs';
 import {DEFAULTS,normalizeSettings,readAxis,readButton,buttonDown,choosePad,mouseAxes,mixGameInputs,automaticInputMode,INPUT_ACTIONS,HOLD_ACTIONS,eventBinding,actionForBinding,permittedKeyMap,bindingLabel,releaseBinding,bindingAxis} from './controller.mjs';
 import {makeVideoPreview,normalizePresentation,makeImageBalance,formatFlightDistance,linkQualityDisplay,formatSignalTelemetry,VIDEO_BASELINE,fitVideoViewport} from './video-preview.mjs';
 import {endScreenTiming,endCountdown,isCrash} from './game-end.mjs';
@@ -77,8 +77,17 @@ function acceptCrashes(r){
   contact.snapshot(r.damage);
  }
  if(!crashFx||!r)return;if(r.weather)crashFx.setWind(r.weather);if(Array.isArray(r.crashes))crashFx.sync(r.crashes);if(Number.isSafeInteger(r.crashSeq))crashSeq=r.crashSeq;if(destruction&&Number.isSafeInteger(r.damageEpoch)&&r.damageEpoch!==damageEpoch){if(damageEpoch>=0)destruction.reset();damageEpoch=r.damageEpoch;}if(destruction){destruction.crashes(r.crashes);destruction.snapshot(r.damage);}if(Number.isSafeInteger(r.damageSeq))damageSeq=r.damageSeq;}
-let worldClock=()=>Date.now(),clockMode='real';
-async function syncClock(){const start=performance.now();const r=await api('/api/clock',undefined,false);clockMode=r.mode||'real';worldClock=clockMode==='frozen'?()=>r.epochMs:clockFromSample(r.epochMs,start,performance.now(),Number.isFinite(r.rate)?r.rate:1);}
+const worldViewClock=createWorldViewClock(),worldClock=now=>worldViewClock.epoch(now);
+let clockMode='real',clockRequest=null;
+function syncClock(){
+ if(clockRequest)return clockRequest;
+ const start=performance.now();
+ clockRequest=api('/api/clock',undefined,false).then(r=>{
+  if(!worldViewClock.update(r,start,performance.now()))throw Error('无效的世界时间');
+  clockMode=r.mode;
+ }).finally(()=>{clockRequest=null});
+ return clockRequest;
+}
 let flightKind=null,leavingFlight=false;
 let watching=null,watchPending=false,watchEpoch=0,watchTimer=null,watchKey='';
 try{watchKey=sessionStorage.getItem('sky.spectate.seen')||'';}catch{}
@@ -242,6 +251,9 @@ async function beginFlight(mode,hold){
  teamMenu.sync(r.team??null);restore(link.state,true);scenery.acceptAmbient(r.ambient);carRows=r.ambient?.cars??[];
  if(r.station)gameVideoQuality?.setStation(r.station);
  gameVideoQuality?.reset();videoPreview.resetQuality();compass.setWeather(r.weather);
+ // Set the virtual view once per confirmed takeoff, before warming the first rendered frames.
+ const viewTime=worldViewClock.read(performance.now());
+ setThermalView(nightVisionAt(viewTime?.epochMs),{quiet:true});
  syncPeers(r.peers);walkerAvatars?.sync(r.walkers);
  flightKind=mode;joined=true;needsRestart=false;++netEpoch;clearEndScreen();
  missionUI.renderAccount();setLobby(false);writeText('net','已连接');
@@ -713,6 +725,11 @@ function stopForVideoFailure(){
  writeText('net','视频处理不可用');
  if(oldToken)fetch('/api/civilian/exit',{method:'POST',headers:{Authorization:'Bearer '+oldToken,'X-Sky-World':worldRevision},body:JSON.stringify(link?.identity??{}),keepalive:true}).catch(()=>{});
 }
+function paintLaunchEnvironment(now){
+ const viewTime=worldViewClock.read(now);
+ writeText('launchWorldTime',worldClockLabel(viewTime?.epochMs,true));
+ writeText('launchWeather',visualWeatherLabel(viewTime?.visualWeather));
+}
 function launchProgress(value,message){$('launchFill').style.width=value+'%';$('launchProgress').setAttribute('aria-valuenow',String(value));writeText('launchStatus',message);}
 async function waitForVideoFrame(){
  const until=performance.now()+8000,startSerial=videoPreview.signalStatus().presentSerial;
@@ -730,12 +747,16 @@ async function launchFlight(mode){
  launching=true;launchStarted=false;const o=$('overlay'),loader=$('flightLoading'),button=$(mode==='team'?'teamLaunch':'join');
  const wantsFilm=true;
  button.disabled=true;o.inert=true;o.classList.remove('menu-enter');o.classList.add('menu-leaving');
- let ok=false,reason='',film=false,tail=false;
+ let ok=false,reason='',film=false,tail=false,environmentTimer=null;
  try{
   // Start on the actual takeoff click so the browser can authorize sound.
   loader.classList.remove('launch-reveal','cinematic','cinematic-ready','signal-transfer');
   if(wantsFilm){loader.classList.add('cinematic');loader.hidden=false;launchProgress(12,'正在准备飞行…');}
   const playback=wantsFilm?takeoffMedia.start():Promise.resolve(false);
+  // Refresh without delaying video playback or adding an extra dependency to admission.
+  void syncClock().catch(()=>{});
+  paintLaunchEnvironment(performance.now());
+  environmentTimer=setInterval(()=>paintLaunchEnvironment(performance.now()),70);
   const musicFade=menuMedia.fadeTo(0,menuMotion()?650:0);
   await motionWait(240);
   loader.hidden=false;launchProgress(12,'正在准备飞行…');
@@ -772,7 +793,7 @@ async function launchFlight(mode){
   transferActive=false;scenery.setLoadingPaused(false);launchStarted=true;ok=true;
  }catch(e){reason=String(e.message||e);console.error(e);}
  finally{
-  transferActive=false;scenery?.setLoadingPaused(false);loader.hidden=true;takeoffTransition.stop();loader.classList.remove('launch-reveal','cinematic','cinematic-ready','signal-transfer');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
+  clearInterval(environmentTimer);transferActive=false;scenery?.setLoadingPaused(false);loader.hidden=true;takeoffTransition.stop();loader.classList.remove('launch-reveal','cinematic','cinematic-ready','signal-transfer');o.classList.remove('menu-leaving');o.inert=false;launching=false;launchStarted=false;
   if(!ok||!tail)takeoffMedia.stop();
   if(!ok&&!sessionEnding&&!(joined&&endAt!==null&&!endMenu)){
    if(joined){
@@ -864,12 +885,12 @@ let last=performance.now(),lastDraw=0,frames=0,lastFps=last,fps=0,lastTelemetry=
 let thermalView=false,lastThermalOsd=-Infinity,thermalHintTimer=null,padThermalToggle=false,padThermalPalette=false;
 const THERMAL_BARS={whitehot:'linear-gradient(to top,#000,#fff)',blackhot:'linear-gradient(to top,#fff,#000)',ironbow:'linear-gradient(to top,#000,#1a005c 20%,#9e0d66 40%,#f2571a 60%,#ffcc26 80%,#fff)',rainbow:'linear-gradient(to top,#000073,#008cf2 20%,#1ad959 40%,#f2eb1a 60%,#f2590d 80%,#d90000)'};
 function thermalHint(text){writeText('thermalHint',text);$('thermalHint').hidden=false;clearTimeout(thermalHintTimer);thermalHintTimer=setTimeout(()=>{$('thermalHint').hidden=true;},1600);}
-function setThermalView(on){
+function setThermalView(on,{quiet=false}={}){
  if(on===thermalView||!sceneOutput||!lighting)return;
- if(on&&!sceneOutput.thermalSupported){thermalHint('当前设备不支持红外画面');return;}
+ if(on&&!sceneOutput.thermalSupported){if(!quiet)thermalHint('当前设备不支持红外画面');return;}
  lighting.setThermal(on);
- if(!sceneOutput.setThermal(on,thermalClimate(worldClock(performance.now())).airC)){lighting.setThermal(false);thermalHint('红外画面初始化失败');return;}
- thermalView=on;document.body.classList.toggle('thermal-view',on);lastThermalOsd=-Infinity;thermalHint(on?'LWIR 长波红外':'可见光');
+ if(!sceneOutput.setThermal(on,thermalClimate(worldClock(performance.now())).airC)){lighting.setThermal(false);if(!quiet)thermalHint('红外画面初始化失败');return;}
+ thermalView=on;document.body.classList.toggle('thermal-view',on);lastThermalOsd=-Infinity;if(!quiet)thermalHint(on?'LWIR 长波红外':'可见光');
 }
 function updateThermalOsd(now,show){
  // Shown in LWIR, or while the OSD editor is open so the widgets can be placed; each one is optional.

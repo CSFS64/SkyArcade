@@ -19,3 +19,8 @@
 html,body{-webkit-user-select:none;user-select:none}
 
 #groundMaintenance:not([hidden]){position:fixed;left:8px;top:38px;max-width:75%;padding:3px 6px;background:#19242de8;color:#ffd084;border-left:2px solid #e5a54e;font:11px system-ui;pointer-events:none}
+
+#groundWorldTime{position:fixed;right:41px;top:7px;padding:3px 6px;background:#17222bea;border:1px solid #ffffff40;color:#eef5f6;font:10px/1.4 system-ui,sans-serif;pointer-events:none;white-space:nowrap}
+#groundWorldTime time{margin-left:3px;color:#fff;font:600 11px/1.4 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.lobby-map #groundWorldTime{top:auto;bottom:7px;left:7px;right:auto}
+@media(max-width:270px){#groundWorldTime{top:auto;bottom:7px;left:7px;right:auto}}
