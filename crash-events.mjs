@@ -39,7 +39,10 @@ export function makeCrashEvents({environment=null,blast=null,restore=null,restor
   let env=null;
   try{env=environment?await environment({x,y,z}):null;}catch(e){console.warn('Crash environment:',e.message);}
   const at=now();
-  const ev={seq:++seq,id:randomBytes(6).toString('hex'),seed:randomBytes(4).readUInt32LE(0),at,
+  // The sequence number is given only when the record is published (below): the damage and environment are
+  // worked out asynchronously, and a client polling meanwhile must not be told a sequence whose record is not
+  // in the list yet (it would skip the explosion for good and see only the damage).
+  const ev={seq:0,id:randomBytes(6).toString('hex'),seed:randomBytes(4).readUInt32LE(0),at,
    x:r2(x),y:r2(y),z:r2(z),vx:r2(vx),vy:r2(vy),vz:r2(vz),kind,env:env||{boxes:[],trees:[],ground:'grass'}};
   // What the blast does to the buildings around it (the charge follows from the explosion's size).
   if(blast){
@@ -53,7 +56,7 @@ export function makeCrashEvents({environment=null,blast=null,restore=null,restor
      ev.env={...after,impact};}catch(e){console.warn('Crash environment after damage:',e.message);}
    }
   }
-  list.push(ev);prune(at);return ev;
+  ev.seq=++seq;list.push(ev);prune(now());return ev;
  }
  // Records newer than the client's sequence, each with its age in ms (clients keep their own clock).
  function since(clientSeq=-1){
