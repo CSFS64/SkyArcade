@@ -218,3 +218,17 @@ test('a puff retains both shading endpoints between simulation ticks',()=>{
  assert.ok(p.heat<heat);
  assert.notEqual(p.rot,rot);
 });
+
+test('a client polling while the blast damage is still being worked out does not skip the explosion',async()=>{
+ let release;const slow=new Promise(r=>{release=r;});
+ const events=makeCrashEvents({environment:async()=>({boxes:[],trees:[],ground:'grass'}),blast:async()=>{await slow;return [{bid:'b1',asset:'a',state:{}}];}});
+ const pending=events.record({x:1,y:60,z:2});
+ await new Promise(r=>setTimeout(r,0));
+ const mid=events.since(-1);
+ assert.equal(mid.crashes.length,0);
+ assert.equal(mid.crashSeq,0,'no sequence is announced before the record is listed');
+ release();await pending;
+ const after=events.since(mid.crashSeq);
+ assert.equal(after.crashes.length,1,'the teammate still receives the explosion');
+ assert.equal(events.damageSince(-1).damage.length,1);
+});
