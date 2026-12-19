@@ -19,8 +19,10 @@ import time
 import urllib.request as web
 from urllib.error import HTTPError
 
-TARGET='cb7adc6b85c79091e1986e1e4095de3f0bf264f3'
-BASES=('f3007ab9c48a6e29b38ae57a6fc9912b27950e33',
+TARGET='ded51df28d1ec4ed1c34927769c0e74033c3636b'
+BASES=('cb7adc6b85c79091e1986e1e4095de3f0bf264f3',
+       '1cf785a6eb4b980f62d0e8878f81e127d38136b3',
+       'f3007ab9c48a6e29b38ae57a6fc9912b27950e33',
        '96ebc177e3d9688e9fa166a779a051484d8b2fb1',
        '980b42926462dfc007b0d5c69b0c2ee3a161eef9',
        'ed845f201e66034e036dd4927cdc0daa61ddc152',
@@ -37,7 +39,7 @@ BASES=('f3007ab9c48a6e29b38ae57a6fc9912b27950e33',
        '00dc7dea81bbc14b8c251980f6593180f5a94943')
 ROOT=Path.home()/'skyarcade-test'
 UNIT='skyarcade-test.service'
-FILES='''server.mjs ground-station.mjs client-update.mjs world-missions.mjs flight-replay.mjs maintenance-window.mjs
+FILES='''server.mjs crash-events.mjs ground-station.mjs client-update.mjs world-missions.mjs flight-replay.mjs maintenance-window.mjs
  public/index.html public/style.css public/main.mjs public/mission-ui.mjs public/world-light.mjs
  public/fdm/link.mjs public/countryside-props.mjs public/crash-fx.mjs public/scenery.mjs
  public/thermal-output.mjs public/thermal.mjs public/visual-lighting.mjs
